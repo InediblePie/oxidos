@@ -1,0 +1,4 @@
+[package]
+name = "stdtest"
+version.workspace = true
+edition.workspace = true

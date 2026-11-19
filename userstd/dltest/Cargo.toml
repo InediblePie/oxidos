@@ -1,0 +1,5 @@
+[package]
+name = "dltest"
+version.workspace = true
+edition.workspace = true
+build = "build.rs"

@@ -1,0 +1,3 @@
+# <dest in library/> <repo path>: the std port's own files (they only add files to std)
+std/src/sys std-port/sys
+std/src/os std-port/os

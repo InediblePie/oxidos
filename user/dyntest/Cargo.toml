@@ -1,0 +1,7 @@
+[package]
+name = "dyntest"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+libsys = { path = "../libsys" }

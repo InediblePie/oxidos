@@ -1,0 +1,371 @@
+diff -ruN a/std/build.rs b/std/build.rs
+--- a/std/build.rs
++++ b/std/build.rs
+@@ -34,6 +34,7 @@
+         || target_os == "fuchsia"
+         || (target_vendor == "fortanix" && target_env == "sgx")
+         || target_os == "motor"
++        || target_os == "rustos"
+         || target_os == "hermit"
+         || target_os == "trusty"
+         || target_os == "l4re"
+diff -ruN a/std/src/os/mod.rs b/std/src/os/mod.rs
+--- a/std/src/os/mod.rs
++++ b/std/src/os/mod.rs
+@@ -117,6 +117,18 @@
+ pub mod l4re;
+ #[cfg(target_os = "macos")]
+ pub mod macos;
++#[cfg(target_os = "rustos")]
++pub mod rustos;
++#[cfg(target_os = "rustos")]
++#[path = "rustos_unix/mod.rs"]
++#[stable(feature = "rust1", since = "1.0.0")]
++pub mod unix;
++#[cfg(target_os = "rustos")]
++#[stable(feature = "rust1", since = "1.0.0")]
++pub mod fd {
++    #[stable(feature = "rust1", since = "1.0.0")]
++    pub use super::unix::io::{AsRawFd, FromRawFd, IntoRawFd, RawFd};
++}
+ #[cfg(target_os = "motor")]
+ pub mod motor;
+ #[cfg(target_os = "netbsd")]
+diff -ruN a/std/src/sys/alloc/mod.rs b/std/src/sys/alloc/mod.rs
+--- a/std/src/sys/alloc/mod.rs
++++ b/std/src/sys/alloc/mod.rs
+@@ -76,6 +76,10 @@
+         mod hermit;
+         use hermit as imp;
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        use rustos as imp;
++    }
+     target_os = "motor" => {
+         mod motor;
+         use motor as imp;
+@@ -113,7 +117,7 @@
+ pub use imp::{alloc, dealloc, realloc};
+ 
+ cfg_select! {
+-    any(target_os = "hermit", target_os = "solid_asp3", target_os = "uefi", target_os = "zkvm") => {
++    any(target_os = "hermit", target_os = "solid_asp3", target_os = "uefi", target_os = "zkvm", target_os = "rustos") => {
+         #[inline]
+         pub unsafe fn alloc_zeroed(layout: Layout) -> *mut u8 {
+             let ptr = unsafe { alloc(layout) };
+diff -ruN a/std/src/sys/args/mod.rs b/std/src/sys/args/mod.rs
+--- a/std/src/sys/args/mod.rs
++++ b/std/src/sys/args/mod.rs
+@@ -7,6 +7,7 @@
+     target_family = "windows",
+     target_os = "hermit",
+     target_os = "motor",
++    target_os = "rustos",
+     target_os = "uefi",
+     target_os = "wasi",
+     target_os = "xous",
+@@ -36,6 +37,10 @@
+         mod sgx;
+         pub use sgx::*;
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        pub use rustos::*;
++    }
+     target_os = "motor" => {
+         mod motor;
+         pub use motor::*;
+diff -ruN a/std/src/sys/env/mod.rs b/std/src/sys/env/mod.rs
+--- a/std/src/sys/env/mod.rs
++++ b/std/src/sys/env/mod.rs
+@@ -6,6 +6,7 @@
+     target_family = "unix",
+     target_os = "hermit",
+     target_os = "motor",
++    target_os = "rustos",
+     all(target_vendor = "fortanix", target_env = "sgx"),
+     target_os = "solid_asp3",
+     target_os = "uefi",
+@@ -27,6 +28,10 @@
+         mod hermit;
+         pub use hermit::*;
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        pub use rustos::*;
++    }
+     target_os = "motor" => {
+         mod motor;
+         pub use motor::*;
+diff -ruN a/std/src/sys/exit.rs b/std/src/sys/exit.rs
+--- a/std/src/sys/exit.rs
++++ b/std/src/sys/exit.rs
+@@ -98,6 +98,7 @@
+             unique_thread_exit();
+             libc::exit(code)
+         },
++        target_os = "rustos" => crate::sys::pal::rustos_exit(code),
+         target_os = "motor" => moto_rt::process::exit(code),
+         all(target_vendor = "fortanix", target_env = "sgx") => {
+             crate::sys::pal::abi::exit_with_code(code as _)
+diff -ruN a/std/src/sys/fs/mod.rs b/std/src/sys/fs/mod.rs
+--- a/std/src/sys/fs/mod.rs
++++ b/std/src/sys/fs/mod.rs
+@@ -31,6 +31,10 @@
+         mod hermit;
+         use hermit as imp;
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        use rustos as imp;
++    }
+     target_os = "motor" => {
+         mod motor;
+         use motor as imp;
+diff -ruN a/std/src/sys/io/error/mod.rs b/std/src/sys/io/error/mod.rs
+--- a/std/src/sys/io/error/mod.rs
++++ b/std/src/sys/io/error/mod.rs
+@@ -3,6 +3,10 @@
+         mod hermit;
+         pub use hermit::*;
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        pub use rustos::*;
++    }
+     target_os = "motor" => {
+         mod motor;
+         pub use motor::*;
+diff -ruN a/std/src/sys/io/mod.rs b/std/src/sys/io/mod.rs
+--- a/std/src/sys/io/mod.rs
++++ b/std/src/sys/io/mod.rs
+@@ -16,6 +16,10 @@
+             mod hermit;
+             pub use hermit::*;
+         }
++        target_os = "rustos" => {
++            mod rustos;
++            pub use rustos::*;
++        }
+         target_os = "motor" => {
+             mod motor;
+             pub use motor::*;
+diff -ruN a/std/src/sys/pal/mod.rs b/std/src/sys/pal/mod.rs
+--- a/std/src/sys/pal/mod.rs
++++ b/std/src/sys/pal/mod.rs
+@@ -20,6 +20,10 @@
+         mod hermit;
+         pub use self::hermit::*;
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        pub use self::rustos::*;
++    }
+     target_os = "motor" => {
+         mod motor;
+         pub use self::motor::*;
+diff -ruN a/std/src/sys/path/unix.rs b/std/src/sys/path/unix.rs
+--- a/std/src/sys/path/unix.rs
++++ b/std/src/sys/path/unix.rs
+@@ -58,7 +58,7 @@
+ }
+ 
+ pub(crate) fn is_absolute(path: &Path) -> bool {
+-    if cfg!(any(unix, target_os = "hermit", target_os = "wasi", target_os = "motor")) {
++    if cfg!(any(unix, target_os = "hermit", target_os = "wasi", target_os = "motor", target_os = "rustos")) {
+         path.has_root()
+     } else {
+         path.has_root() && path.prefix().is_some()
+diff -ruN a/std/src/sys/paths/mod.rs b/std/src/sys/paths/mod.rs
+--- a/std/src/sys/paths/mod.rs
++++ b/std/src/sys/paths/mod.rs
+@@ -10,6 +10,14 @@
+             };
+         }
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        mod imp {
++            pub use super::rustos::{
++                JoinPathsError, SplitPaths, chdir, current_exe, getcwd, home_dir, join_paths, split_paths, temp_dir,
++            };
++        }
++    }
+     target_os = "motor" => {
+         mod motor;
+         #[expect(dead_code)]
+diff -ruN a/std/src/sys/personality/mod.rs b/std/src/sys/personality/mod.rs
+--- a/std/src/sys/personality/mod.rs
++++ b/std/src/sys/personality/mod.rs
+@@ -30,6 +30,7 @@
+         target_os = "psp",
+         target_os = "xous",
+         target_os = "solid_asp3",
++        target_os = "rustos",
+         all(target_family = "unix", not(target_os = "espidf"), not(target_os = "nuttx")),
+         all(target_vendor = "fortanix", target_env = "sgx"),
+     ) => {
+diff -ruN a/std/src/sys/pipe/mod.rs b/std/src/sys/pipe/mod.rs
+--- a/std/src/sys/pipe/mod.rs
++++ b/std/src/sys/pipe/mod.rs
+@@ -9,6 +9,10 @@
+         mod windows;
+         pub use windows::{Pipe, pipe};
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        pub use rustos::{Pipe, pipe};
++    }
+     target_os = "motor" => {
+         mod motor;
+         pub use motor::{Pipe, pipe};
+diff -ruN a/std/src/sys/process/mod.rs b/std/src/sys/process/mod.rs
+--- a/std/src/sys/process/mod.rs
++++ b/std/src/sys/process/mod.rs
+@@ -11,6 +11,10 @@
+         mod uefi;
+         use uefi as imp;
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        use rustos as imp;
++    }
+     target_os = "motor" => {
+         mod motor;
+         use motor as imp;
+diff -ruN a/std/src/sys/random/mod.rs b/std/src/sys/random/mod.rs
+--- a/std/src/sys/random/mod.rs
++++ b/std/src/sys/random/mod.rs
+@@ -57,6 +57,10 @@
+         mod redox;
+         pub use redox::fill_bytes;
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        pub use rustos::fill_bytes;
++    }
+     target_os = "motor" => {
+         mod motor;
+         pub use motor::fill_bytes;
+diff -ruN a/std/src/sys/stdio/mod.rs b/std/src/sys/stdio/mod.rs
+--- a/std/src/sys/stdio/mod.rs
++++ b/std/src/sys/stdio/mod.rs
+@@ -13,6 +13,10 @@
+         mod sgx;
+         pub use sgx::*;
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        pub use rustos::*;
++    }
+     target_os = "motor" => {
+         mod motor;
+         pub use motor::*;
+diff -ruN a/std/src/sys/sync/condvar/mod.rs b/std/src/sys/sync/condvar/mod.rs
+--- a/std/src/sys/sync/condvar/mod.rs
++++ b/std/src/sys/sync/condvar/mod.rs
+@@ -7,6 +7,7 @@
+         target_os = "openbsd",
+         target_os = "dragonfly",
+         target_os = "motor",
++        target_os = "rustos",
+         target_os = "fuchsia",
+         all(target_family = "wasm", target_feature = "atomics"),
+         target_os = "hermit",
+diff -ruN a/std/src/sys/sync/futex/mod.rs b/std/src/sys/sync/futex/mod.rs
+--- a/std/src/sys/sync/futex/mod.rs
++++ b/std/src/sys/sync/futex/mod.rs
+@@ -32,6 +32,10 @@
+         mod wasm;
+         pub use wasm::*;
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        pub use rustos::*;
++    }
+     target_os = "motor" => {
+         pub use moto_rt::futex::*;
+     }
+diff -ruN a/std/src/sys/sync/mutex/mod.rs b/std/src/sys/sync/mutex/mod.rs
+--- a/std/src/sys/sync/mutex/mod.rs
++++ b/std/src/sys/sync/mutex/mod.rs
+@@ -6,6 +6,7 @@
+         target_os = "freebsd",
+         target_os = "openbsd",
+         target_os = "motor",
++        target_os = "rustos",
+         target_os = "dragonfly",
+         all(target_family = "wasm", target_feature = "atomics"),
+         target_os = "hermit",
+diff -ruN a/std/src/sys/sync/once/mod.rs b/std/src/sys/sync/once/mod.rs
+--- a/std/src/sys/sync/once/mod.rs
++++ b/std/src/sys/sync/once/mod.rs
+@@ -15,6 +15,7 @@
+         all(target_family = "wasm", target_feature = "atomics"),
+         target_os = "freebsd",
+         target_os = "motor",
++        target_os = "rustos",
+         target_os = "openbsd",
+         target_os = "dragonfly",
+         target_os = "fuchsia",
+diff -ruN a/std/src/sys/sync/rwlock/mod.rs b/std/src/sys/sync/rwlock/mod.rs
+--- a/std/src/sys/sync/rwlock/mod.rs
++++ b/std/src/sys/sync/rwlock/mod.rs
+@@ -10,6 +10,7 @@
+         all(target_family = "wasm", target_feature = "atomics"),
+         target_os = "hermit",
+         target_os = "motor",
++        target_os = "rustos",
+         all(target_os = "wasi", target_env = "p3"),
+     ) => {
+         mod futex;
+diff -ruN a/std/src/sys/sync/thread_parking/mod.rs b/std/src/sys/sync/thread_parking/mod.rs
+--- a/std/src/sys/sync/thread_parking/mod.rs
++++ b/std/src/sys/sync/thread_parking/mod.rs
+@@ -9,6 +9,7 @@
+         target_os = "dragonfly",
+         target_os = "fuchsia",
+         target_os = "motor",
++        target_os = "rustos",
+         target_os = "hermit",
+         all(target_os = "wasi", target_env = "p3"),
+     ) => {
+diff -ruN a/std/src/sys/thread/mod.rs b/std/src/sys/thread/mod.rs
+--- a/std/src/sys/thread/mod.rs
++++ b/std/src/sys/thread/mod.rs
+@@ -6,6 +6,10 @@
+         mod unsupported;
+         pub use unsupported::{current_os_id, set_name};
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        pub use rustos::*;
++    }
+     target_os = "motor" => {
+         mod motor;
+         pub use motor::*;
+diff -ruN a/std/src/sys/thread_local/mod.rs b/std/src/sys/thread_local/mod.rs
+--- a/std/src/sys/thread_local/mod.rs
++++ b/std/src/sys/thread_local/mod.rs
+@@ -126,7 +126,7 @@
+                 use crate::rt::thread_cleanup;
+             }
+         }
+-        any(target_os = "hermit", target_os = "xous") => {
++        any(target_os = "hermit", target_os = "xous", target_os = "rustos") => {
+             // `std` is the only runtime, so it just calls the destructor functions
+             // itself when the time comes.
+             pub(crate) fn enable() {}
+diff -ruN a/std/src/sys/time/mod.rs b/std/src/sys/time/mod.rs
+--- a/std/src/sys/time/mod.rs
++++ b/std/src/sys/time/mod.rs
+@@ -1,4 +1,8 @@
+ cfg_select! {
++    target_os = "rustos" => {
++        mod rustos;
++        use rustos as imp;
++    }
+     target_os = "motor" => {
+         use moto_rt::time as imp;
+     }

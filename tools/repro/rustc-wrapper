@@ -1,0 +1,17 @@
+#!/bin/sh
+# RUSTC_WRAPPER for reproducible builds (ADR 0015): cargo runs `rustc-wrapper RUSTC ARGS...`.
+# Adds --remap-path-prefix for every directory a build reads sources from, so no build-machine
+# path ends up in a binary (panic locations, debug info, `file!()`):
+#   the repository (incl. target/: patched std, rustc source, build scripts' OUT_DIRs) -> /rust_os
+#   CARGO_HOME (registry and git checkouts, unused when vendored)                    -> /cargo
+#   the stage0 sysroot (rust-src of the prebuilt toolchain)                            -> /rustc-sysroot
+# The more specific prefix comes last: rustc uses the last matching one.
+# Set by tools/docker/Dockerfile and tools/docker/run.sh; RUSTOS_REMAP_ROOT is the repository root.
+rustc=$1
+shift
+root=${RUSTOS_REMAP_ROOT:?RUSTOS_REMAP_ROOT is not set}
+set -- "$@" --remap-path-prefix="${CARGO_HOME:-$HOME/.cargo}=/cargo"
+if [ -n "$RUSTOS_REMAP_SYSROOT" ]; then
+  set -- "$@" --remap-path-prefix="$RUSTOS_REMAP_SYSROOT=/rustc-sysroot"
+fi
+exec "$rustc" "$@" --remap-path-prefix="$root=/rust_os"

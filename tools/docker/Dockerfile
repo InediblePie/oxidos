@@ -1,0 +1,182 @@
+# rust_os: the reproducible build (ADR 0015, docs/BUILD-INPUTS.md). Run from the repository root:
+#
+#   tools/docker/build.sh                 # = the two commands below, with timings in target/docker/
+#   docker buildx build -f tools/docker/Dockerfile --target dist --output type=local,dest=dist .
+#   docker buildx build -f tools/docker/Dockerfile --target dev --load -t rustos-build .
+#
+# `dist` exports every artifact plus dist/SHA256SUMS; `dev` is the container tools/docker/run.sh
+# runs xtask in (QEMU tests run on the host, with KVM: see docs/BUILD.md).
+#
+# Rules: every input is pinned (the base image by digest, Debian packages through the dated
+# snapshot.debian.org archive, everything else in tools/sources.toml, verified at fetch time); the
+# only stages with network access are `base` (apt, signed archive), `rust` (seed fetch) and
+# `fetch`; everything else runs with --network=none. Cache mounts only hold ccache objects and
+# fetch downloads, both content-verified, so a build without them gives the same bytes.
+# No `# syntax=` line on purpose: BuildKit's built-in Dockerfile frontend is used, so no unpinned
+# frontend image is pulled.
+
+ARG DEBIAN_IMAGE=debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+
+# ---- base: Debian 13 + build tools, from the archive snapshot the image itself was made from ----
+FROM ${DEBIAN_IMAGE} AS base
+ARG DEBIAN_SNAPSHOT=20261104T212339Z
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC DEBIAN_FRONTEND=noninteractive \
+    SOURCE_DATE_EPOCH=1794182400
+COPY tools/docker/apt-packages.txt /tmp/apt-packages.txt
+# http is fine: apt verifies the archive signature (debian-archive-keyring in the image) and every
+# package hash. Snapshot Release files are old, hence Check-Valid-Until=false.
+RUN rm -f /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list \
+ && printf '%s\n' \
+      "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.pgp] http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT} trixie main" \
+      "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.pgp] http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT} trixie-updates main" \
+      "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.pgp] http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT} trixie-security main" \
+      > /etc/apt/sources.list.d/snapshot.list \
+ && printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "5";\nAPT::Install-Recommends "false";\n' > /etc/apt/apt.conf.d/90rustos \
+ && apt-get update \
+ && apt-get install -y $(grep -v '^#' /tmp/apt-packages.txt) \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin \
+ && dpkg-query -W -f '${Package}=${Version}\n' | sort > /usr/share/rustos-dpkg-versions.txt
+WORKDIR /build/rust_os
+
+# ---- rust: the stage0 Rust 1.100.0 toolchain (the bootstrap seed), from a local mirror -----------
+FROM base AS rust
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+COPY tools/sources.toml tools/docker/fetch-seed.sh /tmp/seed/
+# Pinned files only, verified by sha256 against tools/sources.toml before rustup sees them;
+# rustup then installs from the file:// mirror (and checks the components against the manifest).
+RUN sh /tmp/seed/fetch-seed.sh /tmp/seed/sources.toml /tmp/mirror \
+      rustup-init rust-channel-manifest rust-channel-manifest-sha256 rust-rustc rust-cargo \
+      rust-std-host rust-std-none rust-src rust-llvm-tools rust-rustfmt rust-clippy \
+ && install -m 0755 /tmp/mirror/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init /tmp/rustup-init \
+ && RUSTUP_DIST_SERVER=file:///tmp/mirror /tmp/rustup-init -y -q --no-modify-path --profile minimal --default-toolchain none \
+ && RUSTUP_DIST_SERVER=file:///tmp/mirror rustup toolchain install 1.100.0 --no-self-update --profile minimal \
+      -c rust-src -c llvm-tools -c rustfmt -c clippy -t x86_64-unknown-none \
+ && rustup default 1.100.0 \
+ && rustup set auto-self-update disable \
+ && rm -rf /tmp/mirror /tmp/rustup-init /tmp/seed \
+ && rustc -vV
+
+# ---- fetch: every other pinned source, verified by the Rust helper (`cargo xtask fetch`) --------
+FROM rust AS fetch
+COPY . /build/rust_os
+# The download cache is a cache mount: everything in it is re-hashed (or its git pins re-checked)
+# before use, and copied out into the layer for the next stages.
+RUN --mount=type=cache,id=rustos-sources,target=/cache/sources \
+    cargo build -q --locked --offline -p xtask \
+ && RUSTOS_SOURCES=/cache/sources cargo xtask fetch rustc-src limine edk2 \
+ && mkdir -p /sources \
+ && cp /cache/sources/rustc-1.100.0-src.tar.xz /cache/sources/limine-9.6.7.tar.xz /sources/ \
+ && cp -a /cache/sources/edk2 /sources/edk2 \
+ && rm -rf /build/rust_os/target
+
+# ---- llvm-src: src/llvm-project of the rustc tarball = rustc's LLVM (tools/llvm/src.sh layout) --
+FROM base AS llvm-src
+COPY --from=fetch /sources/rustc-1.100.0-src.tar.xz /tmp/
+RUN --network=none mkdir -p target/llvm/src \
+ && tar xf /tmp/rustc-1.100.0-src.tar.xz -C target/llvm/src --strip-components=3 --wildcards '*/src/llvm-project/*' \
+ && sha256sum /tmp/rustc-1.100.0-src.tar.xz | cut -d' ' -f1 > target/llvm/src/.rustos-source \
+ && rm /tmp/rustc-1.100.0-src.tar.xz
+
+# ---- host-llvm: clang, lld, llvm binutils and tblgen for the host, from that source -------------
+FROM base AS host-llvm
+COPY --from=llvm-src /build/rust_os/target/llvm/src target/llvm/src
+COPY tools/llvm/build-host.sh tools/llvm/
+ARG CCACHE=1
+# JOBS: parallel compile jobs for the LLVM builds (empty = ninja default, nproc + 2).
+ARG JOBS=
+ENV JOBS=${JOBS}
+RUN --network=none --mount=type=cache,id=rustos-ccache,target=/ccache \
+    export CCACHE_DIR=/ccache CCACHE_BASEDIR=/build/rust_os CCACHE_NOHASHDIR=1; \
+    [ "$CCACHE" = 1 ] && export CMAKE_LAUNCHER=ccache || export CCACHE_DISABLE=1; \
+    tools/llvm/build-host.sh target/llvm/src target/llvm/host \
+ && find target/llvm/host -mindepth 1 -maxdepth 1 ! -name bin ! -name lib -exec rm -rf {} + \
+ && find target/llvm/host/lib -mindepth 1 -maxdepth 1 ! -name clang -exec rm -rf {} +
+ENV PATH=/build/rust_os/target/llvm/host/bin:$PATH
+
+# ---- cxxrt: libunwind (std's unwinder) and libc++/libc++abi for rust_os, against rlibc's headers -
+FROM host-llvm AS cxxrt
+COPY tools/cxxrt/build.sh tools/cxxrt/
+COPY user/rlibc/include user/rlibc/include
+RUN --network=none \
+    tools/cxxrt/build.sh target/llvm/src target/unwind-build target/unwind libunwind \
+ && tools/cxxrt/build.sh target/llvm/src target/llvm/b-cxxrt target/llvm/cxxrt all \
+ && rm -rf target/unwind-build target/llvm/b-cxxrt
+
+# ---- llvm-cross: the LLVM libraries for rust_os (rustc's codegen backend) ------------------------
+FROM cxxrt AS llvm-cross
+COPY tools/llvm/build.sh tools/llvm/rustos.cmake tools/llvm/
+ARG CCACHE=1
+RUN --network=none --mount=type=cache,id=rustos-ccache,target=/ccache \
+    export CCACHE_DIR=/ccache CCACHE_BASEDIR=/build/rust_os CCACHE_NOHASHDIR=1; \
+    [ "$CCACHE" = 1 ] && export CMAKE_LAUNCHER=ccache || export CCACHE_DISABLE=1; \
+    tools/llvm/build.sh target/llvm/src target/llvm/cross target/llvm/host/bin target/llvm/cxxrt \
+ && find target/llvm/cross -name '*.o' -delete \
+ && rm -rf target/llvm/cross/CMakeFiles target/llvm/cross/tools target/llvm/cross/utils
+
+# ---- limine: BOOTX64.EFI from the source release -------------------------------------------------
+FROM host-llvm AS limine
+COPY --from=fetch /sources/limine-9.6.7.tar.xz /sources/
+COPY tools/limine/build.sh tools/limine/
+RUN --network=none LIMINE_TARBALL=/sources/limine-9.6.7.tar.xz tools/limine/build.sh target/limine-uefi
+
+# ---- ovmf: the UEFI firmware for QEMU from edk2 ---------------------------------------------------
+FROM base AS ovmf
+COPY --from=fetch /sources/edk2 /sources/edk2
+COPY tools/edk2/build.sh tools/edk2/
+RUN --network=none EDK2_SRC=/sources/edk2 tools/edk2/build.sh target/ovmf \
+ && rm -rf target/edk2-build
+
+# ---- os: rustc + cargo for rust_os, then the OS, its images and dist/ ------------------------------
+FROM rust AS os
+ENV PATH=/build/rust_os/target/llvm/host/bin:$PATH \
+    RUSTC_WRAPPER=/build/rust_os/tools/repro/rustc-wrapper RUSTOS_REMAP_ROOT=/build/rust_os \
+    RUSTOS_REMAP_SYSROOT=/opt/rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu \
+    RUSTOS_LICENSES_STRICT=1 CARGO_NET_OFFLINE=true
+COPY --from=host-llvm /build/rust_os/target/llvm/host target/llvm/host
+COPY --from=llvm-src /build/rust_os/target/llvm/src target/llvm/src
+COPY --from=cxxrt /build/rust_os/target/unwind target/unwind
+COPY --from=cxxrt /build/rust_os/target/llvm/cxxrt target/llvm/cxxrt
+COPY --from=llvm-cross /build/rust_os/target/llvm/cross target/llvm/cross
+COPY --from=limine /build/rust_os/target/limine-uefi target/limine-uefi
+COPY --from=ovmf /build/rust_os/target/ovmf target/ovmf
+COPY --from=fetch /sources/rustc-1.100.0-src.tar.xz target/sources/
+COPY . /build/rust_os
+RUN --network=none cargo xtask notice --check
+# rustc and cargo for rust_os (they need rld, libc.a and ld-rustos.so, which `cargo xtask toolchain`
+# builds first; the staged toolchain is rebuilt with the compilers by the image commands below).
+RUN --network=none cargo build -q --locked -p rld \
+ && cargo xtask toolchain \
+ && tools/rustc/build.sh \
+ && tools/rustc/build-cargo.sh
+# The OS: hardware-test stick, installer stick (with the toolchain), USB system image. The test
+# stick goes first: it builds the kernel with test features into the same target directory, and
+# dist.sh takes dist/boot/{kernel,initramfs.tar} from the last (production) build.
+RUN --network=none cargo xtask hwtest-installer && cargo xtask installer && cargo xtask usb
+RUN --network=none tools/docker/dist.sh /dist
+
+# ---- dist: just the artifacts (docker build --output) ---------------------------------------------
+FROM scratch AS dist
+COPY --from=os /dist /
+
+# ---- dev: the build environment for tools/docker/run.sh (repository mounted at /build/rust_os) -----
+# The prebuilt pieces move to /opt/rustos (the repository's own target/ is used for everything else),
+# including rustc and cargo for rust_os with their std stamps (valid while std-port/crates/abi are
+# unchanged; xtask refuses them otherwise). QEMU is here for `run.sh test` with /dev/kvm passed in.
+FROM os AS dev
+RUN --network=none mkdir -p /opt/rustos/compilers \
+ && mv target/llvm /opt/rustos/llvm && mv target/unwind /opt/rustos/unwind \
+ && mv target/limine-uefi /opt/rustos/limine && mv target/ovmf /opt/rustos/ovmf \
+ && B=$(ls -t target/rustc-build/x86_64-unknown-rustos/release/build/rustc-main/*/out/rustc_main | head -1) \
+ && cp "$B" /opt/rustos/compilers/rustc && cp "$B.std-stamp" /opt/rustos/compilers/rustc.std-stamp \
+ && cp target/cargo-build-rel/x86_64-unknown-rustos/release/cargo target/cargo-build-rel/x86_64-unknown-rustos/release/cargo.std-stamp /opt/rustos/compilers/ \
+ && cp /dist/SHA256SUMS /opt/rustos/dist-SHA256SUMS \
+ && cd / && rm -rf /build/rust_os /dist && mkdir -p /build/rust_os \
+ && chmod -R a+rwX /opt/cargo /opt/rustup
+COPY tools/docker/apt-packages-dev.txt /tmp/
+RUN apt-get update && apt-get install -y $(grep -v '^#' /tmp/apt-packages-dev.txt) && rm -rf /var/lib/apt/lists/*
+ENV PATH=/opt/rustos/llvm/host/bin:/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    RUSTOS_UNWIND_DIR=/opt/rustos/unwind RUSTOS_LIMINE_DIR=/opt/rustos/limine RUSTOS_OVMF_DIR=/opt/rustos/ovmf \
+    RUSTOS_LLVM_SRC=/opt/rustos/llvm/src RUSTOS_LLVM_DIR=/opt/rustos/llvm \
+    RUSTC_MAIN=/opt/rustos/compilers/rustc CARGO_MAIN=/opt/rustos/compilers/cargo \
+    RUSTOS_LICENSES_STRICT=0 CARGO_NET_OFFLINE=true
+WORKDIR /build/rust_os

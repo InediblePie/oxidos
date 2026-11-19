@@ -1,0 +1,4 @@
+# Extra packages of the `dev` image (tools/docker/run.sh): QEMU, for running the tests in the
+# container when /dev/kvm is passed in. Same snapshot and rules as apt-packages.txt.
+qemu-system-x86=1:10.0.13+ds-0+deb13u1
+qemu-utils=1:10.0.13+ds-0+deb13u1

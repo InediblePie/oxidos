@@ -1,0 +1,10 @@
+[package]
+name = "sh"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+libsys = { path = "../libsys" }
+shlang = { path = "../../crates/shlang" }
+lineedit = { path = "../../crates/lineedit" }
+accounts = { path = "../../crates/accounts" }

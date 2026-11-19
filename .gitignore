@@ -1,0 +1,13 @@
+# Build output, also of the separate workspaces (userstd/target) and the Docker build (dist/)
+target/
+**/target/
+dist/
+dist-*/
+*.fd.local
+# Interrupted downloads of the fetch helper (xtask/src/sources.rs)
+*.part
+# Local build caches
+.ccache/
+.cache/
+# Editor/agent state
+.claude/settings.local.json

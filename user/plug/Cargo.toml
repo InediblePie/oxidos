@@ -1,0 +1,8 @@
+[package]
+name = "plug"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+# Linked into libplug.so by xtask (SHARED_LIBS).
+crate-type = ["staticlib"]

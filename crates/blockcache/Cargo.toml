@@ -1,0 +1,4 @@
+[package]
+name = "blockcache"
+version.workspace = true
+edition.workspace = true

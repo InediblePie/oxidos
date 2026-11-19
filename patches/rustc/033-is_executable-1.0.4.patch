@@ -1,0 +1,44 @@
+diff -ruN a/vendor/is_executable-1.0.4/.cargo-checksum.json b/vendor/is_executable-1.0.4/.cargo-checksum.json
+--- a/vendor/is_executable-1.0.4/.cargo-checksum.json
++++ b/vendor/is_executable-1.0.4/.cargo-checksum.json
+@@ -1 +1 @@
+-{"$comment":"This file only protects against accidental modifications. It is not a security mechanism and does not protect against malicious changes.","files":{".cargo_vcs_info.json":"e00ca9bb2ce5eb4b6bdd180d11ae72a0eaf2b341e0a2fe6bb80887f01691a010",".github/workflows/ci.yml":"dc996ae5d47542092d7342136a5c027fbdf29e08b550d683d6378dbb426e4267","Cargo.toml":"0cb43dc2e485f1104a32bb6047d1ed560683fb4ce95a6dcc00b2a3208bb77b5f","Cargo.toml.orig":"61c880ee96649c6f8a34aa0ced1fbb5e3572d51075a83a6cac24f4f2d137060d","LICENSE-APACHE":"a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2","LICENSE-MIT":"7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0","README.md":"c2a92be23981c66f4de8360b48a6988e4d4fb46c9320db60746a6d3c06574b1f","src/lib.rs":"360b606ed1a8375f930a625e1a40890711110dde6a12c796514e8430dc737106","tests/i_am_executable":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","tests/i_am_executable_and_symlink":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","tests/i_am_executable_on_windows.bat":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","tests/i_am_not_executable":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","tests/i_am_not_executable_and_symlink":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","tests/tests.rs":"0c11f2152a8e0924582d2e89dbac7f24644e0363549185bd3f49d1c088c10577"},"package":"d4a1b5bad6f9072935961dfbf1cced2f3d129963d091b6f69f007fe04e758ae2"}
+\ No newline at end of file
++{"$comment": "This file only protects against accidental modifications. It is not a security mechanism and does not protect against malicious changes.", "files": {}, "package": "d4a1b5bad6f9072935961dfbf1cced2f3d129963d091b6f69f007fe04e758ae2"}
+\ No newline at end of file
+diff -ruN a/vendor/is_executable-1.0.4/src/lib.rs b/vendor/is_executable-1.0.4/src/lib.rs
+--- a/vendor/is_executable-1.0.4/src/lib.rs
++++ b/vendor/is_executable-1.0.4/src/lib.rs
+@@ -27,7 +27,7 @@
+     fn is_executable(&self) -> bool;
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ mod unix {
+     use std::os::unix::fs::PermissionsExt;
+     use std::path::Path;
+@@ -135,3 +135,5 @@
+         }
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/vendor/is_executable-1.0.4/tests/tests.rs b/vendor/is_executable-1.0.4/tests/tests.rs
+--- a/vendor/is_executable-1.0.4/tests/tests.rs
++++ b/vendor/is_executable-1.0.4/tests/tests.rs
+@@ -3,7 +3,7 @@
+ 
+ use is_executable::is_executable;
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ mod unix {
+     use super::*;
+ 
+@@ -82,3 +82,5 @@
+ fn non_existant() {
+     assert!(!is_executable("./tests/this-file-does-not-exist"));
+ }
++
++// RUSTOS-UNIX2

@@ -1,0 +1,165 @@
+//! PCI configuration space access (legacy I/O ports 0xCF8/0xCFC) and bus enumeration.
+
+use crate::arch::{inl, outl};
+use alloc::vec::Vec;
+use crate::sync::SpinLock as Mutex;
+
+const CONFIG_ADDRESS: u16 = 0xCF8;
+const CONFIG_DATA: u16 = 0xCFC;
+
+/// Config-space accesses are an address-write/data-access pair; serialise them.
+static CONFIG_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Address {
+    pub bus: u8,
+    pub dev: u8,
+    pub func: u8,
+}
+
+impl Address {
+    fn cfg_addr(&self, offset: u16) -> u32 {
+        0x8000_0000 | (self.bus as u32) << 16 | (self.dev as u32) << 11 | (self.func as u32) << 8 | (offset as u32 & 0xFC)
+    }
+
+    pub fn read32(&self, offset: u16) -> u32 {
+        let _g = CONFIG_LOCK.lock();
+        // SAFETY: 0xCF8/0xCFC are the standard PCI configuration mechanism #1 ports.
+        unsafe {
+            outl(CONFIG_ADDRESS, self.cfg_addr(offset));
+            inl(CONFIG_DATA)
+        }
+    }
+
+    pub fn write32(&self, offset: u16, value: u32) {
+        let _g = CONFIG_LOCK.lock();
+        // SAFETY: as in `read32`.
+        unsafe {
+            outl(CONFIG_ADDRESS, self.cfg_addr(offset));
+            outl(CONFIG_DATA, value);
+        }
+    }
+
+    pub fn read16(&self, offset: u16) -> u16 {
+        (self.read32(offset) >> ((offset & 2) * 8)) as u16
+    }
+
+    pub fn read8(&self, offset: u16) -> u8 {
+        (self.read32(offset) >> ((offset & 3) * 8)) as u8
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+#[allow(dead_code)] // `prog_if` / `header_type` are decoded for completeness
+pub struct Device {
+    pub addr: Address,
+    pub vendor: u16,
+    pub device: u16,
+    pub class: u8,
+    pub subclass: u8,
+    pub prog_if: u8,
+    pub header_type: u8,
+}
+
+impl Device {
+    /// Physical base of memory BAR `n` (handles 64-bit BARs). `None` for I/O or unimplemented BARs.
+    pub fn bar_mem(&self, n: u8) -> Option<u64> {
+        let off = 0x10 + n as u16 * 4;
+        let lo = self.addr.read32(off);
+        if lo & 1 != 0 || lo == 0 {
+            return None;
+        }
+        let mut base = (lo & !0xF) as u64;
+        if (lo >> 1) & 3 == 2 {
+            base |= (self.addr.read32(off + 4) as u64) << 32;
+        }
+        Some(base)
+    }
+
+    /// Enable memory-space decoding and bus mastering (DMA).
+    pub fn enable_mem_and_dma(&self) {
+        let cmd = self.addr.read32(0x04);
+        self.addr.write32(0x04, cmd | 0x2 | 0x4);
+    }
+
+    /// Iterate the capability list: `(capability offset, capability id)`.
+    pub fn capabilities(&self) -> Vec<(u16, u8)> {
+        let mut out = Vec::new();
+        if self.addr.read16(0x06) & (1 << 4) == 0 {
+            return out; // no capability list
+        }
+        let mut ptr = self.addr.read8(0x34) as u16 & !3;
+        // A malformed list could loop; a config space has at most 48 capabilities.
+        while ptr != 0 && out.len() < 48 {
+            out.push((ptr, self.addr.read8(ptr)));
+            ptr = self.addr.read8(ptr + 1) as u16 & !3;
+        }
+        out
+    }
+}
+
+/// Scan every bus and return all functions present.
+pub fn enumerate() -> Vec<Device> {
+    let mut out = Vec::new();
+    for bus in 0..=255u8 {
+        for dev in 0..32u8 {
+            let first = Address { bus, dev, func: 0 };
+            if first.read16(0) == 0xFFFF {
+                continue;
+            }
+            let multi = first.read8(0x0E) & 0x80 != 0;
+            for func in 0..if multi { 8 } else { 1 } {
+                let addr = Address { bus, dev, func };
+                let vendor = addr.read16(0);
+                if vendor == 0xFFFF {
+                    continue;
+                }
+                let class_reg = addr.read32(0x08);
+                out.push(Device {
+                    addr,
+                    vendor,
+                    device: addr.read16(2),
+                    class: (class_reg >> 24) as u8,
+                    subclass: (class_reg >> 16) as u8,
+                    prog_if: (class_reg >> 8) as u8,
+                    header_type: addr.read8(0x0E) & 0x7F,
+                });
+            }
+        }
+    }
+    out
+}
+
+pub fn class_name(class: u8, subclass: u8) -> &'static str {
+    match (class, subclass) {
+        (0x01, 0x00) => "scsi controller",
+        (0x01, 0x01) => "ide controller",
+        (0x01, 0x06) => "sata controller",
+        (0x01, 0x08) => "nvme controller",
+        (0x01, _) => "storage controller",
+        (0x02, _) => "network controller",
+        (0x03, _) => "display controller",
+        (0x06, 0x00) => "host bridge",
+        (0x06, 0x01) => "isa bridge",
+        (0x06, 0x04) => "pci bridge",
+        (0x06, _) => "bridge",
+        (0x0C, 0x03) => "usb controller",
+        _ => "other",
+    }
+}
+
+pub fn init() -> Vec<Device> {
+    let devs = enumerate();
+    for d in &devs {
+        info!(
+            "pci {:02x}:{:02x}.{} {:04x}:{:04x} {}",
+            d.addr.bus,
+            d.addr.dev,
+            d.addr.func,
+            d.vendor,
+            d.device,
+            class_name(d.class, d.subclass)
+        );
+    }
+    devs
+}

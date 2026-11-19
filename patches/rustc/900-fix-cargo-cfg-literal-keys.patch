@@ -1,0 +1,48 @@
+diff -ruN a/src/tools/cargo/Cargo.toml b/src/tools/cargo/Cargo.toml
+--- a/src/tools/cargo/Cargo.toml
++++ b/src/tools/cargo/Cargo.toml
+@@ -233,7 +233,7 @@
+ walkdir.workspace = true
+ winnow.workspace = true
+ 
+-[target.'cfg(any(unix, target_os = \"rustos\"))'.dependencies]
++[target.'cfg(any(unix, target_os = "rustos"))'.dependencies]
+ libc.workspace = true
+ 
+ [target.'cfg(target_os = "linux")'.dependencies]
+diff -ruN a/src/tools/cargo/crates/cargo-util/Cargo.toml b/src/tools/cargo/crates/cargo-util/Cargo.toml
+--- a/src/tools/cargo/crates/cargo-util/Cargo.toml
++++ b/src/tools/cargo/crates/cargo-util/Cargo.toml
+@@ -24,7 +24,7 @@
+ [target.'cfg(target_os = "macos")'.dependencies]
+ core-foundation.workspace = true
+ 
+-[target.'cfg(any(unix, target_os = \"rustos\"))'.dependencies]
++[target.'cfg(any(unix, target_os = "rustos"))'.dependencies]
+ libc.workspace = true
+ 
+ [target.'cfg(windows)'.dependencies]
+diff -ruN a/src/tools/cargo/crates/cargo-util-terminal/Cargo.toml b/src/tools/cargo/crates/cargo-util-terminal/Cargo.toml
+--- a/src/tools/cargo/crates/cargo-util-terminal/Cargo.toml
++++ b/src/tools/cargo/crates/cargo-util-terminal/Cargo.toml
+@@ -20,7 +20,7 @@
+ supports-hyperlinks.workspace = true
+ supports-unicode.workspace = true
+ 
+-[target.'cfg(any(unix, target_os = \"rustos\"))'.dependencies]
++[target.'cfg(any(unix, target_os = "rustos"))'.dependencies]
+ libc.workspace = true
+ 
+ [target.'cfg(windows)'.dependencies.windows-sys]
+diff -ruN a/src/tools/cargo/credential/cargo-credential/Cargo.toml b/src/tools/cargo/credential/cargo-credential/Cargo.toml
+--- a/src/tools/cargo/credential/cargo-credential/Cargo.toml
++++ b/src/tools/cargo/credential/cargo-credential/Cargo.toml
+@@ -14,7 +14,7 @@
+ thiserror.workspace = true
+ time.workspace = true
+ 
+-[target.'cfg(any(unix, target_os = \"rustos\"))'.dependencies]
++[target.'cfg(any(unix, target_os = "rustos"))'.dependencies]
+ libc.workspace = true
+ 
+ [target.'cfg(windows)'.dependencies]

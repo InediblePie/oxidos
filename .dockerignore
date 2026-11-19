@@ -1,0 +1,13 @@
+# The Docker build context is the repository's source only (ADR 0015).
+# Build output: never in the context (target/ is tens of GB).
+target/
+**/target/
+dist/
+dist-*/
+# VCS metadata and local state
+.git/
+.claude/
+**/.claude/
+*.fd.local
+**/*.img
+**/*.log

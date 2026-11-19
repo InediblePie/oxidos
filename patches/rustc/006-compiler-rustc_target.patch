@@ -1,0 +1,19 @@
+diff -ruN a/compiler/rustc_target/src/spec/mod.rs b/compiler/rustc_target/src/spec/mod.rs
+--- a/compiler/rustc_target/src/spec/mod.rs
++++ b/compiler/rustc_target/src/spec/mod.rs
+@@ -1543,6 +1543,7 @@
+     ("aarch64-unknown-hermit", aarch64_unknown_hermit),
+     ("riscv64gc-unknown-hermit", riscv64gc_unknown_hermit),
+     ("x86_64-unknown-hermit", x86_64_unknown_hermit),
++    ("x86_64-unknown-rustos", x86_64_unknown_rustos),
+     ("x86_64-unknown-motor", x86_64_unknown_motor),
+ 
+     ("x86_64-unikraft-linux-musl", x86_64_unikraft_linux_musl),
+@@ -1855,6 +1856,7 @@
+         Haiku = "haiku",
+         HelenOs = "helenos",
+         Hermit = "hermit",
++        Rustos = "rustos",
+         Horizon = "horizon",
+         Hurd = "hurd",
+         Illumos = "illumos",

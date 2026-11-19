@@ -1,0 +1,14 @@
+# /etc/profile: read by every login shell (then ~/.profile). Plain `sh` syntax.
+export PATH=/bin:/usr/bin
+export TERM=${TERM:-vt100}
+export PAGER=less
+export EDITOR=edit
+# The development toolchain (rustc, cargo), when installed, lives in /usr/lib/rustos with
+# links in /usr/bin, so it is already on the PATH. Cargo keeps its downloads and build
+# cache under ~/.cargo.
+if [ -d /usr/lib/rustos/bin ]; then
+    export CARGO_HOME=$HOME/.cargo
+    # cargo for rust_os has no git (libgit2 is stubbed until there is networking): new
+    # projects get no repository instead of a panic in `cargo new`.
+    export CARGO_CARGO_NEW_VCS=none
+fi

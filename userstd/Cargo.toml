@@ -1,0 +1,17 @@
+# Programs built against the ported `std` (target x86_64-unknown-rustos). This is a separate
+# workspace because it needs `-Zbuild-std` and a custom target; build it with `cargo xtask`.
+[workspace]
+resolver = "2"
+members = ["hello", "utils", "stdtest", "stdplug", "dltest", "libcmix"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[profile.release]
+panic = "unwind"
+opt-level = 2
+
+# See the root Cargo.toml: one codegen unit per compiler_builtins intrinsic, as std's workspace does.
+[profile.release.package.compiler_builtins]
+codegen-units = 10000

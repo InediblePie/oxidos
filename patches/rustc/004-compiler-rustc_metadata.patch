@@ -1,0 +1,16 @@
+diff -ruN a/compiler/rustc_metadata/src/locator.rs b/compiler/rustc_metadata/src/locator.rs
+--- a/compiler/rustc_metadata/src/locator.rs
++++ b/compiler/rustc_metadata/src/locator.rs
+@@ -715,7 +715,11 @@
+             return None;
+         }
+ 
+-        if header.triple != self.tuple {
++        let same_rustos = |a: &TargetTuple, b: &TargetTuple| {
++            let (a, b) = (a.tuple(), b.tuple());
++            a.starts_with("x86_64-unknown-rustos") && b.starts_with("x86_64-unknown-rustos")
++        };
++        if header.triple != self.tuple && !same_rustos(&header.triple, &self.tuple) {
+             info!("Rejecting via crate triple: expected {} got {}", self.tuple, header.triple);
+             crate_rejections.via_triple.push(CrateMismatch {
+                 path: libpath.to_path_buf(),

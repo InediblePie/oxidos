@@ -1,0 +1,8 @@
+diff -ruN a/vendor/git2-curl-0.21.0/.cargo-checksum.json b/vendor/git2-curl-0.21.0/.cargo-checksum.json
+--- a/vendor/git2-curl-0.21.0/.cargo-checksum.json
++++ b/vendor/git2-curl-0.21.0/.cargo-checksum.json
+@@ -1 +1 @@
+-{"$comment":"This file only protects against accidental modifications. It is not a security mechanism and does not protect against malicious changes.","files":{".cargo_vcs_info.json":"5c09714968e2f2db5d175c70559479d503cd0b7f605c74e65467545a5998b0d7","CHANGELOG.md":"433aae66b26ec1e1d867def155919cee89d831b0d14e5d20b9e80e1f11a20101","Cargo.toml":"49cac7eabb933177c492b5fa3a57813fb19e7471bb64d76777d172b81588738d","Cargo.toml.orig":"0cdf96fe7237de45f39bf1e86a9c23001af742a520117295629b5e497e7d0d50","LICENSE-APACHE":"a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2","LICENSE-MIT":"378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397","src/lib.rs":"b1919f3ae4b6e4eba32fe74167ca13393baecccb04f986cdd4de71b122d48701","tests/all.rs":"5b48bca5608c533f4763f850a9b838cffe09e73e529261f16c331e10296f8e14"},"package":"be8dcabbc09ece4d30a9aa983d5804203b7e2f8054a171f792deff59b56d31fa"}
+\ No newline at end of file
++{"$comment": "This file only protects against accidental modifications. It is not a security mechanism and does not protect against malicious changes.", "files": {}, "package": "be8dcabbc09ece4d30a9aa983d5804203b7e2f8054a171f792deff59b56d31fa"}
+\ No newline at end of file

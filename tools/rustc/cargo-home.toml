@@ -1,0 +1,7 @@
+# $CARGO_HOME/config.toml on the target (root's home is /root): the kernel's dependencies come
+# from the vendored copy in /root/vendor (there is no network yet, M19).
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "/root/vendor"

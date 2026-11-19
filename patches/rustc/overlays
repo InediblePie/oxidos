@@ -1,0 +1,10 @@
+# <dest in the tree> <file or directory of this repository>: project-authored files added after patching
+compiler/rustc_target/src/spec/targets/x86_64_unknown_rustos.rs tools/rustc/x86_64_unknown_rustos.rs
+vendor/libc-0.2.155/src/rustos.rs tools/rustc/libc-rustos.rs
+vendor/libc-0.2.158/src/rustos.rs tools/rustc/libc-rustos.rs
+vendor/libc-0.2.164/src/rustos.rs tools/rustc/libc-rustos.rs
+vendor/libc-0.2.169/src/rustos.rs tools/rustc/libc-rustos.rs
+vendor/libc-0.2.172/src/rustos.rs tools/rustc/libc-rustos.rs
+vendor/libc-0.2.184/src/rustos.rs tools/rustc/libc-rustos.rs
+vendor/libc-0.2.186/src/rustos.rs tools/rustc/libc-rustos.rs
+vendor/libc-0.2.189/src/rustos.rs tools/rustc/libc-rustos.rs

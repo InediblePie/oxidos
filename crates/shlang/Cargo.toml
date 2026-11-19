@@ -1,0 +1,7 @@
+[package]
+name = "shlang"
+version.workspace = true
+edition.workspace = true
+description = "The shell language: lexer, parser, word expansion, glob matching and arithmetic (pure logic, host-tested)"
+
+[dependencies]

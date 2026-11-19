@@ -1,0 +1,19 @@
+diff -ruN a/unwind/src/lib.rs b/unwind/src/lib.rs
+--- a/unwind/src/lib.rs
++++ b/unwind/src/lib.rs
+@@ -30,6 +30,7 @@
+         all(target_vendor = "fortanix", target_env = "sgx"),
+         all(target_os = "wasi", panic = "unwind"),
+         target_os = "xous",
++        target_os = "rustos",
+     ) => {
+         mod libunwind;
+         pub use libunwind::*;
+@@ -243,3 +244,7 @@
+ #[cfg(all(target_os = "wasi", panic = "unwind"))]
+ #[link(name = "unwind")]
+ unsafe extern "C" {}
++
++#[cfg(target_os = "rustos")]
++#[link(name = "unwind", kind = "static")]
++unsafe extern "C" {}

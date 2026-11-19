@@ -1,0 +1,7 @@
+[package]
+name = "mm"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+test = true

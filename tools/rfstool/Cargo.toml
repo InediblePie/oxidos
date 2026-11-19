@@ -1,0 +1,9 @@
+[package]
+name = "rfstool"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+blockcache = { version = "0.1.0", path = "../../crates/blockcache" }
+gpt = { version = "0.1.0", path = "../../crates/gpt" }
+rfs = { version = "0.1.0", path = "../../crates/rfs" }

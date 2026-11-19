@@ -1,0 +1,233 @@
+diff -ruN a/vendor/url-2.5.4/.cargo-checksum.json b/vendor/url-2.5.4/.cargo-checksum.json
+--- a/vendor/url-2.5.4/.cargo-checksum.json
++++ b/vendor/url-2.5.4/.cargo-checksum.json
+@@ -1 +1 @@
+-{"$comment":"This file only protects against accidental modifications. It is not a security mechanism and does not protect against malicious changes.","files":{".cargo_vcs_info.json":"b6e232145d1fda2ccd8dc09e7a2af762f052550cbc47b473dc0fbb52045e009a","Cargo.toml":"5255267c4f9539e97a3a68ed03de5c218652f1e665f9fae885620d252b7dd34e","Cargo.toml.orig":"4606503d618b4a94728ce1d40d5623e853ca6b543af94c506acb1bf0b13e6a2a","LICENSE-APACHE":"a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2","LICENSE-MIT":"76e972ac0f4ddb116e86e10100132a783931a596e7b9872eaa31be15cd4d751d","README.md":"141354cfa79fe3a7e739834bf6e001ff1293169e1809cf9eb6d5c8af0b7a191f","src/host.rs":"ba9504704f9c33517cf700d69961e251f930d68b7d4f47895745baf6d7eed1ed","src/lib.rs":"50cb052ffca9a3ca73156f06fc88c034adc75c332ab2f23a4170d3a206f386a9","src/origin.rs":"7578bfbd8da63f60f022040973c833bb615bb7c4c9f9a34022bf463386867034","src/parser.rs":"a703db38e1f38a421c1795cd928fa261e7f485b1576794a5bdb1afa9d054c7d6","src/path_segments.rs":"ae8c618ecb99d14430c79b34753d14712e221ff442bd9d1cea6de901b0c13cda","src/quirks.rs":"8ddb717579dbd4d171e4146c20a084f941cba30d43548705b98cb3d92274c81b","src/slicing.rs":"b59bf2fa4cbfd31619b860766268d4e99b46537d3b9702b73f6d0a979a7de24a","tests/expected_failures.txt":"659854bf2d0e747a4d446c49ddae780f691dc01ef96e85cdc11ce6c686abb9f0","tests/setters_tests.json":"a3a4cbd7b798bc2c4d9656dc50be7397a5a5ed1f0b52daa1da1ad654d38c1dcd","tests/unit.rs":"fd597d2ca9d890856f35271e3896f27713c33d4afd89737f7379ac71f3470586","tests/urltestdata.json":"58d67bea710d5f46324fe6841df5fd82090fe4ec2d882bc0fc7c1784d4771884","tests/wpt.rs":"8781251116a9de8169327ed40a0237ac6ff2f84e3d579d6fb6d7353362f9a48a"},"package":"32f8b686cadd1473f4bd0117a5d28d36b1ade384ea9b5069a1c40aefed7fda60"}
+\ No newline at end of file
++{"$comment": "This file only protects against accidental modifications. It is not a security mechanism and does not protect against malicious changes.", "files": {}, "package": "32f8b686cadd1473f4bd0117a5d28d36b1ade384ea9b5069a1c40aefed7fda60"}
+\ No newline at end of file
+diff -ruN a/vendor/url-2.5.4/src/lib.rs b/vendor/url-2.5.4/src/lib.rs
+--- a/vendor/url-2.5.4/src/lib.rs
++++ b/vendor/url-2.5.4/src/lib.rs
+@@ -166,9 +166,9 @@
+ use crate::net::IpAddr;
+ #[cfg(feature = "std")]
+ #[cfg(any(
+-    unix,
++    any(unix, target_os = "rustos"),
+     windows,
+-    target_os = "redox",
++    any(target_os = "redox", target_os = "rustos"),
+     target_os = "wasi",
+     target_os = "hermit"
+ ))]
+@@ -185,9 +185,9 @@
+ use percent_encoding::utf8_percent_encode;
+ #[cfg(feature = "std")]
+ #[cfg(any(
+-    unix,
++    any(unix, target_os = "rustos"),
+     windows,
+-    target_os = "redox",
++    any(target_os = "redox", target_os = "rustos"),
+     target_os = "wasi",
+     target_os = "hermit"
+ ))]
+@@ -1318,9 +1318,9 @@
+     /// ```
+     #[cfg(feature = "std")]
+     #[cfg(any(
+-        unix,
++        any(unix, target_os = "rustos"),
+         windows,
+-        target_os = "redox",
++        any(target_os = "redox", target_os = "rustos"),
+         target_os = "wasi",
+         target_os = "hermit"
+     ))]
+@@ -2508,7 +2508,7 @@
+     /// On Unix-like platforms:
+     ///
+     /// ```
+-    /// # if cfg!(unix) {
++    /// # if cfg!(any(unix, target_os = "rustos")) {
+     /// use url::Url;
+     ///
+     /// # fn run() -> Result<(), ()> {
+@@ -2530,9 +2530,9 @@
+     #[cfg(all(
+         feature = "std",
+         any(
+-            unix,
++            any(unix, target_os = "rustos"),
+             windows,
+-            target_os = "redox",
++            any(target_os = "redox", target_os = "rustos"),
+             target_os = "wasi",
+             target_os = "hermit"
+         )
+@@ -2578,9 +2578,9 @@
+     #[cfg(all(
+         feature = "std",
+         any(
+-            unix,
++            any(unix, target_os = "rustos"),
+             windows,
+-            target_os = "redox",
++            any(target_os = "redox", target_os = "rustos"),
+             target_os = "wasi",
+             target_os = "hermit"
+         )
+@@ -2704,9 +2704,9 @@
+     #[cfg(all(
+         feature = "std",
+         any(
+-            unix,
++            any(unix, target_os = "rustos"),
+             windows,
+-            target_os = "redox",
++            any(target_os = "redox", target_os = "rustos"),
+             target_os = "wasi",
+             target_os = "hermit"
+         )
+@@ -2913,7 +2913,7 @@
+ 
+ #[cfg(all(
+     feature = "std",
+-    any(unix, target_os = "redox", target_os = "wasi", target_os = "hermit")
++    any(any(unix, target_os = "rustos"), any(target_os = "redox", target_os = "rustos"), target_os = "wasi", target_os = "hermit")
+ ))]
+ fn path_to_file_url_segments(
+     path: &Path,
+@@ -2923,7 +2923,7 @@
+     use percent_encoding::percent_encode;
+     #[cfg(target_os = "hermit")]
+     use std::os::hermit::ffi::OsStrExt;
+-    #[cfg(any(unix, target_os = "redox"))]
++    #[cfg(any(any(unix, target_os = "rustos"), any(target_os = "redox", target_os = "rustos")))]
+     use std::os::unix::prelude::OsStrExt;
+     if !path.is_absolute() {
+         return Err(());
+@@ -3029,7 +3029,7 @@
+ 
+ #[cfg(all(
+     feature = "std",
+-    any(unix, target_os = "redox", target_os = "wasi", target_os = "hermit")
++    any(any(unix, target_os = "rustos"), any(target_os = "redox", target_os = "rustos"), target_os = "wasi", target_os = "hermit")
+ ))]
+ fn file_url_segments_to_pathbuf(
+     host: Option<&str>,
+@@ -3041,7 +3041,7 @@
+     use std::ffi::OsStr;
+     #[cfg(target_os = "hermit")]
+     use std::os::hermit::ffi::OsStrExt;
+-    #[cfg(any(unix, target_os = "redox"))]
++    #[cfg(any(any(unix, target_os = "rustos"), any(target_os = "redox", target_os = "rustos")))]
+     use std::os::unix::prelude::OsStrExt;
+     use std::path::PathBuf;
+ 
+@@ -3184,3 +3184,5 @@
+         }
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/vendor/url-2.5.4/tests/unit.rs b/vendor/url-2.5.4/tests/unit.rs
+--- a/vendor/url-2.5.4/tests/unit.rs
++++ b/vendor/url-2.5.4/tests/unit.rs
+@@ -38,7 +38,7 @@
+ use crate::net::{Ipv4Addr, Ipv6Addr};
+ 
+ #[cfg(feature = "std")]
+-#[cfg(any(unix, windows, target_os = "redox", target_os = "wasi"))]
++#[cfg(any(any(unix, target_os = "rustos"), windows, any(target_os = "redox", target_os = "rustos"), target_os = "wasi"))]
+ use std::path::{Path, PathBuf};
+ 
+ // https://rustwasm.github.io/wasm-bindgen/wasm-bindgen-test/usage.html
+@@ -151,7 +151,7 @@
+ }
+ 
+ #[cfg(feature = "std")]
+-#[cfg(any(unix, windows, target_os = "redox", target_os = "wasi"))]
++#[cfg(any(any(unix, target_os = "rustos"), windows, any(target_os = "redox", target_os = "rustos"), target_os = "wasi"))]
+ macro_rules! assert_from_file_path {
+     ($path: expr) => {
+         assert_from_file_path!($path, $path)
+@@ -166,9 +166,9 @@
+ 
+ #[test]
+ #[cfg(feature = "std")]
+-#[cfg(any(unix, windows))]
++#[cfg(any(any(unix, target_os = "rustos"), windows))]
+ fn new_file_paths() {
+-    if cfg!(unix) {
++    if cfg!(any(unix, target_os = "rustos")) {
+         assert_eq!(Url::from_file_path(Path::new("relative")), Err(()));
+         assert_eq!(Url::from_file_path(Path::new("../relative")), Err(()));
+     }
+@@ -179,7 +179,7 @@
+         assert_eq!(Url::from_file_path(Path::new(r"\\ucn\")), Err(()));
+     }
+ 
+-    if cfg!(unix) {
++    if cfg!(any(unix, target_os = "rustos")) {
+         assert_from_file_path!("/foo/bar");
+         assert_from_file_path!("/foo/ba\0r", "/foo/ba%00r");
+         assert_from_file_path!("/foo/ba%00r", "/foo/ba%2500r");
+@@ -188,7 +188,7 @@
+ }
+ 
+ #[test]
+-#[cfg(all(feature = "std", unix))]
++#[cfg(all(feature = "std", any(unix, target_os = "rustos")))]
+ fn new_path_bad_utf8() {
+     use std::ffi::OsStr;
+     use std::os::unix::prelude::*;
+@@ -222,11 +222,11 @@
+ #[test]
+ #[cfg(all(
+     feature = "std",
+-    any(unix, windows, target_os = "redox", target_os = "wasi")
++    any(any(unix, target_os = "rustos"), windows, any(target_os = "redox", target_os = "rustos"), target_os = "wasi")
+ ))]
+-#[cfg(any(unix, windows))]
++#[cfg(any(any(unix, target_os = "rustos"), windows))]
+ fn new_directory_paths() {
+-    if cfg!(unix) {
++    if cfg!(any(unix, target_os = "rustos")) {
+         assert_eq!(Url::from_directory_path(Path::new("relative")), Err(()));
+         assert_eq!(Url::from_directory_path(Path::new("../relative")), Err(()));
+ 
+@@ -482,7 +482,7 @@
+ 
+ #[test]
+ #[cfg(feature = "std")]
+-#[cfg(any(unix, target_os = "redox", target_os = "wasi"))]
++#[cfg(any(any(unix, target_os = "rustos"), any(target_os = "redox", target_os = "rustos"), target_os = "wasi"))]
+ #[cfg(not(windows))]
+ /// https://github.com/servo/rust-url/issues/197
+ fn issue_197() {
+@@ -669,7 +669,7 @@
+ 
+ #[test]
+ #[cfg(feature = "std")]
+-#[cfg(any(unix, windows, target_os = "redox", target_os = "wasi"))]
++#[cfg(any(any(unix, target_os = "rustos"), windows, any(target_os = "redox", target_os = "rustos"), target_os = "wasi"))]
+ fn test_socket_addrs() {
+     use std::net::ToSocketAddrs;
+ 
+@@ -974,7 +974,7 @@
+ 
+ /// https://github.com/servo/rust-url/issues/505
+ #[cfg(feature = "std")]
+-#[cfg(any(unix, target_os = "redox", target_os = "wasi"))]
++#[cfg(any(any(unix, target_os = "rustos"), any(target_os = "redox", target_os = "rustos"), target_os = "wasi"))]
+ #[cfg(not(windows))]
+ #[test]
+ fn test_url_from_file_path() {
+@@ -1379,3 +1379,5 @@
+         r#"relative URL without a base: "§invalid#+#*Ä" at line 1 column 25"#
+     );
+ }
++
++// RUSTOS-UNIX2

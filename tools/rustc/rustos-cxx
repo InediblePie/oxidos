@@ -1,0 +1,10 @@
+#!/bin/bash
+# C++ compiler wrapper for the `cc` crate when building rustc's C++ shims for rustos: clang for
+# the freestanding target, ignoring the --target the crate passes (clang does not know rustos).
+args=()
+for a in "$@"; do
+  case "$a" in --target=*|-stdlib=*) ;; *) args+=("$a");; esac
+done
+R=$(cd "$(dirname "$0")/../.." && pwd)
+# No build-machine paths in the objects (ADR 0015).
+exec clang++ --target=x86_64-unknown-none-elf -fPIC "-ffile-prefix-map=$R=/rust_os" "${args[@]}"

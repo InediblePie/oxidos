@@ -1,0 +1,4 @@
+[package]
+name = "fat32"
+version.workspace = true
+edition.workspace = true

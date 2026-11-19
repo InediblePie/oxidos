@@ -1,0 +1,7 @@
+[package]
+name = "accounts"
+version.workspace = true
+edition.workspace = true
+description = "User accounts: /etc/passwd, /etc/group and /etc/shadow records and password hashing (pure logic, host-tested)"
+
+[dependencies]

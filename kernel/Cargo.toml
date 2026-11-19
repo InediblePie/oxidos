@@ -1,0 +1,37 @@
+[package]
+name = "kernel"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "kernel"
+test = false
+bench = false
+
+[dependencies]
+abi = { version = "0.1.0", path = "../crates/abi" }
+blockcache = { version = "0.1.0", path = "../crates/blockcache" }
+elf = { version = "0.1.0", path = "../crates/elf" }
+gpt = { version = "0.1.0", path = "../crates/gpt" }
+font8x8 = { version = "0.3.1", default-features = false }
+limine = { version = "0.5", default-features = false }
+linked_list_allocator = { version = "0.10.6", default-features = false, features = ["use_spin"] }
+mm = { version = "0.1.0", path = "../crates/mm" }
+slab = { version = "0.1.0", path = "../crates/slab" }
+rfs = { version = "0.1.0", path = "../crates/rfs" }
+spin = { version = "0.12.3", default-features = false, features = ["spin_mutex", "once", "lazy"] }
+ustar = { version = "0.1.0", path = "../crates/ustar" }
+vfspath = { version = "0.1.0", path = "../crates/vfspath" }
+acpitab = { version = "0.1.0", path = "../crates/acpitab" }
+usb = { version = "0.1.0", path = "../crates/usb" }
+x86_64 = { version = "0.15", default-features = false, features = ["instructions"] }
+
+[features]
+# Boot, run the in-kernel self tests, and exit QEMU with a pass/fail code.
+selftest = []
+# Run the on-hardware test suite at boot (and then continue to the shell). Only the
+# `hwtest-installer` image enables it.
+hwtest = []
+# No behaviour change; only makes xtask put the test programs (`stdtest`) into the initramfs
+# (used by `cargo xtask stress`).
+testbin = []

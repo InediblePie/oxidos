@@ -1,0 +1,6 @@
+# /etc/shrc: read by every interactive shell before ~/.shrc.
+alias ll='ls -l'
+alias la='ls -la'
+alias l='ls'
+alias ..='cd ..'
+alias vi=edit

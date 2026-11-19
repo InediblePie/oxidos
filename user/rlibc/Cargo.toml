@@ -1,0 +1,17 @@
+[package]
+name = "rlibc"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "c"
+# libc.a for static programs, libc.so (rustc exports exactly the #[no_mangle] C API); ADR 0007.
+# C headers: include/. crt1.o comes from crt/crt1.rs.
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+abi = { path = "../../crates/abi" }
+rlibc-panic = { path = "panic" }
+dynlink = { path = "../../crates/dynlink" }
+cfloat = { path = "../../crates/cfloat" }
+libm = { version = "0.2", default-features = false }

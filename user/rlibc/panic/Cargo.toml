@@ -1,0 +1,7 @@
+[package]
+name = "rlibc-panic"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+abi = { path = "../../../crates/abi" }

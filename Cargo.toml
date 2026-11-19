@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = ["kernel", "xtask", "crates/mm", "crates/slab", "crates/abi", "crates/elf", "crates/rld", "crates/dynlink", "crates/cfloat", "crates/ustar", "crates/vfspath", "crates/acpitab", "crates/blockcache", "crates/rfs", "crates/gpt", "crates/usb", "crates/fat32", "crates/shlang", "crates/lineedit", "crates/accounts", "tools/rfstool", "user/libsys", "user/hello", "user/init", "user/sh", "user/pie", "user/ld", "user/plug", "user/plug2", "user/dyntest", "user/rlibc", "user/rlibc/panic"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[profile.dev]
+panic = "abort"
+
+# xtask hashes multi-hundred-MiB source tarballs with `accounts::Sha256` (tools/sources.toml);
+# unoptimised that takes minutes. Only the host-side dev build is affected.
+[profile.dev.package.accounts]
+opt-level = 3
+
+[profile.release]
+panic = "abort"
+lto = true
+
+# As in the standard library's own workspace: one codegen unit per intrinsic, so a linker only
+# loads the compiler_builtins members a program needs. Otherwise its weak, hidden copies of
+# libm and mem* functions come along and hide rlibc's exported definitions in libc.so (build-std
+# builds use this profile; the prebuilt x86_64-unknown-none one is already built this way).
+[profile.release.package.compiler_builtins]
+codegen-units = 10000

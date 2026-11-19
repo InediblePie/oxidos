@@ -1,0 +1,1424 @@
+diff -ruN a/src/tools/cargo/Cargo.toml b/src/tools/cargo/Cargo.toml
+--- a/src/tools/cargo/Cargo.toml
++++ b/src/tools/cargo/Cargo.toml
+@@ -233,7 +233,7 @@
+ walkdir.workspace = true
+ winnow.workspace = true
+ 
+-[target.'cfg(unix)'.dependencies]
++[target.'cfg(any(unix, target_os = \"rustos\"))'.dependencies]
+ libc.workspace = true
+ 
+ [target.'cfg(target_os = "linux")'.dependencies]
+diff -ruN a/src/tools/cargo/crates/cargo-platform/examples/matches.rs b/src/tools/cargo/crates/cargo-platform/examples/matches.rs
+--- a/src/tools/cargo/crates/cargo-platform/examples/matches.rs
++++ b/src/tools/cargo/crates/cargo-platform/examples/matches.rs
+@@ -9,7 +9,7 @@
+ 
+ static EXAMPLES: &[&str] = &[
+     "cfg(windows)",
+-    "cfg(unix)",
++    "cfg(any(unix, target_os = "rustos"))",
+     "cfg(target_os=\"macos\")",
+     "cfg(target_os=\"linux\")",
+     "cfg(any(target_arch=\"x86\", target_arch=\"x86_64\"))",
+@@ -55,3 +55,5 @@
+         .map(|line| Cfg::from_str(line).unwrap())
+         .collect()
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/crates/cargo-platform/tests/test_cfg.rs b/src/tools/cargo/crates/cargo-platform/tests/test_cfg.rs
+--- a/src/tools/cargo/crates/cargo-platform/tests/test_cfg.rs
++++ b/src/tools/cargo/crates/cargo-platform/tests/test_cfg.rs
+@@ -184,8 +184,8 @@
+ #[test]
+ fn bad_target_name() {
+     bad::<Platform>(
+-        "any(cfg(unix), cfg(windows))",
+-        "failed to parse `any(cfg(unix), cfg(windows))` as a cfg expression: \
++        "any(cfg(any(unix, target_os = "rustos")), cfg(windows))",
++        "failed to parse `any(cfg(any(unix, target_os = "rustos")), cfg(windows))` as a cfg expression: \
+          invalid target specifier: unexpected `(` character, \
+          cfg expressions must start with `cfg(`",
+     );
+@@ -252,7 +252,7 @@
+ 
+     ok("unix");
+     ok("windows");
+-    ok("any(not(unix), windows)");
++    ok("any(not(any(unix, target_os = "rustos")), windows)");
+     ok("foo");
+     ok("true");
+     ok("false");
+@@ -290,3 +290,5 @@
+         &["debug_assertions", "proc_macro"],
+     );
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/crates/cargo-test-macro/src/lib.rs b/src/tools/cargo/crates/cargo-test-macro/src/lib.rs
+--- a/src/tools/cargo/crates/cargo-test-macro/src/lib.rs
++++ b/src/tools/cargo/crates/cargo-test-macro/src/lib.rs
+@@ -424,7 +424,7 @@
+     found
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn is_executable<P: AsRef<Path>>(path: P) -> bool {
+     use std::os::unix::prelude::*;
+     std::fs::metadata(path)
+@@ -460,3 +460,5 @@
+ fn requires_external_tools() -> bool {
+     option_env!("CARGO_TEST_REQUIRE_EXTERNAL_TOOLS").is_some()
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/crates/cargo-test-support/src/lib.rs b/src/tools/cargo/crates/cargo-test-support/src/lib.rs
+--- a/src/tools/cargo/crates/cargo-test-support/src/lib.rs
++++ b/src/tools/cargo/crates/cargo-test-support/src/lib.rs
+@@ -157,7 +157,7 @@
+         fs::write(&self.path, &self.body)
+             .unwrap_or_else(|e| panic!("could not create file {}: {}", self.path.display(), e));
+ 
+-        #[cfg(unix)]
++        #[cfg(any(unix, target_os = "rustos"))]
+         if self.executable {
+             use std::os::unix::fs::PermissionsExt;
+ 
+@@ -197,7 +197,7 @@
+         }
+     }
+ 
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     fn mk(&self) {
+         self.dirname().mkdir_p();
+         t!(os::unix::fs::symlink(&self.dst, &self.src));
+@@ -535,7 +535,7 @@
+     pub fn symlink(&self, src: impl AsRef<Path>, dst: impl AsRef<Path>) {
+         let src = self.root().join(src.as_ref());
+         let dst = self.root().join(dst.as_ref());
+-        #[cfg(unix)]
++        #[cfg(any(unix, target_os = "rustos"))]
+         {
+             if let Err(e) = os::unix::fs::symlink(&src, &dst) {
+                 panic!("failed to symlink {:?} to {:?}: {:?}", src, dst, e);
+@@ -1768,3 +1768,5 @@
+         "expected deterministic mtime for {path:?}, got {timestamp}"
+     );
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/crates/cargo-util/Cargo.toml b/src/tools/cargo/crates/cargo-util/Cargo.toml
+--- a/src/tools/cargo/crates/cargo-util/Cargo.toml
++++ b/src/tools/cargo/crates/cargo-util/Cargo.toml
+@@ -24,7 +24,7 @@
+ [target.'cfg(target_os = "macos")'.dependencies]
+ core-foundation.workspace = true
+ 
+-[target.'cfg(unix)'.dependencies]
++[target.'cfg(any(unix, target_os = \"rustos\"))'.dependencies]
+ libc.workspace = true
+ 
+ [target.'cfg(windows)'.dependencies]
+diff -ruN a/src/tools/cargo/crates/cargo-util/src/paths.rs b/src/tools/cargo/crates/cargo-util/src/paths.rs
+--- a/src/tools/cargo/crates/cargo-util/src/paths.rs
++++ b/src/tools/cargo/crates/cargo-util/src/paths.rs
+@@ -210,7 +210,7 @@
+     // On unix platforms, get the permissions of the original file. Copy only the user/group/other
+     // read/write/execute permission bits. The tempfile lib defaults to an initial mode of 0o600,
+     // and we'll set the proper permissions after creating the file.
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     let perms = path.metadata().ok().map(|meta| {
+         use std::os::unix::fs::PermissionsExt;
+ 
+@@ -229,7 +229,7 @@
+     // On unix platforms, set the permissions on the newly created file. We can use fchmod (called
+     // by the std lib; subject to change) which ignores the umask so that the new file has the same
+     // permissions as the old file.
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     if let Some(perms) = perms {
+         tmp.as_file().set_permissions(perms)?;
+     }
+@@ -394,7 +394,7 @@
+ 
+ /// Converts a path to UTF-8 bytes.
+ pub fn path2bytes(path: &Path) -> Result<&[u8]> {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     {
+         use std::os::unix::prelude::*;
+         Ok(path.as_os_str().as_bytes())
+@@ -413,7 +413,7 @@
+ 
+ /// Converts UTF-8 bytes to a path.
+ pub fn bytes2path(bytes: &[u8]) -> Result<PathBuf> {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     {
+         use std::os::unix::prelude::*;
+         Ok(PathBuf::from(OsStr::from_bytes(bytes)))
+@@ -625,7 +625,7 @@
+     }
+ 
+     let link_result = if src.is_dir() {
+-        #[cfg(unix)]
++        #[cfg(any(unix, target_os = "rustos"))]
+         use std::os::unix::fs::symlink;
+         #[cfg(windows)]
+         // FIXME: This should probably panic or have a copy fallback. Symlinks
+@@ -946,7 +946,7 @@
+     }
+ 
+     #[test]
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     fn write_atomic_permissions() {
+         use std::os::unix::fs::PermissionsExt;
+ 
+@@ -977,7 +977,7 @@
+         // does not fail on valid input
+         let _joined = join_paths(&valid_paths, "TESTING1").unwrap();
+ 
+-        #[cfg(unix)]
++        #[cfg(any(unix, target_os = "rustos"))]
+         {
+             let invalid_paths = vec!["/testing/one", "/testing/t:wo/three"];
+             let err = join_paths(&invalid_paths, "TESTING2").unwrap_err();
+@@ -1017,7 +1017,7 @@
+         write(&target_path, "initial").unwrap();
+ 
+         // Create symlink
+-        #[cfg(unix)]
++        #[cfg(any(unix, target_os = "rustos"))]
+         std::os::unix::fs::symlink(&target_path, &symlink_path).unwrap();
+         #[cfg(windows)]
+         std::os::windows::fs::symlink_file(&target_path, &symlink_path).unwrap();
+@@ -1046,7 +1046,7 @@
+         std::fs::create_dir_all(&target_dir).unwrap();
+         write(&target_path, "initial").unwrap();
+ 
+-        #[cfg(unix)]
++        #[cfg(any(unix, target_os = "rustos"))]
+         std::os::unix::fs::symlink(relative_target, &symlink_path).unwrap();
+         #[cfg(windows)]
+         std::os::windows::fs::symlink_file(relative_target, &symlink_path).unwrap();
+@@ -1104,3 +1104,5 @@
+         assert!(file_path.exists());
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/crates/cargo-util/src/process_builder.rs b/src/tools/cargo/crates/cargo-util/src/process_builder.rs
+--- a/src/tools/cargo/crates/cargo-util/src/process_builder.rs
++++ b/src/tools/cargo/crates/cargo-util/src/process_builder.rs
+@@ -529,7 +529,7 @@
+             cmd.args(iter);
+             cmd
+         };
+-        #[cfg(unix)]
++        #[cfg(any(unix, target_os = "rustos"))]
+         if let Some(arg0) = self.get_arg0() {
+             use std::os::unix::process::CommandExt as _;
+             command.arg0(arg0);
+@@ -632,7 +632,7 @@
+     });
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ mod imp {
+     use super::{ProcessBuilder, ProcessError, close_tempfile_and_log_error, debug_force_argfile};
+     use anyhow::Result;
+@@ -744,7 +744,7 @@
+             std::ffi::OsString::from_wide(&[0x0066, 0x006f, 0xD800, 0x006f])
+         };
+ 
+-        #[cfg(unix)]
++        #[cfg(any(unix, target_os = "rustos"))]
+         let invalid_arg = {
+             use std::os::unix::ffi::OsStrExt;
+             std::ffi::OsStr::from_bytes(&[0x66, 0x6f, 0x80, 0x6f]).to_os_string()
+@@ -758,3 +758,5 @@
+         );
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/crates/cargo-util/src/process_error.rs b/src/tools/cargo/crates/cargo-util/src/process_error.rs
+--- a/src/tools/cargo/crates/cargo-util/src/process_error.rs
++++ b/src/tools/cargo/crates/cargo-util/src/process_error.rs
+@@ -109,7 +109,7 @@
+ pub fn exit_status_to_string(status: ExitStatus) -> String {
+     return status_to_string(status);
+ 
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     fn status_to_string(status: ExitStatus) -> String {
+         use std::os::unix::process::*;
+ 
+@@ -198,3 +198,5 @@
+     // ones are abnormal termination.
+     code >= 0 && code <= 127
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/crates/cargo-util/src/read2.rs b/src/tools/cargo/crates/cargo-util/src/read2.rs
+--- a/src/tools/cargo/crates/cargo-util/src/read2.rs
++++ b/src/tools/cargo/crates/cargo-util/src/read2.rs
+@@ -1,6 +1,6 @@
+ pub use self::imp::read2;
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ mod imp {
+     use libc::{F_GETFL, F_SETFL, O_NONBLOCK, c_int, fcntl};
+     use std::io;
+@@ -187,3 +187,5 @@
+         unsafe { slice::from_raw_parts_mut(v.as_mut_ptr().add(v.len()), v.capacity() - v.len()) }
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/crates/cargo-util-terminal/Cargo.toml b/src/tools/cargo/crates/cargo-util-terminal/Cargo.toml
+--- a/src/tools/cargo/crates/cargo-util-terminal/Cargo.toml
++++ b/src/tools/cargo/crates/cargo-util-terminal/Cargo.toml
+@@ -20,7 +20,7 @@
+ supports-hyperlinks.workspace = true
+ supports-unicode.workspace = true
+ 
+-[target.'cfg(unix)'.dependencies]
++[target.'cfg(any(unix, target_os = \"rustos\"))'.dependencies]
+ libc.workspace = true
+ 
+ [target.'cfg(windows)'.dependencies.windows-sys]
+diff -ruN a/src/tools/cargo/crates/cargo-util-terminal/src/shell.rs b/src/tools/cargo/crates/cargo-util-terminal/src/shell.rs
+--- a/src/tools/cargo/crates/cargo-util-terminal/src/shell.rs
++++ b/src/tools/cargo/crates/cargo-util-terminal/src/shell.rs
+@@ -631,7 +631,7 @@
+     anstyle_progress::supports_term_progress(stream.is_terminal())
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ mod imp {
+     use super::{Shell, TtyWidth};
+     use std::mem;
+@@ -732,3 +732,5 @@
+         _ => (),
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/credential/cargo-credential/Cargo.toml b/src/tools/cargo/credential/cargo-credential/Cargo.toml
+--- a/src/tools/cargo/credential/cargo-credential/Cargo.toml
++++ b/src/tools/cargo/credential/cargo-credential/Cargo.toml
+@@ -14,7 +14,7 @@
+ thiserror.workspace = true
+ time.workspace = true
+ 
+-[target.'cfg(unix)'.dependencies]
++[target.'cfg(any(unix, target_os = \"rustos\"))'.dependencies]
+ libc.workspace = true
+ 
+ [target.'cfg(windows)'.dependencies]
+diff -ruN a/src/tools/cargo/credential/cargo-credential/src/stdio.rs b/src/tools/cargo/credential/cargo-credential/src/stdio.rs
+--- a/src/tools/cargo/credential/cargo-credential/src/stdio.rs
++++ b/src/tools/cargo/credential/cargo-credential/src/stdio.rs
+@@ -79,7 +79,7 @@
+     }
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ mod imp {
+     use super::Stdio;
+     use libc::{STDIN_FILENO, STDOUT_FILENO, close, dup, dup2};
+@@ -161,3 +161,5 @@
+         }
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/src/bin/cargo/main.rs b/src/tools/cargo/src/bin/cargo/main.rs
+--- a/src/tools/cargo/src/bin/cargo/main.rs
++++ b/src/tools/cargo/src/bin/cargo/main.rs
+@@ -329,7 +329,7 @@
+     Err(CliError::new(err, 101))
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn is_executable<P: AsRef<Path>>(path: P) -> bool {
+     use std::os::unix::prelude::*;
+     fs::metadata(path)
+@@ -391,3 +391,5 @@
+             .expect("set_verify_owner_validation should never fail");
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/src/context/mod.rs b/src/tools/cargo/src/context/mod.rs
+--- a/src/tools/cargo/src/context/mod.rs
++++ b/src/tools/cargo/src/context/mod.rs
+@@ -2278,7 +2278,7 @@
+ 
+     return Ok(());
+ 
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     fn set_permissions(file: &File, mode: u32) -> CargoResult<()> {
+         use std::os::unix::fs::PermissionsExt;
+ 
+@@ -2288,7 +2288,7 @@
+         Ok(())
+     }
+ 
+-    #[cfg(not(unix))]
++    #[cfg(not(any(unix, target_os = "rustos")))]
+     fn set_permissions(_file: &File, _mode: u32) -> CargoResult<()> {
+         Ok(())
+     }
+@@ -2591,3 +2591,5 @@
+         assert_sync::<GlobalContext>();
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/src/ops/cargo_clean.rs b/src/tools/cargo/src/ops/cargo_clean.rs
+--- a/src/tools/cargo/src/ops/cargo_clean.rs
++++ b/src/tools/cargo/src/ops/cargo_clean.rs
+@@ -763,7 +763,7 @@
+ struct FileId((u64, u64));
+ 
+ impl FileId {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     fn new_with_link_count(meta: &fs::Metadata, _path: &Path) -> Option<(Self, u64)> {
+         use std::os::unix::fs::MetadataExt;
+         Some((FileId((meta.dev(), meta.ino())), meta.nlink() as u64))
+@@ -812,3 +812,5 @@
+         ))
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/src/ops/cargo_fix/mod.rs b/src/tools/cargo/src/ops/cargo_fix/mod.rs
+--- a/src/tools/cargo/src/ops/cargo_fix/mod.rs
++++ b/src/tools/cargo/src/ops/cargo_fix/mod.rs
+@@ -1132,7 +1132,7 @@
+ }
+ 
+ fn exit_with(status: ExitStatus) -> ! {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     {
+         use std::os::unix::prelude::*;
+         if let Some(signal) = status.signal() {
+@@ -1431,3 +1431,5 @@
+         }
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/src/ops/cargo_vendor.rs b/src/tools/cargo/src/ops/cargo_vendor.rs
+--- a/src/tools/cargo/src/ops/cargo_vendor.rs
++++ b/src/tools/cargo/src/ops/cargo_vendor.rs
+@@ -473,7 +473,7 @@
+             )?
+         } else {
+             let mut src = File::open(&p).with_context(|| format!("failed to open {:?}", &p))?;
+-            #[cfg(unix)]
++            #[cfg(any(unix, target_os = "rustos"))]
+             {
+                 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+                 let src_metadata = src
+@@ -666,3 +666,5 @@
+         _ => true,
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/src/sources/git/known_hosts.rs b/src/tools/cargo/src/sources/git/known_hosts.rs
+--- a/src/tools/cargo/src/sources/git/known_hosts.rs
++++ b/src/tools/cargo/src/sources/git/known_hosts.rs
+@@ -518,7 +518,7 @@
+         .get_env_os("__CARGO_TEST_DISABLE_GLOBAL_KNOWN_HOST")
+         .is_some()
+     {
+-    } else if cfg!(unix) {
++    } else if cfg!(any(unix, target_os = "rustos")) {
+         result.push(PathBuf::from("/etc/ssh/ssh_known_hosts"));
+     } else if cfg!(windows) {
+         // The msys/cygwin version of OpenSSH uses `/etc` from the posix root
+@@ -1014,3 +1014,5 @@
+         );
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/src/sources/registry/mod.rs b/src/tools/cargo/src/sources/registry/mod.rs
+--- a/src/tools/cargo/src/sources/registry/mod.rs
++++ b/src/tools/cargo/src/sources/registry/mod.rs
+@@ -956,7 +956,7 @@
+ /// [`umask`]: https://man7.org/linux/man-pages/man2/umask.2.html
+ #[allow(unused_variables)]
+ fn set_mask<R: Read>(tar: &mut Archive<R>) {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     tar.set_mask(crate::util::get_umask());
+ }
+ 
+@@ -1056,3 +1056,5 @@
+         }
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/src/util/cache_lock.rs b/src/tools/cargo/src/util/cache_lock.rs
+--- a/src/tools/cargo/src/util/cache_lock.rs
++++ b/src/tools/cargo/src/util/cache_lock.rs
+@@ -547,10 +547,12 @@
+                 return true;
+             }
+ 
+-            #[cfg(unix)]
++            #[cfg(any(unix, target_os = "rustos"))]
+             return io.raw_os_error() == Some(libc::EROFS);
+         }
+ 
+         false
+     })
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/src/util/flock.rs b/src/tools/cargo/src/util/flock.rs
+--- a/src/tools/cargo/src/util/flock.rs
++++ b/src/tools/cargo/src/util/flock.rs
+@@ -465,7 +465,7 @@
+     false
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn error_unsupported(err: &std::io::Error) -> bool {
+     match err.raw_os_error() {
+         // Unfortunately, depending on the target, these may or may not be the same.
+@@ -585,3 +585,5 @@
+             || error.kind() == io::ErrorKind::WouldBlock
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/src/util/job.rs b/src/tools/cargo/src/util/job.rs
+--- a/src/tools/cargo/src/util/job.rs
++++ b/src/tools/cargo/src/util/job.rs
+@@ -21,7 +21,7 @@
+     unsafe { imp::setup() }
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ mod imp {
+     use std::env;
+ 
+@@ -153,3 +153,5 @@
+         }
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/src/util/mod.rs b/src/tools/cargo/src/util/mod.rs
+--- a/src/tools/cargo/src/util/mod.rs
++++ b/src/tools/cargo/src/util/mod.rs
+@@ -166,7 +166,7 @@
+ /// Get the current [`umask`] value.
+ ///
+ /// [`umask`]: https://man7.org/linux/man-pages/man2/umask.2.html
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ pub fn get_umask() -> u32 {
+     use std::sync::OnceLock;
+     static UMASK: OnceLock<libc::mode_t> = OnceLock::new();
+@@ -212,3 +212,5 @@
+         );
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/artifact_dep.rs b/src/tools/cargo/tests/testsuite/artifact_dep.rs
+--- a/src/tools/cargo/tests/testsuite/artifact_dep.rs
++++ b/src/tools/cargo/tests/testsuite/artifact_dep.rs
+@@ -3473,7 +3473,7 @@
+                 version = "0.0.0"
+                 edition = "2015"
+ 
+-                [target.'cfg(unix)'.dependencies]
++                [target.'cfg(any(unix, target_os = "rustos"))'.dependencies]
+                 qux = { path = "qux/" }
+             "#,
+         )
+@@ -3540,7 +3540,7 @@
+                     version = "0.0.0"
+                     edition = "2015"
+ 
+-                    [target.'cfg(unix)'.dependencies]
++                    [target.'cfg(any(unix, target_os = "rustos"))'.dependencies]
+                     qux = { path = "qux/" }
+                 "#,
+             )
+@@ -3849,3 +3849,5 @@
+         .masquerade_as_nightly_cargo(&["bindeps"])
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/bad_config.rs b/src/tools/cargo/tests/testsuite/bad_config.rs
+--- a/src/tools/cargo/tests/testsuite/bad_config.rs
++++ b/src/tools/cargo/tests/testsuite/bad_config.rs
+@@ -807,7 +807,7 @@
+ [source.alternative]
+ replace-with = "…"
+ 
+-[target.'cfg(unix)']
++[target.'cfg(any(unix, target_os = "rustos"))']
+ linker = "…"
+ 
+ [term]
+@@ -853,7 +853,7 @@
+ [HELP] resolver is a valid .cargo/config.toml key
+ [WARNING] Cargo.toml: unused manifest key: source
+ [HELP] source is a valid .cargo/config.toml key
+-[WARNING] Cargo.toml: unused manifest key: target.cfg(unix).linker
++[WARNING] Cargo.toml: unused manifest key: target.cfg(any(unix, target_os = "rustos")).linker
+ [WARNING] Cargo.toml: unused manifest key: target.foo.bar
+ [WARNING] Cargo.toml: unused manifest key: term
+ [HELP] term is a valid .cargo/config.toml key
+@@ -3095,7 +3095,7 @@
+             ".cargo/config.toml",
+             r#"
+             [build]
+-            target.'cfg(unix)' = "x86_64"
++            target.'cfg(any(unix, target_os = "rustos"))' = "x86_64"
+             "#,
+         )
+         .file("src/lib.rs", "")
+@@ -4201,3 +4201,5 @@
+ "#]])
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/build.rs b/src/tools/cargo/tests/testsuite/build.rs
+--- a/src/tools/cargo/tests/testsuite/build.rs
++++ b/src/tools/cargo/tests/testsuite/build.rs
+@@ -2702,7 +2702,7 @@
+         .run();
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ #[cargo_test]
+ fn credentials_is_unreadable() {
+     use cargo_test_support::paths::home;
+@@ -2729,7 +2729,7 @@
+     p.cargo("build").run();
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ #[cargo_test]
+ fn ignore_bad_directories() {
+     use std::os::unix::prelude::*;
+@@ -5673,7 +5673,7 @@
+         .run();
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ #[cargo_test]
+ fn signal_display() {
+     // Cause the compiler to crash with a signal.
+@@ -7050,3 +7050,5 @@
+ "#]].unordered())
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/build_dir.rs b/src/tools/cargo/tests/testsuite/build_dir.rs
+--- a/src/tools/cargo/tests/testsuite/build_dir.rs
++++ b/src/tools/cargo/tests/testsuite/build_dir.rs
+@@ -1017,7 +1017,7 @@
+ /// directory and then compare the build-dir paths.
+ #[cargo_test]
+ fn template_workspace_path_hash_should_handle_symlink() {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     use std::os::unix::fs::symlink;
+     #[cfg(windows)]
+     use std::os::windows::fs::symlink_dir as symlink;
+@@ -1622,3 +1622,5 @@
+         "Expected `{pattern}` to match existing file but was not found.",
+     )
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/build_dir_fine_grain_locking.rs b/src/tools/cargo/tests/testsuite/build_dir_fine_grain_locking.rs
+--- a/src/tools/cargo/tests/testsuite/build_dir_fine_grain_locking.rs
++++ b/src/tools/cargo/tests/testsuite/build_dir_fine_grain_locking.rs
+@@ -1079,7 +1079,7 @@
+ /// directory and then compare the build-dir paths.
+ #[cargo_test]
+ fn template_workspace_path_hash_should_handle_symlink() {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     use std::os::unix::fs::symlink;
+     #[cfg(windows)]
+     use std::os::windows::fs::symlink_dir as symlink;
+@@ -1473,3 +1473,5 @@
+         "Expected `{pattern}` to match existing file but was not found.",
+     )
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/build_dir_legacy.rs b/src/tools/cargo/tests/testsuite/build_dir_legacy.rs
+--- a/src/tools/cargo/tests/testsuite/build_dir_legacy.rs
++++ b/src/tools/cargo/tests/testsuite/build_dir_legacy.rs
+@@ -1069,7 +1069,7 @@
+ /// directory and then compare the build-dir paths.
+ #[cargo_test]
+ fn template_workspace_path_hash_should_handle_symlink() {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     use std::os::unix::fs::symlink;
+     #[cfg(windows)]
+     use std::os::windows::fs::symlink_dir as symlink;
+@@ -1521,3 +1521,5 @@
+         "Expected `{pattern}` to match existing file but was not found.",
+     )
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/build_script.rs b/src/tools/cargo/tests/testsuite/build_script.rs
+--- a/src/tools/cargo/tests/testsuite/build_script.rs
++++ b/src/tools/cargo/tests/testsuite/build_script.rs
+@@ -5452,7 +5452,7 @@
+ 
+                 fn main() {
+                     let fam = env::var("CARGO_CFG_TARGET_FAMILY").unwrap();
+-                    if cfg!(unix) {
++                    if cfg!(any(unix, target_os = "rustos")) {
+                         assert!(fam.contains("unix"));
+                     } else if cfg!(windows) {
+                         assert!(fam.contains("windows"));
+@@ -7340,3 +7340,5 @@
+         .enable_mac_dsym()
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/build_script_env.rs b/src/tools/cargo/tests/testsuite/build_script_env.rs
+--- a/src/tools/cargo/tests/testsuite/build_script_env.rs
++++ b/src/tools/cargo/tests/testsuite/build_script_env.rs
+@@ -374,7 +374,7 @@
+ [foo 0.0.1] CARGO_CFG_WINDOWS=Ok(\"\")
+ ...",
+     );
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     check.with_stderr_data(
+         "\
+ ...
+@@ -591,3 +591,5 @@
+     p.cargo("check").run();
+     p.cargo("check --release").run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/cargo_add/symlink.rs b/src/tools/cargo/tests/testsuite/cargo_add/symlink.rs
+--- a/src/tools/cargo/tests/testsuite/cargo_add/symlink.rs
++++ b/src/tools/cargo/tests/testsuite/cargo_add/symlink.rs
+@@ -25,7 +25,7 @@
+ 
+     fs::remove_file(project.root().join("Cargo.toml")).unwrap();
+ 
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     {
+         use std::os::unix::fs::symlink;
+         symlink(
+@@ -52,3 +52,5 @@
+     let target_content = fs::read_to_string(target_dir.join("Cargo.toml")).unwrap();
+     assert!(target_content.contains("test-dep"));
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/cargo_init/mod.rs b/src/tools/cargo/tests/testsuite/cargo_init/mod.rs
+--- a/src/tools/cargo/tests/testsuite/cargo_init/mod.rs
++++ b/src/tools/cargo/tests/testsuite/cargo_init/mod.rs
+@@ -32,7 +32,7 @@
+ mod multibin_project_name_clash;
+ #[cfg(not(windows))]
+ mod no_filename;
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ mod path_contains_separator;
+ mod pijul_autodetect;
+ mod reserved_name;
+@@ -46,3 +46,5 @@
+ mod unknown_flags;
+ mod with_argument;
+ mod workspace_add_member;
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/cfg.rs b/src/tools/cargo/tests/testsuite/cfg.rs
+--- a/src/tools/cargo/tests/testsuite/cfg.rs
++++ b/src/tools/cargo/tests/testsuite/cfg.rs
+@@ -17,7 +17,7 @@
+                 edition = "2015"
+                 authors = []
+ 
+-                [target.'cfg(unix)'.dependencies]
++                [target.'cfg(any(unix, target_os = "rustos"))'.dependencies]
+                 b = { path = 'b' }
+                 [target."cfg(windows)".dependencies]
+                 b = { path = 'b' }
+@@ -32,7 +32,7 @@
+ 
+ #[cargo_test]
+ fn dont_include() {
+-    let other_family = if cfg!(unix) { "windows" } else { "unix" };
++    let other_family = if cfg!(any(unix, target_os = "rustos")) { "windows" } else { "unix" };
+     let p = project()
+         .file(
+             "Cargo.toml",
+@@ -68,7 +68,7 @@
+ fn works_through_the_registry() {
+     Package::new("baz", "0.1.0").publish();
+     Package::new("bar", "0.1.0")
+-        .target_dep("baz", "0.1.0", "cfg(unix)")
++        .target_dep("baz", "0.1.0", "cfg(any(unix, target_os = "rustos"))")
+         .target_dep("baz", "0.1.0", "cfg(windows)")
+         .publish();
+ 
+@@ -113,8 +113,8 @@
+ 
+ #[cargo_test]
+ fn ignore_version_from_other_platform() {
+-    let this_family = if cfg!(unix) { "unix" } else { "windows" };
+-    let other_family = if cfg!(unix) { "windows" } else { "unix" };
++    let this_family = if cfg!(any(unix, target_os = "rustos")) { "unix" } else { "windows" };
++    let other_family = if cfg!(any(unix, target_os = "rustos")) { "windows" } else { "unix" };
+     Package::new("bar", "0.1.0").publish();
+     Package::new("bar", "0.2.0").publish();
+ 
+@@ -234,7 +234,7 @@
+                     edition = "2015"
+                     authors = []
+ 
+-                    [target.'cfg(unix)'.dependencies]
++                    [target.'cfg(any(unix, target_os = "rustos"))'.dependencies]
+                     b = {{ path = 'b' }}
+                     [target.'cfg(target_family = "unix")'.dependencies]
+                     b = {{ path = 'b' }}
+@@ -242,7 +242,7 @@
+                     b = {{ path = 'b' }}
+                     [target.'cfg(target_family = "windows")'.dependencies]
+                     b = {{ path = 'b' }}
+-                    [target."cfg(any(windows, unix))".dependencies]
++                    [target."cfg(any(windows, any(unix, target_os = "rustos")))".dependencies]
+                     b = {{ path = 'b' }}
+ 
+                     [target.{}.dependencies]
+@@ -270,7 +270,7 @@
+                 edition = "2015"
+                 authors = []
+ 
+-                [target."cfg(any(windows, unix))".dependencies]
++                [target."cfg(any(windows, any(unix, target_os = "rustos")))".dependencies]
+                 b = { path = 'b' }
+             "#,
+         )
+@@ -838,3 +838,5 @@
+ "#]])
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/clean.rs b/src/tools/cargo/tests/testsuite/clean.rs
+--- a/src/tools/cargo/tests/testsuite/clean.rs
++++ b/src/tools/cargo/tests/testsuite/clean.rs
+@@ -925,7 +925,7 @@
+         .run();
+ }
+ 
+-#[cfg(any(unix, windows))]
++#[cfg(any(any(unix, target_os = "rustos"), windows))]
+ #[cargo_test]
+ fn clean_accounts_for_hardlinks() {
+     let p = project()
+@@ -1243,3 +1243,5 @@
+ "#]])
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/config.rs b/src/tools/cargo/tests/testsuite/config.rs
+--- a/src/tools/cargo/tests/testsuite/config.rs
++++ b/src/tools/cargo/tests/testsuite/config.rs
+@@ -179,7 +179,7 @@
+     write_config_at(paths::root().join(".cargo/config.toml"), config);
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn symlink_file(target: &Path, link: &Path) -> io::Result<()> {
+     os::unix::fs::symlink(target, link)
+ }
+@@ -2573,7 +2573,7 @@
+ 
+     use cargo_test_support::basic_manifest;
+ 
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     use std::os::unix::fs::symlink;
+ 
+     #[cfg(windows)]
+@@ -2725,3 +2725,5 @@
+     let expected = str![""];
+     assert_e2e().eq(&output, expected);
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/death.rs b/src/tools/cargo/tests/testsuite/death.rs
+--- a/src/tools/cargo/tests/testsuite/death.rs
++++ b/src/tools/cargo/tests/testsuite/death.rs
+@@ -88,7 +88,7 @@
+     );
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ pub fn ctrl_c(child: &mut Child) {
+     let r = unsafe { libc::kill(-(child.id() as i32), libc::SIGINT) };
+     if r < 0 {
+@@ -100,3 +100,5 @@
+ pub fn ctrl_c(child: &mut Child) {
+     child.kill().unwrap();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/git.rs b/src/tools/cargo/tests/testsuite/git.rs
+--- a/src/tools/cargo/tests/testsuite/git.rs
++++ b/src/tools/cargo/tests/testsuite/git.rs
+@@ -4742,7 +4742,7 @@
+ }
+ 
+ #[cargo_test]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn simple_with_fifo() {
+     let git_project = git::new("foo", |project| {
+         project
+@@ -5347,3 +5347,5 @@
+     assert!(lock.contains(&format!("?branch=master#{rev1}")));
+     assert!(lock.contains(&format!("?branch=master#{rev2}")));
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/https.rs b/src/tools/cargo/tests/testsuite/https.rs
+--- a/src/tools/cargo/tests/testsuite/https.rs
++++ b/src/tools/cargo/tests/testsuite/https.rs
+@@ -35,7 +35,7 @@
+     // I think the text here depends on the curl backend.
+     let err_msg = if cfg!(target_os = "macos") {
+         "untrusted connection error; class=Ssl (16)[..]"
+-    } else if cfg!(unix) {
++    } else if cfg!(any(unix, target_os = "rustos")) {
+         "the SSL certificate is invalid; class=Ssl (16)[..]"
+     } else if cfg!(windows) {
+         "user cancelled certificate check; class=Http (34); code=Certificate (-17)"
+@@ -179,3 +179,5 @@
+ "#]])
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/inheritable_workspace_fields.rs b/src/tools/cargo/tests/testsuite/inheritable_workspace_fields.rs
+--- a/src/tools/cargo/tests/testsuite/inheritable_workspace_fields.rs
++++ b/src/tools/cargo/tests/testsuite/inheritable_workspace_fields.rs
+@@ -1093,7 +1093,7 @@
+             version = "0.2.0"
+             edition = "2015"
+             authors = []
+-            [target.'cfg(unix)'.dependencies]
++            [target.'cfg(any(unix, target_os = "rustos"))'.dependencies]
+             dep.workspace = true
+             [target.'cfg(windows)'.dependencies]
+             dep.workspace = true
+@@ -1991,3 +1991,5 @@
+ "#]])
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/install.rs b/src/tools/cargo/tests/testsuite/install.rs
+--- a/src/tools/cargo/tests/testsuite/install.rs
++++ b/src/tools/cargo/tests/testsuite/install.rs
+@@ -2426,7 +2426,7 @@
+             // This triggers discover_git_and_list_files for detecting changed files.
+             .file("build.rs", "fn main() {}")
+     });
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     use std::os::unix::fs::symlink;
+     #[cfg(windows)]
+     use std::os::windows::fs::symlink_dir as symlink;
+@@ -3395,3 +3395,5 @@
+ "#]])
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/jobserver.rs b/src/tools/cargo/tests/testsuite/jobserver.rs
+--- a/src/tools/cargo/tests/testsuite/jobserver.rs
++++ b/src/tools/cargo/tests/testsuite/jobserver.rs
+@@ -25,7 +25,7 @@
+     validate(val);
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn validate(s: &str) {
+     use std::fs::{self, File};
+     use std::io::*;
+@@ -429,3 +429,5 @@
+ "#]])
+     .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/new.rs b/src/tools/cargo/tests/testsuite/new.rs
+--- a/src/tools/cargo/tests/testsuite/new.rs
++++ b/src/tools/cargo/tests/testsuite/new.rs
+@@ -576,7 +576,7 @@
+         .run();
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ #[cargo_test]
+ fn path_with_invalid_character() {
+     cargo_process("new --name testing test:ing")
+@@ -589,3 +589,5 @@
+ "#]])
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/open_namespaces.rs b/src/tools/cargo/tests/testsuite/open_namespaces.rs
+--- a/src/tools/cargo/tests/testsuite/open_namespaces.rs
++++ b/src/tools/cargo/tests/testsuite/open_namespaces.rs
+@@ -260,7 +260,7 @@
+ }
+ 
+ #[cargo_test(nightly, reason = "-Zscript is unstable")]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn namespaced_script_name() {
+     let p = cargo_test_support::project()
+         .file(
+@@ -419,7 +419,7 @@
+ }
+ 
+ #[cargo_test]
+-#[cfg(unix)] // until we get proper packaging support
++#[cfg(any(unix, target_os = "rustos"))] // until we get proper packaging support
+ fn publish_namespaced() {
+     use cargo_test_support::registry::RegistryBuilder;
+     let registry = RegistryBuilder::new().http_api().http_index().build();
+@@ -460,3 +460,5 @@
+ "#]])
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/package.rs b/src/tools/cargo/tests/testsuite/package.rs
+--- a/src/tools/cargo/tests/testsuite/package.rs
++++ b/src/tools/cargo/tests/testsuite/package.rs
+@@ -660,7 +660,7 @@
+ /// This test requires you to be able to make symlinks.
+ /// For windows, this may require you to enable developer mode.
+ fn package_symlink_to_submodule() {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     use std::os::unix::fs::symlink;
+     #[cfg(windows)]
+     use std::os::windows::fs::symlink_dir as symlink;
+@@ -785,7 +785,7 @@
+ }
+ 
+ // Windows doesn't allow these characters in filenames.
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ #[cargo_test]
+ fn package_weird_characters() {
+     let p = project()
+@@ -853,7 +853,7 @@
+ /// This test requires you to be able to make symlinks.
+ /// For windows, this may require you to enable developer mode.
+ fn broken_symlink() {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     use std::os::unix::fs::symlink;
+     #[cfg(windows)]
+     use std::os::windows::fs::symlink_dir as symlink;
+@@ -905,7 +905,7 @@
+ /// This test requires you to be able to make symlinks.
+ /// For windows, this may require you to enable developer mode.
+ fn broken_but_excluded_symlink() {
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     use std::os::unix::fs::symlink;
+     #[cfg(windows)]
+     use std::os::windows::fs::symlink_dir as symlink;
+@@ -4364,7 +4364,7 @@
+             // Triggers discover_git_and_list_files for detecting changed files.
+             .file("build.rs", "fn main() {}")
+     });
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     use std::os::unix::fs::symlink;
+     #[cfg(windows)]
+     use std::os::windows::fs::symlink_dir as symlink;
+@@ -7543,7 +7543,7 @@
+ }
+ 
+ #[cargo_test]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn simple_with_fifo() {
+     let p = project()
+         .file(
+@@ -8120,3 +8120,5 @@
+         "tmp-registry crate checksum should match index entry"
+     );
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/profile_trim_paths.rs b/src/tools/cargo/tests/testsuite/profile_trim_paths.rs
+--- a/src/tools/cargo/tests/testsuite/profile_trim_paths.rs
++++ b/src/tools/cargo/tests/testsuite/profile_trim_paths.rs
+@@ -1176,7 +1176,7 @@
+     }
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ #[cargo_test(requires = "lldb")]
+ fn lldb_works_after_trimmed() {
+     use cargo_test_support::compare::assert_e2e;
+@@ -2019,7 +2019,7 @@
+     }
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ #[cargo_test(requires = "lldb")]
+ fn unremap_file_works_in_lldb() {
+     #[cfg(target_os = "macos")]
+@@ -2102,7 +2102,7 @@
+ 
+ /// Source markers on breakpoints.
+ #[cfg(any(
+-    unix,
++    any(unix, target_os = "rustos"),
+     all(target_os = "windows", target_env = "gnu", not(target_abi = "llvm"))
+ ))]
+ const UNREMAP_MARKERS: &[&str] = &[
+@@ -2114,7 +2114,7 @@
+ 
+ /// Builds a `-Ztrim-paths` project covering several remap kinds via [`UNREMAP_MARKERS`].
+ #[cfg(any(
+-    unix,
++    any(unix, target_os = "rustos"),
+     all(target_os = "windows", target_env = "gnu", not(target_abi = "llvm"))
+ ))]
+ fn unremap_debugger_project() -> cargo_test_support::Project {
+@@ -2233,7 +2233,7 @@
+ 
+ /// Parses an unremap file into the substitution pairs for a debugger to consume.
+ #[cfg(any(
+-    unix,
++    any(unix, target_os = "rustos"),
+     all(target_os = "windows", target_env = "gnu", not(target_abi = "llvm"))
+ ))]
+ fn unremap_substitutions(artifact: &std::path::Path) -> Vec<(String, String)> {
+@@ -2252,3 +2252,5 @@
+ 
+     pairs
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/publish.rs b/src/tools/cargo/tests/testsuite/publish.rs
+--- a/src/tools/cargo/tests/testsuite/publish.rs
++++ b/src/tools/cargo/tests/testsuite/publish.rs
+@@ -1831,14 +1831,14 @@
+             renamed-dev-only01 = { path = "../renamed-dev-only", features = ["cat"], package = "renamed-dev-only" }
+             normal-and-dev = { version = "1.0", features = ["cat"] }
+ 
+-            [target.'cfg(unix)'.dependencies]
++            [target.'cfg(any(unix, target_os = "rustos"))'.dependencies]
+             target-normal-only = { version = "1.0", features = ["cat"] }
+             target-normal-and-dev = { version = "1.0", features = ["cat"] }
+ 
+-            [target.'cfg(unix)'.build-dependencies]
++            [target.'cfg(any(unix, target_os = "rustos"))'.build-dependencies]
+             target-build-only = { version = "1.0", features = ["cat"] }
+ 
+-            [target.'cfg(unix)'.dev-dependencies]
++            [target.'cfg(any(unix, target_os = "rustos"))'.dev-dependencies]
+             target-dev-only = { path = "../dev-only", features = ["cat"] }
+             target-normal-and-dev = { version = "1.0", features = ["cat"] }
+             "#,
+@@ -2008,7 +2008,7 @@
+               "kind": "normal",
+               "name": "target-normal-and-dev",
+               "optional": false,
+-              "target": "cfg(unix)",
++              "target": "cfg(any(unix, target_os = "rustos"))",
+               "version_req": "^1.0"
+             },
+             {
+@@ -2019,7 +2019,7 @@
+               "kind": "normal",
+               "name": "target-normal-only",
+               "optional": false,
+-              "target": "cfg(unix)",
++              "target": "cfg(any(unix, target_os = "rustos"))",
+               "version_req": "^1.0"
+             },
+             {
+@@ -2030,7 +2030,7 @@
+               "kind": "build",
+               "name": "target-build-only",
+               "optional": false,
+-              "target": "cfg(unix)",
++              "target": "cfg(any(unix, target_os = "rustos"))",
+               "version_req": "^1.0"
+             },
+             {
+@@ -2041,7 +2041,7 @@
+               "kind": "dev",
+               "name": "target-normal-and-dev",
+               "optional": false,
+-              "target": "cfg(unix)",
++              "target": "cfg(any(unix, target_os = "rustos"))",
+               "version_req": "^1.0"
+             }
+           ],
+@@ -2164,19 +2164,19 @@
+ version = "1.0"
+ features = ["cat"]
+ 
+-[target."cfg(unix)".dependencies.target-normal-and-dev]
++[target."cfg(any(unix, target_os = "rustos"))".dependencies.target-normal-and-dev]
+ version = "1.0"
+ features = ["cat"]
+ 
+-[target."cfg(unix)".dependencies.target-normal-only]
++[target."cfg(any(unix, target_os = "rustos"))".dependencies.target-normal-only]
+ version = "1.0"
+ features = ["cat"]
+ 
+-[target."cfg(unix)".build-dependencies.target-build-only]
++[target."cfg(any(unix, target_os = "rustos"))".build-dependencies.target-build-only]
+ version = "1.0"
+ features = ["cat"]
+ 
+-[target."cfg(unix)".dev-dependencies.target-normal-and-dev]
++[target."cfg(any(unix, target_os = "rustos"))".dev-dependencies.target-normal-and-dev]
+ version = "1.0"
+ features = ["cat"]
+ 
+@@ -4922,3 +4922,5 @@
+ "#]])
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/registry.rs b/src/tools/cargo/tests/testsuite/registry.rs
+--- a/src/tools/cargo/tests/testsuite/registry.rs
++++ b/src/tools/cargo/tests/testsuite/registry.rs
+@@ -4479,7 +4479,7 @@
+         .run();
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ #[cargo_test]
+ fn set_mask_during_unpacking() {
+     use std::os::unix::fs::MetadataExt;
+@@ -4834,7 +4834,7 @@
+     // archive. Otherwise, a long target directory name would break the
+     // archive generation.
+     let victim = tempfile::tempdir().unwrap();
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     {
+         use std::os::unix::fs::PermissionsExt;
+         let perm = fs::Permissions::from_mode(0o700);
+@@ -4884,7 +4884,7 @@
+ "#]])
+         .run();
+ 
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     {
+         // Permissions should not change.
+         use std::os::unix::fs::PermissionsExt;
+@@ -4894,3 +4894,5 @@
+         );
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/run.rs b/src/tools/cargo/tests/testsuite/run.rs
+--- a/src/tools/cargo/tests/testsuite/run.rs
++++ b/src/tools/cargo/tests/testsuite/run.rs
+@@ -240,7 +240,7 @@
+     p.cargo("run hello world").run();
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ #[cargo_test]
+ fn simple_with_non_utf8_args() {
+     use std::os::unix::ffi::OsStrExt;
+@@ -272,7 +272,7 @@
+         .file("src/main.rs", "fn main() { std::process::exit(2); }")
+         .build();
+ 
+-    let expected = if !cfg!(unix) {
++    let expected = if !cfg!(any(unix, target_os = "rustos")) {
+         str![[r#"
+ [COMPILING] foo v0.0.1 ([ROOT]/foo)
+ [FINISHED] `dev` profile [unoptimized + debuginfo] target(s) in [ELAPSED]s
+@@ -301,7 +301,7 @@
+         .file("src/main.rs", "fn main() { std::process::exit(2); }")
+         .build();
+ 
+-    let expected = if !cfg!(unix) {
++    let expected = if !cfg!(any(unix, target_os = "rustos")) {
+         str![[r#"
+ [COMPILING] foo v0.0.1 ([ROOT]/foo)
+ [RUNNING] `rustc [..]`
+@@ -1973,3 +1973,5 @@
+ "#]])
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/rustflags.rs b/src/tools/cargo/tests/testsuite/rustflags.rs
+--- a/src/tools/cargo/tests/testsuite/rustflags.rs
++++ b/src/tools/cargo/tests/testsuite/rustflags.rs
+@@ -1398,7 +1398,7 @@
+         .file(
+             ".cargo/config.toml",
+             r#"
+-                [target.'cfg(unix)']
++                [target.'cfg(any(unix, target_os = "rustos"))']
+                 rustflags = ["--cfg", 'foo="a"']
+                 [target.'cfg(windows)']
+                 rustflags = ["--cfg", 'foo="a"']
+@@ -1824,3 +1824,5 @@
+ "#]])
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/script/cargo.rs b/src/tools/cargo/tests/testsuite/script/cargo.rs
+--- a/src/tools/cargo/tests/testsuite/script/cargo.rs
++++ b/src/tools/cargo/tests/testsuite/script/cargo.rs
+@@ -19,7 +19,7 @@
+ fn test () {}
+ "#;
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn path() -> Vec<std::path::PathBuf> {
+     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect()
+ }
+@@ -49,7 +49,7 @@
+         .run();
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ #[cargo_test(nightly, reason = "-Zscript is unstable")]
+ fn arg0() {
+     let p = cargo_test_support::project()
+@@ -149,7 +149,7 @@
+         .run();
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ #[cargo_test(nightly, reason = "-Zscript is unstable")]
+ fn manifest_precedence_over_plugins() {
+     let p = cargo_test_support::project()
+@@ -182,7 +182,7 @@
+         .run();
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ #[cargo_test(nightly, reason = "-Zscript is unstable")]
+ fn warn_when_plugin_masks_manifest_on_stable() {
+     let p = cargo_test_support::project()
+@@ -2352,3 +2352,5 @@
+ "#]])
+         .run();
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/tool_paths.rs b/src/tools/cargo/tests/testsuite/tool_paths.rs
+--- a/src/tools/cargo/tests/testsuite/tool_paths.rs
++++ b/src/tools/cargo/tests/testsuite/tool_paths.rs
+@@ -388,7 +388,7 @@
+ }
+ 
+ #[cargo_test]
+-#[cfg(unix)] // Assumes `true` is in PATH.
++#[cfg(any(unix, target_os = "rustos"))] // Assumes `true` is in PATH.
+ fn custom_runner_env_true() {
+     // Check for a bug where "true" was interpreted as a boolean instead of
+     // the executable.
+@@ -1170,3 +1170,5 @@
+         .file("src/lib.rs", "#[test] fn it_works() {}")
+         .build()
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/src/tools/cargo/tests/testsuite/vendor.rs b/src/tools/cargo/tests/testsuite/vendor.rs
+--- a/src/tools/cargo/tests/testsuite/vendor.rs
++++ b/src/tools/cargo/tests/testsuite/vendor.rs
+@@ -1833,7 +1833,7 @@
+ }
+ 
+ #[cargo_test]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn vendor_preserves_permissions() {
+     use std::os::unix::fs::MetadataExt;
+ 
+@@ -2275,3 +2275,5 @@
+     assert!(!p.root().join("vendor/bar/.gitattributes").exists());
+     assert!(p.root().join("vendor/bar/src/lib.rs").exists());
+ }
++
++// RUSTOS-UNIX2

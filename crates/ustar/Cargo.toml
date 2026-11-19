@@ -1,0 +1,8 @@
+[package]
+name = "ustar"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# The archive writer (`Builder`).
+alloc = []

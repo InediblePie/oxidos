@@ -1,0 +1,3 @@
+# ~/.shrc: read by every interactive shell. Aliases, functions and the prompt go here.
+# The prompt: \u user, \h host, \w directory, \$ is # for root and $ otherwise, \e[..m colours.
+# PS1='\u@\h:\w\$ '

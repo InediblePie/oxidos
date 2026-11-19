@@ -1,0 +1,6 @@
+Welcome to rust_os.
+
+  help          shell commands and keys        ls /bin   all programs
+  edit FILE     text editor                    less FILE read a file
+  useradd NAME  add a user (then passwd NAME)  sudo CMD  run CMD as root
+  The user guide: less /usr/share/doc/rustos/USERGUIDE.md

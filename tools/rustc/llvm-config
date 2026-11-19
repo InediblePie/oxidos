@@ -1,0 +1,22 @@
+#!/bin/bash
+# A stand-in for `llvm-config` describing the rustos cross build of LLVM (tools/llvm/build.sh),
+# just enough for rustc_llvm's build.rs. The cross build has no real llvm-config binary.
+R=$(cd "$(dirname "$0")/../.." && pwd)
+L=${RUSTOS_LLVM_DIR:-$R/target/llvm}
+args="$*"
+case "$args" in
+  *--help*) echo "usage: llvm-config [--quote-paths] ..." "quote-paths"; exit 0;;
+  *--version*) echo 23.1.5; exit 0;;
+  *--host-target*) echo x86_64-unknown-none-elf; exit 0;;
+  *--shared-mode*) echo static; exit 0;;
+  *--components*) echo "x86 ipo bitreader bitwriter linker asmparser lto coverage instrumentation"; exit 0;;
+  *--cxxflags*) echo "-I$L/src/llvm/include -I$L/cross/include -I$L/cxxrt/include/c++/v1 -isystem $R/user/rlibc/include -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -nostdlibinc -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS"; exit 0;;
+  *--ldflags*) echo "-L$L/cross/lib"; exit 0;;
+  *--system-libs*) echo ""; exit 0;;
+  *--libs*) for f in $L/cross/lib/libLLVM*.a; do b=$(basename $f .a); echo -n "-l${b#lib} "; done; echo; exit 0;;
+  *--includedir*) echo $L/cross/include; exit 0;;
+  *--libdir*) echo $L/cross/lib; exit 0;;
+  *--bindir*) echo $L/host/bin; exit 0;;
+  *--has-rust-llvm*) echo; exit 0;;
+esac
+echo "llvm-config shim: unsupported: $args" >&2; exit 1

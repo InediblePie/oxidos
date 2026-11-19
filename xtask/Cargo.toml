@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+accounts = { path = "../crates/accounts" }
+fat32 = { version = "0.1.0", path = "../crates/fat32" }
+gpt = { version = "0.1.0", path = "../crates/gpt" }
+ustar = { path = "../crates/ustar", features = ["alloc"] }

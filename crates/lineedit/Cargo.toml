@@ -1,0 +1,7 @@
+[package]
+name = "lineedit"
+version.workspace = true
+edition.workspace = true
+description = "Terminal key decoding and a single-line editor with history (pure logic, host-tested)"
+
+[dependencies]

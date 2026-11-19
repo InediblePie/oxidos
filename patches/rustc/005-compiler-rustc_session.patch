@@ -1,0 +1,15 @@
+diff -ruN a/compiler/rustc_session/src/filesearch.rs b/compiler/rustc_session/src/filesearch.rs
+--- a/compiler/rustc_session/src/filesearch.rs
++++ b/compiler/rustc_session/src/filesearch.rs
+@@ -257,6 +257,11 @@
+     Ok(rustc_fs_util::fix_windows_verbatim_for_gcc(&path))
+ }
+ 
++#[cfg(target_os = "rustos")]
++pub unsafe fn dll_path(_function: *mut std::ffi::c_void) -> Result<PathBuf, String> {
++    std::env::current_exe().map_err(|e| format!("current_exe: {e}"))
++}
++
+ #[cfg(target_os = "wasi")]
+ pub unsafe fn dll_path(_function: *mut std::ffi::c_void) -> Result<PathBuf, String> {
+     Err("dll_path is not supported on WASI".to_string())

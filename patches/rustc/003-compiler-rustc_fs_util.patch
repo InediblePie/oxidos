@@ -1,0 +1,16 @@
+diff -ruN a/compiler/rustc_fs_util/src/lib.rs b/compiler/rustc_fs_util/src/lib.rs
+--- a/compiler/rustc_fs_util/src/lib.rs
++++ b/compiler/rustc_fs_util/src/lib.rs
+@@ -84,10 +84,10 @@
+     fs::copy(p, q).map(|_| LinkOrCopy::Copy)
+ }
+ 
+-#[cfg(any(unix, all(target_os = "wasi", target_env = "p1")))]
++#[cfg(any(unix, target_os = "rustos", all(target_os = "wasi", target_env = "p1")))]
+ pub fn path_to_c_string(p: &Path) -> CString {
+     use std::ffi::OsStr;
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     use std::os::unix::ffi::OsStrExt;
+     #[cfg(all(target_os = "wasi", target_env = "p1"))]
+     use std::os::wasi::ffi::OsStrExt;

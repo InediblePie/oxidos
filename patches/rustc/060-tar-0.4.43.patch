@@ -1,0 +1,330 @@
+diff -ruN a/vendor/tar-0.4.43/.cargo-checksum.json b/vendor/tar-0.4.43/.cargo-checksum.json
+--- a/vendor/tar-0.4.43/.cargo-checksum.json
++++ b/vendor/tar-0.4.43/.cargo-checksum.json
+@@ -1 +1 @@
+-{"$comment":"This file only protects against accidental modifications. It is not a security mechanism and does not protect against malicious changes.","files":{".cargo_vcs_info.json":"025fd4291d3a3d5e2526d4caa043c7c93cbf14d7ff86625217ec5eb50cff16aa",".github/dependabot.yml":"d04c9b0253b2bbae886b59a11399ea260397b460cd9f5712d692d1c85f8ec090",".github/workflows/main.yml":"6c844d85c298b164d0aa3f704ec9c4dd5df7748458d99ff65c4b99c4b1b18cf1","Cargo.lock":"4cd48beffdb2f2c3d877b25416981d7e03d174f4978aa209f57c8577c25eaa20","Cargo.toml":"1c485088be21ebf8749ce7894365429c16f1be2b99ebcb14f038255dc19323d9","Cargo.toml.orig":"cacd8e8c4aa358255d6f49effaaef01fcf285b4b36657673d5035624b8b2873b","LICENSE-APACHE":"a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2","LICENSE-MIT":"378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397","README.md":"71079f1a0962c2cf288058f38d24735bddabd1427ac2dee72ec18cc5ae4bceed","examples/extract_file.rs":"dc487f6631d824175afc3ee33de99e80718a8ca3f9e57fddd7cac0a46c07d3ae","examples/list.rs":"36e412205eaffea8ab7f39be4173594b74e36acb369e091362b1975ee4a7a14b","examples/raw_list.rs":"0a735576ac354457d6d5a4d395d044fae99bf67a7c69960ca784a6f6a1743651","examples/write.rs":"419ac3e4155035e32b52cd8e6ae987a2d99cf82f60abbfb315c2a2c4f8e8fd19","src/archive.rs":"913500dfb2484e1ae7e38a8de23b7d0c3522eeae956c1cbcb765cc9f14504190","src/builder.rs":"d552134c0a4e937ab133bd312aa05b37ad780e450ba4a8597143368cbc6d253c","src/entry.rs":"ef0583b82c214348875074a911a24e43007d9672c6dec12aaacee852cd3f71c8","src/entry_type.rs":"e22cf19e52310cf19f9a43e4191bb71a98c703274211265266565d9533730f6d","src/error.rs":"a20813fbc52f1f2e3a79654f62de6001759f6504a06acee5b0819d4865398587","src/header.rs":"eefe3426044e672e5134a5368c951de226d971fcf76a2f37b1cf847fda9ec37e","src/lib.rs":"b0c121cc2fdea38dad19e70bec6fd167d7a8dd87bb4d8c33016af78e1b1be9e1","src/pax.rs":"54c991798b22d6b5b7b9de2bd53aea5cfc48c494b61c26fa9867587d926b4b51","tests/all.rs":"7cc3b6fdf7ad77826305a414986af889d2971ea26a67e08df42a2f8fdfe76f91","tests/entry.rs":"07f1a9fbe30bc0d7d0af8c93a27cb33dce7e949bc198dc182bf2326ce08464d6","tests/header/mod.rs":"78fead69835262dbdcb35b6259cd664a70964e050b855417b5b29ae28f31c9fc"},"package":"c65998313f8e17d0d553d28f91a0df93e4dbbbf770279c7bc21ca0f09ea1a1f6"}
+\ No newline at end of file
++{"$comment": "This file only protects against accidental modifications. It is not a security mechanism and does not protect against malicious changes.", "files": {}, "package": "c65998313f8e17d0d553d28f91a0df93e4dbbbf770279c7bc21ca0f09ea1a1f6"}
+\ No newline at end of file
+diff -ruN a/vendor/tar-0.4.43/Cargo.toml b/vendor/tar-0.4.43/Cargo.toml
+--- a/vendor/tar-0.4.43/Cargo.toml
++++ b/vendor/tar-0.4.43/Cargo.toml
+@@ -74,9 +74,9 @@
+ [features]
+ default = ["xattr"]
+ 
+-[target."cfg(unix)".dependencies.libc]
++[target."cfg(any(unix, target_os = \"rustos\"))".dependencies.libc]
+ version = "0.2"
+ 
+-[target."cfg(unix)".dependencies.xattr]
++[target."cfg(any(unix, target_os = \"rustos\"))".dependencies.xattr]
+ version = "1.1.3"
+ optional = true
+diff -ruN a/vendor/tar-0.4.43/src/builder.rs b/vendor/tar-0.4.43/src/builder.rs
+--- a/vendor/tar-0.4.43/src/builder.rs
++++ b/vendor/tar-0.4.43/src/builder.rs
+@@ -627,18 +627,18 @@
+         let link_name = fs::read_link(path)?;
+         append_fs(dst, ar_name, &stat, options.mode, Some(&link_name))
+     } else {
+-        #[cfg(unix)]
++        #[cfg(any(unix, target_os = "rustos"))]
+         {
+             append_special(dst, path, &stat, options.mode)
+         }
+-        #[cfg(not(unix))]
++        #[cfg(not(any(unix, target_os = "rustos")))]
+         {
+             Err(other(&format!("{} has unknown file type", path.display())))
+         }
+     }
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn append_special(
+     dst: &mut dyn Write,
+     path: &Path,
+@@ -890,7 +890,7 @@
+             let link_name = fs::read_link(&src)?;
+             append_fs(dst, &dest, &stat, options.mode, Some(&link_name))?;
+         } else {
+-            #[cfg(unix)]
++            #[cfg(any(unix, target_os = "rustos"))]
+             {
+                 let stat = fs::metadata(&src)?;
+                 if !stat.is_file() {
+@@ -1315,3 +1315,5 @@
+         Ok(())
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/vendor/tar-0.4.43/src/entry.rs b/vendor/tar-0.4.43/src/entry.rs
+--- a/vendor/tar-0.4.43/src/entry.rs
++++ b/vendor/tar-0.4.43/src/entry.rs
+@@ -603,7 +603,7 @@
+                 ::std::os::windows::fs::symlink_file(src, dst)
+             }
+ 
+-            #[cfg(unix)]
++            #[cfg(any(unix, target_os = "rustos"))]
+             fn symlink(src: &Path, dst: &Path) -> io::Result<()> {
+                 ::std::os::unix::fs::symlink(src, dst)
+             }
+@@ -729,7 +729,7 @@
+             })
+         }
+ 
+-        #[cfg(unix)]
++        #[cfg(any(unix, target_os = "rustos"))]
+         fn _set_ownerships(
+             dst: &Path,
+             f: &Option<&mut std::fs::File>,
+@@ -800,7 +800,7 @@
+             })
+         }
+ 
+-        #[cfg(unix)]
++        #[cfg(any(unix, target_os = "rustos"))]
+         fn _set_perms(
+             dst: &Path,
+             f: Option<&mut std::fs::File>,
+@@ -856,7 +856,7 @@
+             Err(io::Error::new(io::ErrorKind::Other, "Not implemented"))
+         }
+ 
+-        #[cfg(all(unix, feature = "xattr"))]
++        #[cfg(all(any(unix, target_os = "rustos"), feature = "xattr"))]
+         fn set_xattrs(me: &mut EntryFields, dst: &Path) -> io::Result<()> {
+             use std::ffi::OsStr;
+             use std::os::unix::prelude::*;
+@@ -971,3 +971,5 @@
+         }
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/vendor/tar-0.4.43/src/header.rs b/vendor/tar-0.4.43/src/header.rs
+--- a/vendor/tar-0.4.43/src/header.rs
++++ b/vendor/tar-0.4.43/src/header.rs
+@@ -1,4 +1,4 @@
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ use std::os::unix::prelude::*;
+ #[cfg(windows)]
+ use std::os::windows::prelude::*;
+@@ -21,7 +21,7 @@
+ ///
+ /// This value, chosen after careful deliberation, corresponds to _Jul 23, 2006_,
+ /// which is the date of the first commit for what would become Rust.
+-#[cfg(any(unix, windows))]
++#[cfg(any(any(unix, target_os = "rustos"), windows))]
+ const DETERMINISTIC_TIMESTAMP: u64 = 1153704088;
+ 
+ pub(crate) const GNU_SPARSE_HEADERS_COUNT: usize = 4;
+@@ -750,7 +750,7 @@
+         unimplemented!();
+     }
+ 
+-    #[cfg(unix)]
++    #[cfg(any(unix, target_os = "rustos"))]
+     fn fill_platform_from(&mut self, meta: &fs::Metadata, mode: HeaderMode) {
+         match mode {
+             HeaderMode::Complete => {
+@@ -1598,7 +1598,7 @@
+     last == Some(b'/' as u16) || last == Some(b'\\' as u16)
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn ends_with_slash(p: &Path) -> bool {
+     p.as_os_str().as_bytes().ends_with(&[b'/'])
+ }
+@@ -1625,7 +1625,7 @@
+         })
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ /// On unix this will never fail
+ pub fn path2bytes(p: &Path) -> io::Result<Cow<[u8]>> {
+     Ok(p.as_os_str().as_bytes()).map(Cow::Borrowed)
+@@ -1654,7 +1654,7 @@
+     }
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ /// On unix this operation can never fail.
+ pub fn bytes2path(bytes: Cow<[u8]>) -> io::Result<Cow<Path>> {
+     use std::ffi::{OsStr, OsString};
+@@ -1681,3 +1681,5 @@
+ fn invalid_utf8<T>(_: T) -> io::Error {
+     io::Error::new(io::ErrorKind::InvalidData, "Invalid utf-8")
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/vendor/tar-0.4.43/tests/all.rs b/vendor/tar-0.4.43/tests/all.rs
+--- a/vendor/tar-0.4.43/tests/all.rs
++++ b/vendor/tar-0.4.43/tests/all.rs
+@@ -1,7 +1,7 @@
+ extern crate filetime;
+ extern crate tar;
+ extern crate tempfile;
+-#[cfg(all(unix, feature = "xattr"))]
++#[cfg(all(any(unix, target_os = "rustos"), feature = "xattr"))]
+ extern crate xattr;
+ 
+ use std::fs::{self, File};
+@@ -335,7 +335,7 @@
+ }
+ 
+ #[test]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn extracting_duplicate_link_fail() {
+     let td = t!(TempBuilder::new().prefix("tar-rs").tempdir());
+     let path_present = td.path().join("lnk");
+@@ -358,7 +358,7 @@
+ }
+ 
+ #[test]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn extracting_duplicate_link_succeed() {
+     let td = t!(TempBuilder::new().prefix("tar-rs").tempdir());
+     let path_present = td.path().join("lnk");
+@@ -371,7 +371,7 @@
+ }
+ 
+ #[test]
+-#[cfg(all(unix, feature = "xattr"))]
++#[cfg(all(any(unix, target_os = "rustos"), feature = "xattr"))]
+ fn xattrs() {
+     // If /tmp is a tmpfs, xattr will fail
+     // The xattr crate's unit tests also use /var/tmp for this reason
+@@ -386,7 +386,7 @@
+ }
+ 
+ #[test]
+-#[cfg(all(unix, feature = "xattr"))]
++#[cfg(all(any(unix, target_os = "rustos"), feature = "xattr"))]
+ fn no_xattrs() {
+     // If /tmp is a tmpfs, xattr will fail
+     // The xattr crate's unit tests also use /var/tmp for this reason
+@@ -779,7 +779,7 @@
+     t!(ar.append_dir("foo\\bar", td.path()));
+     let mut ar = Archive::new(Cursor::new(t!(ar.into_inner())));
+     let f = t!(t!(ar.entries()).next().unwrap());
+-    if cfg!(unix) {
++    if cfg!(any(unix, target_os = "rustos")) {
+         assert_eq!(t!(f.header().path()).to_str(), Some("foo\\bar"));
+     } else {
+         assert_eq!(t!(f.header().path()).to_str(), Some("foo/bar"));
+@@ -806,7 +806,7 @@
+ }
+ 
+ #[test]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn set_mask() {
+     use ::std::os::unix::fs::PermissionsExt;
+     let mut ar = tar::Builder::new(Vec::new());
+@@ -839,7 +839,7 @@
+     assert_eq!(md.permissions().mode(), 0o100420);
+ }
+ 
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ #[test]
+ fn nul_bytes_in_path() {
+     use std::ffi::OsStr;
+@@ -866,7 +866,7 @@
+ }
+ 
+ #[test]
+-#[cfg(unix)] // making symlinks on windows is hard
++#[cfg(any(unix, target_os = "rustos"))] // making symlinks on windows is hard
+ fn unpack_links() {
+     let td = t!(TempBuilder::new().prefix("tar-rs").tempdir());
+     let mut ar = Archive::new(Cursor::new(tar!("link.tar")));
+@@ -1360,7 +1360,7 @@
+ }
+ 
+ #[test]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn append_path_symlink() {
+     use std::borrow::Cow;
+     use std::env;
+@@ -1469,7 +1469,7 @@
+ }
+ 
+ #[test]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn tar_directory_containing_symlink_to_directory() {
+     use std::os::unix::fs::symlink;
+ 
+@@ -1616,7 +1616,7 @@
+ }
+ 
+ #[test]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn ownership_preserving() {
+     use std::os::unix::prelude::*;
+ 
+@@ -1690,7 +1690,7 @@
+ }
+ 
+ #[test]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn pax_and_gnu_uid_gid() {
+     let tarlist = [tar!("biguid_gnu.tar"), tar!("biguid_pax.tar")];
+ 
+@@ -1715,3 +1715,5 @@
+         }
+     }
+ }
++
++// RUSTOS-UNIX2
+diff -ruN a/vendor/tar-0.4.43/tests/entry.rs b/vendor/tar-0.4.43/tests/entry.rs
+--- a/vendor/tar-0.4.43/tests/entry.rs
++++ b/vendor/tar-0.4.43/tests/entry.rs
+@@ -156,7 +156,7 @@
+ }
+ 
+ #[test]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn directory_maintains_permissions() {
+     use ::std::os::unix::fs::PermissionsExt;
+ 
+@@ -182,7 +182,7 @@
+ }
+ 
+ #[test]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn set_entry_mask() {
+     use ::std::os::unix::fs::PermissionsExt;
+ 
+@@ -310,7 +310,7 @@
+ }
+ 
+ #[test]
+-#[cfg(unix)]
++#[cfg(any(unix, target_os = "rustos"))]
+ fn good_parent_paths_ok() {
+     use std::path::PathBuf;
+     let mut ar = tar::Builder::new(Vec::new());
+@@ -409,3 +409,5 @@
+     t!(t!(File::open(&test)).read_to_end(&mut contents));
+     assert_eq!(contents.len(), 0);
+ }
++
++// RUSTOS-UNIX2

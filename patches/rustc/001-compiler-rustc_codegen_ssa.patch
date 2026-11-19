@@ -1,0 +1,12 @@
+diff -ruN a/compiler/rustc_codegen_ssa/src/back/metadata.rs b/compiler/rustc_codegen_ssa/src/back/metadata.rs
+--- a/compiler/rustc_codegen_ssa/src/back/metadata.rs
++++ b/compiler/rustc_codegen_ssa/src/back/metadata.rs
+@@ -262,7 +262,7 @@
+ 
+ pub(super) fn elf_os_abi(sess: &Session) -> u8 {
+     match sess.target.options.os {
+-        Os::Hermit => elf::ELFOSABI_STANDALONE,
++        Os::Hermit | Os::Rustos => elf::ELFOSABI_STANDALONE,
+         Os::FreeBsd => elf::ELFOSABI_FREEBSD,
+         Os::Solaris => elf::ELFOSABI_SOLARIS,
+         _ => elf::ELFOSABI_NONE,
