@@ -78,8 +78,8 @@ Not there yet: job control (`fg`/`bg`/Ctrl-Z; `&`, `jobs` and `wait` work), here
 
 ## Commands
 
-`ls /bin` lists everything. Most of the core utilities are one program (`/bin/box`); every
-command name is a link to it.
+`ls /bin` lists everything. Each command is its own program in `/bin` (a few have a second
+name: `more` is `less`, `nano` is `edit`, `sudo` and `passwd` are `su`).
 
 | Area | Commands |
 |---|---|

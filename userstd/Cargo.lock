@@ -3,27 +3,7 @@
 version = 4
 
 [[package]]
-name = "accounts"
-version = "0.1.0"
-
-[[package]]
-name = "acpitab"
-version = "0.1.0"
-
-[[package]]
-name = "blockcache"
-version = "0.1.0"
-
-[[package]]
 name = "dltest"
-version = "0.1.0"
-
-[[package]]
-name = "fat32"
-version = "0.1.0"
-
-[[package]]
-name = "gpt"
 version = "0.1.0"
 
 [[package]]
@@ -35,43 +15,9 @@ name = "libcmix"
 version = "0.1.0"
 
 [[package]]
-name = "lineedit"
-version = "0.1.0"
-
-[[package]]
-name = "rfs"
-version = "0.1.0"
-dependencies = [
- "blockcache",
-]
-
-[[package]]
-name = "rld"
-version = "0.1.0"
-
-[[package]]
-name = "shlang"
-version = "0.1.0"
-
-[[package]]
 name = "stdplug"
 version = "0.1.0"
 
 [[package]]
 name = "stdtest"
 version = "0.1.0"
-
-[[package]]
-name = "utils"
-version = "0.1.0"
-dependencies = [
- "accounts",
- "acpitab",
- "blockcache",
- "fat32",
- "gpt",
- "lineedit",
- "rfs",
- "rld",
- "shlang",
-]

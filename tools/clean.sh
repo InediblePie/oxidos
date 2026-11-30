@@ -1,6 +1,6 @@
 #!/bin/bash
 # Remove every build output so the next build starts from scratch (ADR 0015).
-#   tools/clean.sh                  target/, userstd/target/, dist/ (everything built on the host)
+#   tools/clean.sh                  target/, the std workspaces' target/, dist/ (all host build output)
 #   tools/clean.sh --keep-sources   ... but keep target/sources (the verified downloads, ~350 MB)
 #   tools/clean.sh --docker         also the `rustos-build` image and ALL of Docker's BuildKit cache
 #                                   (layers and cache mounts: ccache, fetched sources); note this
@@ -23,7 +23,7 @@ for a in "$@"; do
 done
 run() { if [ "$DRY" = 1 ]; then echo "would run: $*"; else "$@"; fi; }
 
-for d in "$R/target" "$R/userstd/target" "$R/dist"; do
+for d in "$R/target" "$R/userstd/target" "$R/programs/std/target" "$R/dist"; do
   [ -e "$d" ] || continue
   echo "clean: ${d#$R/} ($(du -sh "$d" 2>/dev/null | cut -f1))"
   if [ "$d" = "$R/target" ] && [ "$KEEP" = 1 ] && [ -d "$d/sources" ]; then

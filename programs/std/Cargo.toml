@@ -1,0 +1,38 @@
+# The OS's `std` programs and libraries (programs/README.md). Every directory under bin/ and
+# lib/ is a package; `cargo xtask` builds them all for x86_64-unknown-rustos and puts the
+# programs in /bin and the shared libraries in /lib. A new package needs no edit here.
+[workspace]
+resolver = "2"
+members = ["bin/*", "lib/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+# What programs may depend on: `name.workspace = true` in their Cargo.toml.
+[workspace.dependencies]
+# libraries of this workspace
+utils = { path = "lib/utils" }
+# libraries shared with the kernel and the host tools (pure logic, host-tested)
+accounts = { path = "../../crates/accounts" }
+acpitab = { path = "../../crates/acpitab" }
+blockcache = { path = "../../crates/blockcache" }
+fat32 = { path = "../../crates/fat32" }
+gpt = { path = "../../crates/gpt" }
+lineedit = { path = "../../crates/lineedit" }
+rfs = { path = "../../crates/rfs" }
+rld = { path = "../../crates/rld" }
+shlang = { path = "../../crates/shlang" }
+
+# Every program is its own executable with its own copy of std, so size matters: whole-program
+# optimisation and no symbols.
+[profile.release]
+panic = "unwind"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+# See the root Cargo.toml: one codegen unit per compiler_builtins intrinsic, as std's workspace does.
+[profile.release.package.compiler_builtins]
+codegen-units = 10000

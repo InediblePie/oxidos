@@ -1,7 +1,7 @@
 //! `cargo xtask installer*`: the installer stick (ADR 0012). It is an ordinary rust_os system
 //! disk (the USB image, usb.rs): it boots into its own root partition, and `install DISK` copies
 //! that running system (`/bin /lib /etc /boot /usr`) onto the internal disk, building the GPT,
-//! the FAT32 ESP (from `/boot`) and the RFS root volume itself (userstd/utils `install`).
+//! the FAT32 ESP (from `/boot`) and the RFS root volume itself (programs/std/bin/install).
 //!
 //! The development toolchain (rustc, cargo, the std sysroot: `/usr/lib/rustos`) is on the stick
 //! by default, so the installed machine can build software out of the box; `RUSTOS_TOOLCHAIN=0`

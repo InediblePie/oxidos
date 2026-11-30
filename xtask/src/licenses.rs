@@ -86,12 +86,15 @@ fn crates() -> Vec<Crate> {
     let lib_lock = stage0_sysroot().join("lib/rustlib/src/rust/library/Cargo.lock");
     for (lock, user) in [
         (root().join("Cargo.lock"), "kernel/no_std userland/host tools"),
+        (root().join("programs/std/Cargo.lock"), "std userland"),
         (root().join("userstd/Cargo.lock"), "std userland"),
         (lib_lock, "the Rust standard library (-Zbuild-std)"),
     ] {
         for (n, v, c) in lock_crates(&lock) {
             let e = map.entry((n.clone(), v.clone())).or_insert(Crate { name: n, version: v, checksum: c, users: Vec::new() });
-            e.users.push(user);
+            if !e.users.contains(&user) {
+                e.users.push(user);
+            }
         }
     }
     map.into_values().collect()

@@ -1,0 +1,12 @@
+[package]
+name = "su"
+version.workspace = true
+edition.workspace = true
+
+[package.metadata.rustos]
+mode = "4755"  # set-user-id root
+links = ["sudo", "passwd"]
+
+[dependencies]
+accounts.workspace = true
+utils.workspace = true

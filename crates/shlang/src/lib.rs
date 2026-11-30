@@ -1,6 +1,6 @@
 //! The rust_os shell language, as pure logic: text -> syntax tree ([`parse`]), words -> strings
 //! ([`expand`]), plus the pattern matcher ([`glob`]) and integer arithmetic ([`arith`]) they use.
-//! Running the tree (processes, pipes, files) is the shell's job (`user/sh`).
+//! Running the tree (processes, pipes, files) is the shell's job (`programs/nostd/bin/sh`).
 //!
 //! The language is a practical subset of the POSIX shell:
 //!

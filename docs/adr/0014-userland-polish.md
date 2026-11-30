@@ -1,6 +1,7 @@
 # ADR 0014: A usable userland: shell, terminal, accounts, installer
 
-Status: DECIDED (2026-11-17)
+Status: DECIDED (2026-11-17). The multi-call binary `box` ("Utilities" below) was replaced by one
+package per command: ADR 0016.
 
 ## Context
 

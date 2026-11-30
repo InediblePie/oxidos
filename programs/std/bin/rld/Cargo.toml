@@ -1,0 +1,13 @@
+[package]
+name = "rld-cli"
+version.workspace = true
+edition.workspace = true
+
+# The package cannot be called `rld`: that is the library it uses.
+[[bin]]
+name = "rld"
+path = "src/main.rs"
+
+[dependencies]
+rld.workspace = true
+utils.workspace = true

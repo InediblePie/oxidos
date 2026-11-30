@@ -1,0 +1,11 @@
+[package]
+name = "less"
+version.workspace = true
+edition.workspace = true
+
+[package.metadata.rustos]
+links = ["more"]
+
+[dependencies]
+lineedit.workspace = true
+utils.workspace = true

@@ -457,16 +457,16 @@ pub fn cargo_test() {
     println!("xtask: cargo-test PASSED (cargo built and ran a crate on rustos)");
 }
 
-/// M18e: build the whole `userstd` workspace on the machine with plain `cargo build`, then run
-/// three of the programs it produced. About 15 minutes under QEMU TCG; not part of `cargo xtask test`.
+/// M18e: build the whole `userstd` and `programs/std` workspaces on the machine with plain
+/// `cargo build`, then run three of the programs they produced. About 15 minutes under QEMU TCG; not part of `cargo xtask test`.
 pub fn ws_test() {
     if cargo_bin().is_none() {
         die("ws-test: no cargo binary; run tools/rustc/build-cargo.sh");
     }
-    println!("xtask: boot (cargo builds the userstd workspace on the machine; about 15 minutes)");
+    println!("xtask: boot (cargo builds the std workspaces on the machine; several minutes)");
     let clean = boot_with_toolchain("ws-disk.img", 1200, 3000, &[("ws-build-all.sh", root().join("tools/rustc/ws-build-all.sh"))], &[("ws", root())], &["sh /root/ws-build-all.sh", "poweroff"]);
-    need(&clean, "ws-test", &["ws-all-status 0", "hello from std!", "ws-hello-status 0", "ws-wc-status 0", "libcmix ok", "ws-libcmix-status 0"]);
-    println!("xtask: ws-test PASSED (the userstd workspace was built and run on rustos)");
+    need(&clean, "ws-test", &["ws-all-status 0", "hello from std!", "ws-hello-status 0", "ws-programs-status 0", "ws-wc-status 0", "libcmix ok", "ws-libcmix-status 0"]);
+    println!("xtask: ws-test PASSED (the std workspaces were built and run on rustos)");
 }
 
 /// M18e: build the kernel on the machine, assemble a bootable disk image from it with

@@ -1,0 +1,10 @@
+[package]
+name = "libsys"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+abi = { path = "../../../../crates/abi" }
+dynlink = { path = "../../../../crates/dynlink" }
+linked_list_allocator = { version = "0.10.6", default-features = false }
+spin = { version = "0.12.3", default-features = false, features = ["spin_mutex"] }

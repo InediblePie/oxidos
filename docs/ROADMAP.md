@@ -201,6 +201,7 @@ Plan and dependency survey: ADR 0009 (stages 18a-e). Suggested order: 18a on-tar
 - [x] Core utilities with the usual flags, a pager and an editor, in one multi-call binary (ADR 0014)
 - [x] User accounts: login, passwords, `su`/`sudo`/`passwd`, `useradd` & co., set-user-id, sticky `/tmp` (ADR 0014)
 - [x] Installer sets up host name, root password and a first user; installed systems carry no installer files (ADR 0014)
+- [x] One cargo package per program and library under `programs/`, discovered by the build; the multi-call binary split up (ADR 0016)
 - [ ] Job control (stop/continue signals, `fg`/`bg`/Ctrl-Z), supplementary groups, umask
 - [ ] Hardware stretch goals (I2C-HID touchpad, USB hubs/hotplug, interrupts/MSI, IOMMU, GPU): see `docs/HARDWARE.md`
 - [ ] aarch64 / riscv64 port via HAL

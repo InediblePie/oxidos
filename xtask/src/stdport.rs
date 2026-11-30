@@ -139,18 +139,18 @@ pub fn setup() -> PathBuf {
     lib
 }
 
-/// Build the `std` user programs in `userstd/`; returns the directory with the binaries.
-/// `libdir` holds `ld-rustos.so` for the programs that link dynamically (env `RUSTOS_LIBDIR`).
-pub fn build_programs(libdir: &Path) -> PathBuf {
+/// Build every package of the `std` workspace in `workspace` (`programs/std`, `userstd`) into
+/// `out`; returns the directory with the binaries and shared libraries. `libdir` holds
+/// `ld-rustos.so` for the programs that link dynamically (env `RUSTOS_LIBDIR`).
+pub fn build_workspace(workspace: &Path, out: &Path, libdir: &Path) -> PathBuf {
     let lib = setup();
-    let out = root().join("target/userstd");
     let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
-    cmd.current_dir(root().join("userstd"))
-        .args(["build", "--release", "-Zbuild-std=std,panic_unwind", "-Zbuild-std-features=compiler-builtins-mem,panic-unwind", "-Zjson-target-spec"])
+    cmd.current_dir(workspace)
+        .args(["build", "--release", "--workspace", "-Zbuild-std=std,panic_unwind", "-Zbuild-std-features=compiler-builtins-mem,panic-unwind", "-Zjson-target-spec"])
         .arg("--target")
         .arg(root().join(TARGET_JSON))
         .arg("--target-dir")
-        .arg(&out)
+        .arg(out)
         // build-std is unstable; this is the documented hobby-OS escape hatch (see docs/adr/0001).
         .env("RUSTC_BOOTSTRAP", "1")
         .env("__CARGO_TESTS_ONLY_SRC_ROOT", &lib)

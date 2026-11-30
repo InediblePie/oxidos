@@ -1,0 +1,8 @@
+[package]
+name = "date"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+acpitab.workspace = true
+utils.workspace = true

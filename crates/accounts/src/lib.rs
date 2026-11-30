@@ -1,6 +1,6 @@
 //! User accounts as pure logic: the records of `/etc/passwd`, `/etc/group` and `/etc/shadow`,
 //! and password hashing. The programs that read and write the files (`login`, `su`, `passwd`,
-//! `useradd`, `install`, ...) live in `userstd/utils`.
+//! `useradd`, `install`, ...) live in `programs/std`.
 //!
 //! ```text
 //! /etc/passwd   name:x:uid:gid:full name:home:shell          (world-readable)

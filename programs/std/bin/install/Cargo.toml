@@ -1,0 +1,12 @@
+[package]
+name = "install"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+accounts.workspace = true
+blockcache.workspace = true
+fat32.workspace = true
+gpt.workspace = true
+rfs.workspace = true
+utils.workspace = true

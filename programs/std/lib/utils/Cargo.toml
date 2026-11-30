@@ -1,0 +1,10 @@
+[package]
+name = "utils"
+description = "Helpers shared by the core utilities: messages, options, accounts, raw terminal"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+accounts.workspace = true
+acpitab.workspace = true
+lineedit.workspace = true

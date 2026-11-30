@@ -1,5 +1,8 @@
 //! Build/run orchestration: `cargo xtask <command>`.
 //!
+//! Every image command builds all packages of `programs/` (the OS's programs and libraries, one
+//! cargo package each) and installs what they build; `programs/README.md` says how to add one.
+//!
 //! Commands:
 //!   build [--release]          build the kernel
 //!   limine                     build Limine (BOOTX64.EFI) from its pinned source -> target/limine-uefi
@@ -40,8 +43,10 @@
 //!   screenshot                 dump the screen to target/qemu/screen.ppm
 //!   stop                       quit the background VM
 
+mod json;
 mod licenses;
 mod patches;
+mod programs;
 mod sources;
 mod stdport;
 mod toolchain;
@@ -114,28 +119,31 @@ fn build(release: bool, features: &str) -> PathBuf {
     root().join("target").join(TARGET).join(profile_dir(release)).join("kernel")
 }
 
-/// Build every user program (all crates under `user/` except `libsys`) in release mode.
-/// Returns the directory holding the resulting binaries.
-fn build_user() -> PathBuf {
+/// Build the `no_std` programs: those of `programs/nostd` and the test programs among the
+/// packages under `user/`. Returns the two sets: (the OS's programs, test programs).
+fn build_user() -> (Vec<programs::Artifact>, Vec<programs::Artifact>) {
     let user = root().join("user");
-    let mut cmd = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    // The packages of `user/` that have their own build recipes (below) are not plain programs.
+    let special = |name: &str| name == "rlibc" || PIE_PROGRAMS.contains(&name) || DYN_PROGRAMS.contains(&name) || SHARED_LIBS.iter().any(|l| l.0 == name);
+    let tests = programs::packages(".", |dir, name| dir.parent() == Some(user.as_path()) && !special(name));
+    let nostd = root().join(programs::NOSTD_DIR);
+    let pkgs = programs::packages(".", |dir, _| dir.starts_with(&nostd));
+    if let Some(p) = pkgs.iter().chain(&tests).find(|p| p.shared_lib.is_some()) {
+        die(&format!("package {}: a no_std cdylib cannot be built (see SHARED_LIBS in xtask)", p.name));
+    }
+    let mut cmd = Command::new(&cargo);
     cmd.current_dir(root()).args(["build", "--release", "--target", TARGET, "--target-dir"]).arg(root().join("target/user"));
-    let mut n = 0;
-    let mut dirs: Vec<_> = fs::read_dir(&user).unwrap().map(|e| e.unwrap().path()).collect();
-    dirs.sort();
-    for p in dirs {
-        let name = p.file_name().unwrap().to_string_lossy().to_string();
-        if p.join("Cargo.toml").exists() && name != "libsys" && name != "rlibc" && !PIE_PROGRAMS.contains(&name.as_str()) && !DYN_PROGRAMS.contains(&name.as_str()) && !SHARED_LIBS.iter().any(|l| l.0 == name) {
-            cmd.args(["--package", &name]);
-            n += 1;
-        }
+    for p in pkgs.iter().chain(&tests) {
+        cmd.args(["--package", &p.name]);
     }
-    if n > 0 {
-        cmd.env("RUSTFLAGS", format!("-C relocation-model=static -C link-arg=-T{}{}", user.join("link.ld").display(), rust_flags_linker()));
-        run(&mut cmd);
-    }
+    cmd.env("RUSTFLAGS", format!("-C relocation-model=static -C link-arg=-T{}{}", user.join("link.ld").display(), rust_flags_linker()));
+    run(&mut cmd);
+    let out = root().join("target/user").join(TARGET).join("release");
+    let built: Vec<_> = pkgs.iter().flat_map(|p| p.artifacts(&out)).collect();
+    let mut tests: Vec<_> = tests.iter().flat_map(|p| p.artifacts(&out)).collect();
     // Position-independent programs (ET_DYN, relocated at start-up) need different codegen flags.
-    let mut cmd = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    let mut cmd = Command::new(&cargo);
     cmd.current_dir(root()).args(["build", "--release", "--target", TARGET, "--target-dir"]).arg(root().join("target/user-pie"));
     for p in PIE_PROGRAMS {
         cmd.args(["--package", p]);
@@ -143,9 +151,10 @@ fn build_user() -> PathBuf {
     cmd.env("RUSTFLAGS", &format!("-C relocation-model=pie -C link-arg=-pie -C link-arg=--no-dynamic-linker -C link-arg=-znorelro{}", rust_flags_linker()));
     run(&mut cmd);
     for p in PIE_PROGRAMS {
-        fs::copy(root().join("target/user-pie").join(TARGET).join("release").join(p), root().join("target/user").join(TARGET).join("release").join(p)).unwrap();
+        let src = root().join("target/user-pie").join(TARGET).join("release").join(p);
+        tests.push(programs::Artifact::new(format!("bin/{p}"), src));
     }
-    root().join("target/user").join(TARGET).join("release")
+    (built, tests)
 }
 
 /// Shared objects: (package, soname, rustc codegen flags, extra linker args). Each is a
@@ -350,44 +359,40 @@ fn build_dynamic() -> PathBuf {
 /// `no_std` programs linked as position-independent executables (see `user/pie`).
 const PIE_PROGRAMS: &[&str] = &["pie"];
 
-/// Files that only exist in test builds (selftest / hwtest / stress images), never in production.
+/// Files of the test packages (`user/`, `userstd/`) that only exist in test builds (selftest /
+/// hwtest / stress images), never in production.
 const TEST_ONLY: &[&str] = &[
     "stdtest", "pie", "dyntest", "dltest", "libcmix", "ctest-static", "ctest-dyn", "libplug.so", "libplug2.so", "libstdplug.so", "cfork-static", "cfork-dyn", "cxxtest",
 ];
 
-/// Assemble target/initramfs.tar from `rootfs/` plus the user binaries in `/bin`.
+/// Assemble target/initramfs.tar from `rootfs/` plus everything the packages build: programs in
+/// `/bin`, shared libraries in `/lib` (programs.rs).
 ///
 /// `tests` adds the test programs (`stdtest`); production images leave them out.
 fn initramfs(tests: bool) -> PathBuf {
-    // `no_std` programs first, then the `std` ones, which win on name clashes.
     let dynout = build_dynamic();
-    let std_out = stdport::build_programs(&dynout.join("lib"));
-    let bin_dirs = [build_user(), std_out.clone()];
+    let dynlib = dynout.join("lib");
+    // The OS's own programs and libraries (all of them in every image), and the test programs.
+    let mut built = programs::build_std(programs::STD_WORKSPACE, "programs", &dynlib);
+    let mut test_programs = programs::build_std("userstd", "userstd", &dynlib);
+    let (nostd, user_tests) = build_user();
+    built.extend(nostd);
+    test_programs.extend(user_tests);
+    test_programs.extend(programs::scan_dynamic(&dynout));
+    // Before anything is left out, so that a clash with a test program fails every build.
+    programs::check_names(built.iter().chain(&test_programs));
+    if !tests {
+        test_programs.retain(|a| !TEST_ONLY.contains(&a.name()));
+    }
+    built.extend(test_programs);
     let stage = root().join("target/initramfs");
     let _ = fs::remove_dir_all(&stage);
-    fs::create_dir_all(stage.join("bin")).unwrap();
-    copy_tree(&root().join("rootfs"), &stage);
-    let box_cmds = box_commands();
-    for bins in &bin_dirs {
-        if let Ok(rd) = fs::read_dir(bins) {
-            for e in rd.flatten() {
-                let p = e.path();
-                let name = e.file_name().to_string_lossy().to_string();
-                if !tests && TEST_ONLY.contains(&name.as_str()) {
-                    continue;
-                }
-                // Box commands are links (made below); a stale binary of the same name from
-                // before the utilities were merged must not be packed.
-                if box_cmds.contains(&name) && bins == &std_out {
-                    continue;
-                }
-                if p.is_file() && p.extension().is_none() && !name.starts_with('.') {
-                    fs::copy(&p, stage.join("bin").join(p.file_name().unwrap())).unwrap();
-                }
-            }
-        }
+    for d in ["bin", "lib"] {
+        fs::create_dir_all(stage.join(d)).unwrap();
     }
-    finish_bin(&stage, &box_cmds);
+    copy_tree(&root().join("rootfs"), &stage);
+    programs::install(&stage, &built);
+    set_etc_modes(&stage);
     // The user guide, readable on the machine.
     let doc = stage.join("usr/share/doc/rustos");
     fs::create_dir_all(&doc).unwrap();
@@ -399,23 +404,6 @@ fn initramfs(tests: bool) -> PathBuf {
     if !tests {
         // The kernel selftest's shell script is test data.
         let _ = fs::remove_file(stage.join("etc/selftest.sh"));
-    }
-    // Shared libraries and the dynamically linked programs. Only `.so` files go into the image
-    // (libc.a and crt1.o are for building C programs); test fixtures only in test builds.
-    fs::create_dir_all(stage.join("lib")).unwrap();
-    for dir in [&std_out, &dynout.join("lib"), &dynout.join("bin")] {
-        let Ok(rd) = fs::read_dir(dir) else { continue };
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            if !tests && TEST_ONLY.contains(&name.as_str()) {
-                continue;
-            }
-            if e.path().extension().is_some_and(|x| x == "so") {
-                fs::copy(e.path(), stage.join("lib").join(&name)).unwrap();
-            } else if dir.ends_with("bin") && e.path().is_file() {
-                fs::copy(e.path(), stage.join("bin").join(&name)).unwrap();
-            }
-        }
     }
     // Link inputs for the on-target linker test (`rld`): the C test objects and libc.a.
     if tests {
@@ -465,38 +453,9 @@ fn initramfs(tests: bool) -> PathBuf {
     tar
 }
 
-/// The commands of the multi-call `box` binary: one per `userstd/utils/src/cmd/NAME.rs`.
-fn box_commands() -> Vec<String> {
-    let mut v: Vec<String> = fs::read_dir(root().join("userstd/utils/src/cmd"))
-        .unwrap()
-        .flatten()
-        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".rs").map(String::from))
-        .collect();
-    v.sort();
-    v
-}
-
-/// Links and modes in the staged `/bin` and `/etc`: every box command is a link to `box`;
-/// `sudo` and `passwd` are links to `su`, which is set-user-id root; `/etc/shadow` is
-/// readable by root only.
-fn finish_bin(stage: &Path, box_cmds: &[String]) {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    let bin = stage.join("bin");
-    if bin.join("box").exists() {
-        for c in box_cmds {
-            let l = bin.join(c);
-            if !l.exists() {
-                symlink("box", &l).unwrap();
-            }
-        }
-    }
-    if bin.join("su").exists() {
-        fs::set_permissions(bin.join("su"), fs::Permissions::from_mode(0o4755)).unwrap();
-        for l in ["sudo", "passwd"] {
-            let _ = fs::remove_file(bin.join(l));
-            symlink("su", bin.join(l)).unwrap();
-        }
-    }
+/// Modes in the staged `/etc` that git does not carry: `/etc/shadow` is readable by root only.
+fn set_etc_modes(stage: &Path) {
+    use std::os::unix::fs::PermissionsExt;
     for (f, mode) in [("etc/shadow", 0o600), ("etc/skel", 0o755)] {
         if stage.join(f).exists() {
             fs::set_permissions(stage.join(f), fs::Permissions::from_mode(mode)).unwrap();
@@ -1022,7 +981,14 @@ fn main() {
         Some("ws-test") => toolchain::ws_test(),
         Some("selfimage-test") => toolchain::selfimage_test(),
         Some("std-setup") => println!("patched std at {}", stdport::setup().display()),
-        Some("std-build") => println!("std programs in {}", stdport::build_programs(&build_dynamic().join("lib")).display()),
+        Some("std-build") => {
+            let lib = build_dynamic().join("lib");
+            for (workspace, target) in [(programs::STD_WORKSPACE, "programs"), ("userstd", "userstd")] {
+                for a in programs::build_std(workspace, target, &lib) {
+                    println!("/{:<24} {}", a.dest, a.src.display());
+                }
+            }
+        }
         Some("run") => qemu(release, flag("--gdb"), flag("--headless")),
         Some("test") => test(release),
         Some("stress") => {

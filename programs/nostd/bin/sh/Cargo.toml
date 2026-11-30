@@ -1,0 +1,10 @@
+[package]
+name = "sh"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+libsys.workspace = true
+shlang.workspace = true
+lineedit.workspace = true
+accounts.workspace = true

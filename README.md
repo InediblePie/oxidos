@@ -36,6 +36,8 @@ cargo xtask run --headless   # no QEMU window
 cargo xtask run --gdb        # wait for GDB on :1234
 ```
 
+The OS's programs and libraries are in [`programs/`](programs/README.md), one cargo package each; the build picks up new ones by itself.
+
 `std` programs (threads, TLS, futex sync, fs, spawn) build via `cargo xtask std-build`; see `std-port/README.md`.
 
 Using the system (logging in, the shell, the commands, users, installing): [docs/USERGUIDE.md](docs/USERGUIDE.md). QEMU uses KVM when `/dev/kvm` is available (`RUSTOS_KVM=0` turns it off).

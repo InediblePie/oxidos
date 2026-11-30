@@ -4,10 +4,11 @@ xtask = "run --quiet --package xtask --"
 [target.x86_64-unknown-none]
 rustflags = ["-C", "relocation-model=static"]
 
-# crates.io sources come from the committed `vendor/` (ADR 0015): the workspace's, userstd's and
-# the ones -Zbuild-std needs for std (rust-src's library/Cargo.lock), so every build works with
-# `--offline`. Refresh after changing a lock file:
+# crates.io sources come from the committed `vendor/` (ADR 0015): those of the root workspace,
+# programs/std and userstd, and the ones -Zbuild-std needs for std (rust-src's
+# library/Cargo.lock), so every build works with `--offline`. Refresh after changing a lock file:
 #   RUSTC_BOOTSTRAP=1 cargo vendor --versioned-dirs --locked -s userstd/Cargo.toml \
+#     -s programs/std/Cargo.toml \
 #     -s "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml" vendor
 # (The rustc source tree in target/rustc-src has its own .cargo/config.toml and vendor/.)
 [source.crates-io]

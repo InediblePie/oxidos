@@ -34,22 +34,23 @@ Non-goals (for now): running Linux binaries, POSIX conformance, real-hardware su
 | Display | Framebuffer text terminal plus serial | DECIDED |
 | Debug | QEMU + GDB, serial logging via COM1 | PROPOSED |
 
-## 3. Repository layout (proposed)
+## 3. Repository layout
 
 ```
 rust_os/
-  Cargo.toml            # workspace
-  rust-toolchain.toml
+  Cargo.toml            # root workspace: kernel, crates, no_std userland, host tools
   CLAUDE.md             # pointers to docs for AI sessions
   docs/                 # DESIGN.md, ROADMAP.md, subsystem notes, ADRs
   kernel/               # no_std kernel binary
-  crates/
-    abi/                # syscall numbers, error codes, shared types (no_std, used by kernel + userland)
-    libsys/             # raw syscall wrappers for userland
-  user/
-    init/  sh/  coreutils/
-  targets/              # custom target JSON (x86_64-rustos.json)
-  tools/                # image builder, QEMU runner scripts (xtask)
+  crates/               # pure-logic libraries (abi, rfs, ...), host-tested
+  programs/             # the OS's programs and libraries, one package each (programs/README.md)
+    std/                #   workspace: bin/ls, bin/cp, ..., lib/utils
+    nostd/              #   bin/init, bin/sh, lib/libsys (members of the root workspace)
+  user/                 # system runtime (ld, rlibc) and no_std / C test programs
+  userstd/              # std test programs and the toolchain's example
+  std-port/             # the Rust std port
+  rootfs/               # files copied into the image
+  tools/ xtask/         # build scripts; image builder and QEMU runner
   limine.conf
 ```
 
@@ -109,7 +110,8 @@ Order: serial (UART 16550), PIT/LAPIC timer, PS/2 keyboard, framebuffer console,
 - **Rust `std` port:** add a target and `std::sys::<os>` platform layer (threads, fs, io, time, process, alloc, env, args). Needs a stable-enough ABI first, so milestone M9 follows the syscall design. Before that, userland is `no_std` + `libsys`.
 - **init:** PID 1; runs `login` on the console in a loop (`login -f USER` with `/etc/autologin`), reaps orphans. Filesystems are mounted by the kernel (ADR 0012). DECIDED (ADR 0014).
 - **Shell:** a POSIX-subset `sh` with line editing, history, completion, `$PATH`, control flow, functions, `$(...)`, globbing (ADR 0014; `docs/USERGUIDE.md`). Pure logic in `crates/shlang` and `crates/lineedit`.
-- **Coreutils:** about 60 commands in one multi-call `std` binary (`box`), plus the set-user-id `su`/`sudo`/`passwd`, `install` and `rld` (ADR 0014).
+- **Programs:** every program and program library is its own cargo package under `programs/` (`std/`, `nostd/`); the build discovers them and installs their binaries in `/bin` and shared libraries in `/lib` (ADR 0016, `programs/README.md`). DECIDED.
+- **Coreutils:** about 60 commands, one `std` binary each, sharing the `utils` library; set-user-id `su`/`sudo`/`passwd`, `install` and `rld` (ADR 0014, ADR 0016). DECIDED.
 - **Terminals:** termios (cooked/raw, echo, signals), window sizes, ANSI escapes on the framebuffer console, VT100 key sequences from every keyboard (ADR 0014).
 - **Executable format:** ELF64 static binaries to start; dynamic linking is out of scope.
 

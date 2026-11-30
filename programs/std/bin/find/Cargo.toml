@@ -1,0 +1,8 @@
+[package]
+name = "find"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+shlang.workspace = true
+utils.workspace = true

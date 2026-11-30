@@ -4,4 +4,4 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-libsys = { path = "../libsys" }
+libsys.workspace = true

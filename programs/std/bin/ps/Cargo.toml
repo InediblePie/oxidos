@@ -1,0 +1,7 @@
+[package]
+name = "ps"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+utils.workspace = true

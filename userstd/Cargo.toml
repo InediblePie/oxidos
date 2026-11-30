@@ -1,8 +1,9 @@
-# Programs built against the ported `std` (target x86_64-unknown-rustos). This is a separate
-# workspace because it needs `-Zbuild-std` and a custom target; build it with `cargo xtask`.
+# `std` test programs and the toolchain's example (target x86_64-unknown-rustos). The OS's own
+# programs are in programs/std (programs/README.md). Separate workspaces because they need
+# `-Zbuild-std` and a custom target; build them with `cargo xtask`.
 [workspace]
 resolver = "2"
-members = ["hello", "utils", "stdtest", "stdplug", "dltest", "libcmix"]
+members = ["hello", "stdtest", "stdplug", "dltest", "libcmix"]
 
 [workspace.package]
 version = "0.1.0"

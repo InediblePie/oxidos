@@ -1,0 +1,8 @@
+[package]
+name = "groupadd"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+accounts.workspace = true
+utils.workspace = true

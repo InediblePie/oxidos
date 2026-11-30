@@ -1,0 +1,11 @@
+[package]
+name = "edit"
+version.workspace = true
+edition.workspace = true
+
+[package.metadata.rustos]
+links = ["nano"]
+
+[dependencies]
+lineedit.workspace = true
+utils.workspace = true

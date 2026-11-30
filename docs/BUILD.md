@@ -119,7 +119,7 @@ toolchain) 5.5 min, sources fetch 5 min, OVMF 1.5 min, the three images 50 s, li
 
 ```bash
 tools/clean.sh --dry-run        # show what would go
-tools/clean.sh                  # target/, userstd/target/, dist/ (all host build output)
+tools/clean.sh                  # target/, workspace target/ dirs, dist/ (all host build output)
 tools/clean.sh --keep-sources   # the same, but keep the verified downloads in target/sources
 tools/clean.sh --docker         # also the rustos-build image and Docker's whole BuildKit cache
 ```

@@ -1,0 +1,7 @@
+[package]
+name = "chmod"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+utils.workspace = true

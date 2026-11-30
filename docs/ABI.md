@@ -1,6 +1,6 @@
 # Syscall ABI (v10)
 
-Own ABI, not POSIX. Numbers, errors and shared structs live in `crates/abi` (`abi::ABI_VERSION = 5`); user wrappers in `user/libsys` (`no_std`) and in the ported `std` (`std-port/sys/pal/rustos`, which compiles a verbatim copy of `crates/abi`).
+Own ABI, not POSIX. Numbers, errors and shared structs live in `crates/abi` (`abi::ABI_VERSION = 5`); user wrappers in `programs/nostd/lib/libsys` (`no_std`) and in the ported `std` (`std-port/sys/pal/rustos`, which compiles a verbatim copy of `crates/abi`).
 
 **Stability rules:** existing syscall numbers, argument order, struct layouts and errno values never change. New functionality gets new numbers (and new `StartInfo` fields are appended). `StartInfo.abi_version` tells a program which ABI the kernel speaks.
 
