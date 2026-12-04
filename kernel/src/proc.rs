@@ -897,10 +897,17 @@ pub fn setsid(me: &Arc<Process>) -> Result<u64, Errno> {
 }
 
 /// Detach the current thread from its process and end it. Callers must not hold an `Arc<Process>`.
+///
+/// The thread may hold the last reference (the process can be torn down and reaped by another
+/// thread that no longer lists us), so it leaves the process's address space *before* the reference
+/// goes: `AddressSpace::drop` asserts that no CPU still has its root loaded. With `process` already
+/// `None`, the scheduler loads the kernel root on any switch back to this thread.
 fn end_current_thread() -> ! {
     let me = sched::current();
-    *me.process.lock() = None;
+    let p = me.process.lock().take();
     drop(me);
+    crate::vmm::activate_root(crate::vmm::kernel_root());
+    drop(p); // outside the task's lock: may free the whole process
     sched::exit_current()
 }
 
@@ -937,6 +944,9 @@ pub fn thread_create(p: &Arc<Process>, entry: u64, sp: u64, arg: u64, tls: u64) 
 pub fn exit_current_thread(stack: u64, len: u64) -> ! {
     let Some(p) = current() else { sched::exit_current() };
     let me = sched::current();
+    // Unmap while still listed: a thread that exits the process meanwhile then kills and joins us
+    // instead of clearing the address space under our feet.
+    let _ = p.unmap_region(stack & !0xFFF, len);
     let last = {
         let mut threads = p.threads.lock();
         threads.retain(|t| !Arc::ptr_eq(t, &me));
@@ -947,7 +957,6 @@ pub fn exit_current_thread(stack: u64, len: u64) -> ! {
         drop(p);
         exit_current_process(0);
     }
-    let _ = p.unmap_region(stack & !0xFFF, len);
     drop(p);
     end_current_thread()
 }

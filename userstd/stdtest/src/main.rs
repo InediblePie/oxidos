@@ -72,6 +72,22 @@ fn main() {
         if memtest::child(&mode) || signals::child(&mode) {
             return;
         }
+        if mode == "thread-race" {
+            // Detached threads that exit while the main thread exits the process (the kernel must
+            // keep a departing thread joinable until it can no longer touch the address space).
+            let n: usize = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+            for t in 0..4usize {
+                thread::spawn(move || {
+                    for _ in 0..(n + t) % 5 {
+                        thread::yield_now();
+                    }
+                });
+            }
+            for _ in 0..n % 7 {
+                thread::yield_now();
+            }
+            std::process::exit(0);
+        }
         if mode == "ids" {
             use std::os::rustos::process::{geteuid, getuid};
             println!("ids {} {}", getuid(), geteuid());

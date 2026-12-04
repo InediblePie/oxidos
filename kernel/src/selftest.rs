@@ -632,6 +632,27 @@ const TESTS: &[Test] = &[
         crate::sched::sleep_ms(30);
         assert_eq!(crate::pmm::free_frames() + crate::kstack::frames_held(), before, "frames leaked");
     }),
+    ("threads exiting while the process exits do not drop the active address space", || {
+        use alloc::string::String;
+        let image = crate::vfs::read_file(abi::perm::Cred::ROOT, "/", "/bin/stdtest", abi::perm::X).unwrap();
+        let run = |n: usize| {
+            let p = crate::proc::spawn(
+                &image,
+                crate::proc::SpawnSpec { name: "stdtest", args: &[String::from("stdtest"), String::from("thread-race"), alloc::format!("{n}")],
+                env: &[], ppid: 0, cwd: String::from("/"), cred: abi::perm::Cred::ROOT, handles: alloc::vec![] },
+            )
+            .unwrap();
+            assert_eq!(p.wait_exit(), Some(0), "thread-race {n}");
+        };
+        run(0); // warm-up: lazily allocated kernel structures
+        crate::sched::sleep_ms(30);
+        let before = crate::pmm::free_frames() + crate::kstack::frames_held();
+        for n in 0..400 {
+            run(n);
+        }
+        crate::sched::sleep_ms(30);
+        assert_eq!(crate::pmm::free_frames() + crate::kstack::frames_held(), before, "frames leaked");
+    }),
     ("tmpfs: create, write, read, readdir, rename, unlink", || {
         use abi::open::*;
         use crate::vfs;
