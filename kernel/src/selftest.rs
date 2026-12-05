@@ -751,6 +751,9 @@ const TESTS: &[Test] = &[
         use alloc::string::String;
         let (r, w) = crate::vfs::pipe::create();
         let sh = crate::vfs::read_file(abi::perm::Cred::ROOT, "/", "/bin/sh", abi::perm::X).unwrap();
+        // Keep fd 0 occupied: without it `pipe()` returns the read end as fd 0 and the first stage of
+        // a pipeline inherits its own pipe, so `yes | head` would never see EPIPE.
+        let null = crate::vfs::open_path(abi::perm::Cred::ROOT, "/", "/dev/null", abi::open::READ).unwrap();
         let p = crate::proc::spawn(
             &sh,
             crate::proc::SpawnSpec {
@@ -760,7 +763,7 @@ const TESTS: &[Test] = &[
                 ppid: 0,
                 cwd: String::from("/"),
                 cred: abi::perm::Cred::ROOT,
-                handles: alloc::vec![(1, w.clone()), (2, w)],
+                handles: alloc::vec![(0, null), (1, w.clone()), (2, w)],
             },
         )
         .unwrap();
@@ -790,6 +793,10 @@ const TESTS: &[Test] = &[
             "done",
             "Welcome to rust_os.",
             "Welcome to rust_os.",
+            "y",
+            "y",
+            "4 ",
+            "head: /nonexistent: no such file or directory",
             "x is 5 single $X",
             "sh: nosuchcmd: command not found",
             "127",

@@ -20,6 +20,9 @@ wait
 echo done
 head -n 1 /etc/motd
 cat /etc/motd | head -n 1 | tail -n 1
+yes | head -n 2
+yes | head -c 4 | wc -c
+head /nonexistent
 X=5
 echo "x is $X" 'single $X'
 nosuchcmd
