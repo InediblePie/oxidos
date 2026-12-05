@@ -1056,19 +1056,54 @@ fn size_arg(args: &[String]) -> Option<u64> {
     args.iter().position(|a| a == "--size").and_then(|i| args.get(i + 1)).map(|s| s.parse().unwrap_or_else(|_| die("--size takes a number of MiB")))
 }
 
-/// `copy_tree` without build output and VCS directories.
+/// `copy_tree` without build output and VCS directories: `target` and `.git` at any depth, and the
+/// top-level Docker output (`dist/`, `dist-*/`, as `.gitignore` lists them; a `dist` deeper down,
+/// say in `vendor/`, is source).
 fn copy_tree_filtered(src: &Path, dst: &Path) {
+    copy_tree_filtered_at(src, dst, true);
+}
+
+fn copy_tree_filtered_at(src: &Path, dst: &Path, top: bool) {
     for e in fs::read_dir(src).unwrap().flatten() {
         let name = e.file_name();
+        let is_dir = e.file_type().unwrap().is_dir();
         if name == "target" || name == ".git" {
             continue;
         }
+        if top && is_dir && (name == "dist" || name.to_string_lossy().starts_with("dist-")) {
+            continue;
+        }
         let to = dst.join(&name);
-        if e.file_type().unwrap().is_dir() {
+        if is_dir {
             fs::create_dir_all(&to).unwrap();
-            copy_tree_filtered(&e.path(), &to);
+            copy_tree_filtered_at(&e.path(), &to, false);
         } else {
             fs::copy(e.path(), &to).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filtered_copy_skips_top_level_build_output_only() {
+        let base = env::temp_dir().join(format!("xtask-copy-filtered-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (src, dst) = (base.join("src"), base.join("dst"));
+        for d in ["dist", "dist-docker", "target", ".git", "vendor/dist", "vendor/foo/target", "kernel", "distro"] {
+            fs::create_dir_all(src.join(d)).unwrap();
+            fs::write(src.join(d).join("f"), b"x").unwrap();
+        }
+        fs::write(src.join("dist.txt"), b"x").unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        copy_tree_filtered(&src, &dst);
+        let has = |p: &str| dst.join(p).exists();
+        assert!(!has("dist") && !has("dist-docker") && !has("target") && !has(".git"));
+        assert!(!has("vendor/foo/target"));
+        assert!(has("vendor/dist/f"), "a like-named directory deeper down is source");
+        assert!(has("kernel/f") && has("distro/f") && has("dist.txt"));
+        let _ = fs::remove_dir_all(&base);
     }
 }
