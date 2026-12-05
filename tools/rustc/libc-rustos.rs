@@ -1,5 +1,5 @@
 // libc crate support for rustos (M18d-5): the declarations rustc and its dependencies use,
-// matching user/rlibc/include. Not a general port.
+// matching programs/runtime/rlibc/include. Not a general port.
 use crate::prelude::*;
 
 pub type size_t = usize;

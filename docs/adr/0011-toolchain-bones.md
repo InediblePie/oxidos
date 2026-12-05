@@ -30,7 +30,7 @@ the structural fixes.
   and C++ code alike. C++ programs link `-lc++ -lunwind`. Its LLVM version is recorded in
   `std-port/lib/README.md` and checked by xtask against the pinned toolchain.
 - **No duplicate definitions to paper over.** rlibc's panic handler is its own crate
-  (`user/rlibc/panic`), so in `libc.a` it is an archive member that only a C program loads (std
+  (`programs/runtime/rlibc/panic`), so in `libc.a` it is an archive member that only a C program loads (std
   defines the symbol first otherwise). rld now resolves archive members like lld: the first member
   in command-line order that defines a needed symbol is loaded, and nothing else on its account.
   rustc and cargo link without `--allow-multiple-definition`; `user/llvmtest/stubs.cpp` (time and

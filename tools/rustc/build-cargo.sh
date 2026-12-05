@@ -9,7 +9,7 @@ U=${RUSTOS_UNWIND_DIR:-$R/target/unwind}/lib
 $R/tools/rustc/prepare.sh
 cargo xtask std-setup >/dev/null
 LIBC=$R/target/user-so/rlibc/x86_64-unknown-rustos/release/libc.a
-clang --target=x86_64-unknown-none-elf -O1 -fPIE -nostdlibinc -isystem $R/user/rlibc/include -w -c $R/tools/rustc/netstubs.c -o $R/target/netstubs.o
+clang --target=x86_64-unknown-none-elf -O1 -fPIE -nostdlibinc -isystem $R/programs/runtime/rlibc/include -w -c $R/tools/rustc/netstubs.c -o $R/target/netstubs.o
 export RUSTC_BOOTSTRAP=1 __CARGO_TESTS_ONLY_SRC_ROOT=$R/target/rustos-std/library
 export CC_x86_64_unknown_rustos=$R/tools/rustc/rustos-cc AR_x86_64_unknown_rustos=ar CFLAGS_x86_64_unknown_rustos=""
 export LIBZ_SYS_STATIC=1

@@ -13,8 +13,8 @@ PATH=$R/target/tools-venv/bin:$PATH
 T=x86_64-unknown-none-elf
 # No build-machine paths in the libraries (__FILE__, debug info): ADR 0015.
 MAP="-ffile-prefix-map=$SRC=/llvm-project -ffile-prefix-map=$R=/rust_os -ffile-prefix-map=$(realpath -m "$BUILD")=/build"
-FLAGS="-ffreestanding -fPIC -nostdlibinc -isystem $R/user/rlibc/include $MAP"
-CXXFLAGS="-ffreestanding -fPIC -nostdlibinc -nostdinc++ -isystem $RT/include/c++/v1 -isystem $R/user/rlibc/include -fno-exceptions -fno-rtti $MAP"
+FLAGS="-ffreestanding -fPIC -nostdlibinc -isystem $R/programs/runtime/rlibc/include $MAP"
+CXXFLAGS="-ffreestanding -fPIC -nostdlibinc -nostdinc++ -isystem $RT/include/c++/v1 -isystem $R/programs/runtime/rlibc/include -fno-exceptions -fno-rtti $MAP"
 # CMAKE_LAUNCHER=ccache: a compiler cache (content-hashed, so it never changes the output).
 cmake -S "$SRC/llvm" -B "$BUILD" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$R/tools/llvm/rustos.cmake" \
   ${CMAKE_LAUNCHER:+-DCMAKE_C_COMPILER_LAUNCHER=$CMAKE_LAUNCHER -DCMAKE_CXX_COMPILER_LAUNCHER=$CMAKE_LAUNCHER} \

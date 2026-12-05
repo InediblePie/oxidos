@@ -46,7 +46,8 @@ rust_os/
   programs/             # the OS's programs and libraries, one package each (programs/README.md)
     std/                #   workspace: bin/ls, bin/cp, ..., lib/utils
     nostd/              #   bin/init, bin/sh, lib/libsys (members of the root workspace)
-  user/                 # system runtime (ld, rlibc) and no_std / C test programs
+    runtime/            #   ld (dynamic loader) and rlibc (C library): shipped, own link recipes
+  user/                 # no_std / C test programs (programs/runtime/ holds ld and rlibc)
   userstd/              # std test programs and the toolchain's example
   std-port/             # the Rust std port
   rootfs/               # files copied into the image

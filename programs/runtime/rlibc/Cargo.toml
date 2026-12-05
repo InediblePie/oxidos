@@ -10,8 +10,8 @@ name = "c"
 crate-type = ["staticlib", "cdylib"]
 
 [dependencies]
-abi = { path = "../../crates/abi" }
+abi = { path = "../../../crates/abi" }
 rlibc-panic = { path = "panic" }
-dynlink = { path = "../../crates/dynlink" }
-cfloat = { path = "../../crates/cfloat" }
+dynlink = { path = "../../../crates/dynlink" }
+cfloat = { path = "../../../crates/cfloat" }
 libm = { version = "0.2", default-features = false }

@@ -242,12 +242,12 @@ fn build_rlibc(libdir: &Path, bindir: &Path) {
     run(Command::new("rustc")
         .args(["--edition", "2024", "--crate-type", "lib", "--emit", "obj", "-C", "panic=abort", "--target", "x86_64-unknown-none", "-o"])
         .arg(obj.join("crt1.o"))
-        .arg(root().join("user/rlibc/crt/crt1.rs")));
+        .arg(root().join("programs/runtime/rlibc/crt/crt1.rs")));
     fs::copy(obj.join("crt1.o"), libdir.join("crt1.o")).unwrap();
     let cc = |extra: &[&str], src: &Path, out: &Path| {
         let mut c = Command::new("clang");
         c.args(["--target=x86_64-unknown-none-elf", "-ffreestanding", "-fPIE", "-fno-stack-protector", "-nostdlibinc", "-O1", "-Wall", "-Wno-unused-function"]);
-        c.arg("-I").arg(root().join("user/rlibc/include")).arg(format!("-ffile-prefix-map={}=/rust_os", root().display()));
+        c.arg("-I").arg(root().join("programs/runtime/rlibc/include")).arg(format!("-ffile-prefix-map={}=/rust_os", root().display()));
         c.args(extra).arg("-c").arg(src).arg("-o").arg(out);
         run(&mut c);
     };
@@ -287,7 +287,7 @@ fn build_cxxtest(libdir: &Path, bindir: &Path) {
     cc.args(["--target=x86_64-unknown-none-elf", "-std=c++20", "-O1", "-fPIE", "-fexceptions", "-frtti", "-nostdinc++", "-nostdlibinc", "-isystem"])
         .arg(rt.join("include/c++/v1"))
         .arg("-isystem")
-        .arg(root().join("user/rlibc/include"))
+        .arg(root().join("programs/runtime/rlibc/include"))
         .arg("-c")
         .arg(root().join("user/cxxtest/cxxtest.cpp"))
         .arg("-o")

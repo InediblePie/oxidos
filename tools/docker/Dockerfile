@@ -96,7 +96,7 @@ ENV PATH=/build/rust_os/target/llvm/host/bin:$PATH
 # ---- cxxrt: libunwind (std's unwinder) and libc++/libc++abi for rust_os, against rlibc's headers -
 FROM host-llvm AS cxxrt
 COPY tools/cxxrt/build.sh tools/cxxrt/
-COPY user/rlibc/include user/rlibc/include
+COPY programs/runtime/rlibc/include programs/runtime/rlibc/include
 RUN --network=none \
     tools/cxxrt/build.sh target/llvm/src target/unwind-build target/unwind libunwind \
  && tools/cxxrt/build.sh target/llvm/src target/llvm/b-cxxrt target/llvm/cxxrt all \

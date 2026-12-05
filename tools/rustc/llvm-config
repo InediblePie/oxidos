@@ -10,7 +10,7 @@ case "$args" in
   *--host-target*) echo x86_64-unknown-none-elf; exit 0;;
   *--shared-mode*) echo static; exit 0;;
   *--components*) echo "x86 ipo bitreader bitwriter linker asmparser lto coverage instrumentation"; exit 0;;
-  *--cxxflags*) echo "-I$L/src/llvm/include -I$L/cross/include -I$L/cxxrt/include/c++/v1 -isystem $R/user/rlibc/include -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -nostdlibinc -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS"; exit 0;;
+  *--cxxflags*) echo "-I$L/src/llvm/include -I$L/cross/include -I$L/cxxrt/include/c++/v1 -isystem $R/programs/runtime/rlibc/include -std=c++17 -fno-exceptions -fno-rtti -nostdinc++ -nostdlibinc -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS"; exit 0;;
   *--ldflags*) echo "-L$L/cross/lib"; exit 0;;
   *--system-libs*) echo ""; exit 0;;
   *--libs*) for f in $L/cross/lib/libLLVM*.a; do b=$(basename $f .a); echo -n "-l${b#lib} "; done; echo; exit 0;;

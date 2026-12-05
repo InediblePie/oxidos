@@ -106,7 +106,7 @@ pub fn check_built_against_current_std(name: &str, bin: &Path) {
 fn fingerprint() -> String {
     let mut h = DefaultHasher::new();
     stdport::fingerprint().hash(&mut h);
-    for d in ["user/rlibc", "crates/abi/src", "crates/dynlink/src", "crates/cfloat/src", "tools/rustc/examples", "userstd/hello"] {
+    for d in ["programs/runtime/rlibc", "crates/abi/src", "crates/dynlink/src", "crates/cfloat/src", "tools/rustc/examples", "userstd/hello"] {
         stdport::hash_tree(&root().join(d), &mut h);
     }
     fs::read(root().join("xtask/src/toolchain.rs")).unwrap().hash(&mut h);
@@ -137,7 +137,7 @@ pub fn stage() -> PathBuf {
         fs::copy(dynout.join("lib").join(f), out.join("lib").join(f)).unwrap_or_else(|e| die(&format!("{f}: {e}")));
     }
     fs::create_dir_all(out.join("include")).unwrap();
-    crate::copy_tree(&root().join("user/rlibc/include"), &out.join("include"));
+    crate::copy_tree(&root().join("programs/runtime/rlibc/include"), &out.join("include"));
     fs::create_dir_all(out.join("targets")).unwrap();
     fs::copy(root().join(stdport::TARGET_JSON), out.join("targets/x86_64-unknown-rustos.json")).unwrap();
 
@@ -245,7 +245,7 @@ fn c_hello(dir: &Path) {
     fs::write(&c, "#include <stdio.h>\n\nint main(int argc, char **argv) {\n    printf(\"hello from C, linked on rust_os (argc=%d)\\n\", argc);\n    return 7;\n}\n").unwrap();
     let mut cc = Command::new("clang");
     cc.args(["--target=x86_64-unknown-none-elf", "-ffreestanding", "-fPIE", "-fno-stack-protector", "-nostdlibinc", "-O1", "-I"])
-        .arg(root().join("user/rlibc/include"))
+        .arg(root().join("programs/runtime/rlibc/include"))
         .arg("-c")
         .arg(&c)
         .arg("-o")

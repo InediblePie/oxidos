@@ -216,12 +216,19 @@ this way.
 
 ## What is not here
 
-| Where | What |
-|---|---|
-| `crates/` | pure-logic libraries shared by the kernel, host tools and programs |
-| `user/ld`, `user/rlibc` | the dynamic loader and the C library: system runtime with their own link recipes in xtask |
-| `user/{hello,pie,dyntest,plug,plug2,ctest,cfork,cxxtest,llvmtest}` | test programs and fixtures |
-| `userstd/` | `std` test programs, and `hello-std` (the on-target toolchain's example) |
+The tree is split by what a package is for, and each part has its own build recipe in xtask:
+
+| Where | What | Built by |
+|---|---|---|
+| `programs/std`, `programs/nostd` | the OS's programs and libraries (this directory's subject) | the generic package scan; everything ships |
+| `programs/runtime/{ld,rlibc}` | system runtime that ships but is not a plain program: `ld` (the dynamic loader, `/lib/ld-rustos.so`) and `rlibc` (the C library: `libc.a`, `libc.so`, `crt1.o`, headers in `include/`). They are `staticlib`/`cdylib` crates linked by hand | `SHARED_LIBS` and `build_rlibc` in `xtask/src/main.rs`; the generic scan ignores this directory |
+| `user/` | `no_std` test programs and fixtures: `hello`, `pie`, `dyntest`, `plug`, `plug2` (fixed-address, PIE and dynamic recipes), and the C/C++ tests `ctest`, `cfork`, `cxxtest`, `llvmtest` (+ `link.ld`) | `build_user`, `build_dynamic` |
+| `userstd/` | `std` test programs (`stdtest`, `dltest`, `stdplug`, `libcmix`) and `hello`, the on-target toolchain's example. Its own workspace and lock file | `cargo xtask std-build` |
+| `crates/` | pure-logic libraries shared by the kernel, host tools and programs | cargo, as dependencies |
+
+Rule of thumb: something users run or link against belongs in `programs/`. Code that exists to
+test the system belongs in `user/` or `userstd/`. Libraries that need a hand-written link recipe
+go in `programs/runtime/`, not in `programs/{std,nostd}`.
 
 Test programs stay out of production images (`TEST_ONLY` in `xtask/src/main.rs`); everything in
 `programs/` ships in all of them. `install` additionally leaves `/bin/install` itself off the

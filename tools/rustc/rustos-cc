@@ -5,4 +5,4 @@ for a in "$@"; do
 done
 R=$(cd "$(dirname "$0")/../.." && pwd)
 # No build-machine paths in the objects (ADR 0015).
-exec clang --target=x86_64-unknown-none-elf -nostdlibinc -isystem "$R/user/rlibc/include" -fPIC "-ffile-prefix-map=$R=/rust_os" "${args[@]}"
+exec clang --target=x86_64-unknown-none-elf -nostdlibinc -isystem "$R/programs/runtime/rlibc/include" -fPIC "-ffile-prefix-map=$R=/rust_os" "${args[@]}"

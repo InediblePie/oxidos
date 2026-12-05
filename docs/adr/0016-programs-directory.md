@@ -26,8 +26,9 @@ file is set-user-id).
   `links`. xtask has no list of program names.
 - **Name clashes are errors**, including with test programs in images that leave those out.
   (Before, a later copy silently replaced an earlier one.)
-- Test programs and the system runtime stay where they were (`user/`, `userstd/`): `ld` and
-  `rlibc` need their own link recipes, and test programs follow different rules (`TEST_ONLY`).
+- Test programs stay where they were (`user/`, `userstd/`): they follow different rules
+  (`TEST_ONLY`). The system runtime, `ld` and `rlibc`, moved afterwards to `programs/runtime/`:
+  they ship, but need their own link recipes, so the generic package scan skips that directory.
   Pure logic shared with the kernel or the host stays in `crates/`.
 
 ## Alternatives

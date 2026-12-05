@@ -24,7 +24,7 @@ PATH=$R/target/tools-venv/bin:$PATH
 T=x86_64-unknown-none-elf
 # No build-machine paths in the objects (__FILE__ in libc++'s assertions, debug info): ADR 0015.
 MAP="-ffile-prefix-map=$SRC=/llvm-project -ffile-prefix-map=$R=/rust_os -ffile-prefix-map=$(realpath -m "$BUILD")=/build"
-FLAGS="-ffreestanding -fPIC -nostdlibinc -isystem $R/user/rlibc/include $MAP"
+FLAGS="-ffreestanding -fPIC -nostdlibinc -isystem $R/programs/runtime/rlibc/include $MAP"
 COMMON=(-G Ninja -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
   -DCMAKE_C_COMPILER_TARGET=$T -DCMAKE_CXX_COMPILER_TARGET=$T -DCMAKE_ASM_COMPILER_TARGET=$T
   -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_BUILD_TYPE=Release -DLLVM_INCLUDE_TESTS=OFF

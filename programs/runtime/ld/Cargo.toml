@@ -8,6 +8,6 @@ edition.workspace = true
 crate-type = ["staticlib"]
 
 [dependencies]
-abi = { path = "../../crates/abi" }
-dynlink = { path = "../../crates/dynlink" }
-elf = { path = "../../crates/elf" }
+abi = { path = "../../../crates/abi" }
+dynlink = { path = "../../../crates/dynlink" }
+elf = { path = "../../../crates/elf" }
