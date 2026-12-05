@@ -9,6 +9,28 @@ fn tmp(name: &str) -> PathBuf {
     d.join(name)
 }
 
+/// Write `img` to `path`, make it executable and run it (with `env` added). Tests run in parallel
+/// threads: another thread forking while this one still has the new file open for writing makes
+/// `exec` fail with ETXTBSY ("Text file busy"), so that error is retried.
+#[cfg(unix)]
+fn run_exe(path: &std::path::Path, img: &[u8], env: &[(&str, &std::path::Path)]) -> std::process::ExitStatus {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, img).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut tries = 0;
+    loop {
+        let mut cmd = Command::new(path);
+        cmd.envs(env.iter().copied());
+        match cmd.status() {
+            Err(e) if e.raw_os_error() == Some(26) && tries < 200 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => return r.unwrap(),
+        }
+    }
+}
+
 fn cc(name: &str, src: &str) -> Option<Vec<u8>> {
     let c = tmp(&format!("{name}.c"));
     let o = tmp(&format!("{name}.o"));
@@ -58,17 +80,10 @@ fn links_objects_and_archive_and_runs() {
     .unwrap();
     let elf = elf::Elf::parse(&img).expect("our own ELF parser accepts the output");
     assert_eq!(elf.kind, elf::Kind::Dyn);
-    let exe = tmp("out");
-    std::fs::write(&exe, &img).unwrap();
-    #[cfg(unix)]
+    #[cfg(all(unix, target_os = "linux"))]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        #[cfg(target_os = "linux")]
-        {
-            let st = Command::new(&exe).status().unwrap();
-            assert_eq!(st.code(), Some(30 + 4 + 0 + 3), "exit status of the linked program");
-        }
+        let st = run_exe(&tmp("out"), &img, &[]);
+        assert_eq!(st.code(), Some(30 + 4 + 0 + 3), "exit status of the linked program");
     }
     // The unreferenced function was garbage-collected.
     assert!(!img.windows(1).next().is_none());
@@ -122,11 +137,7 @@ fn first_archive_defining_a_symbol_wins() {
     let _ = user;
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let exe = tmp("fa-out");
-        std::fs::write(&exe, &img).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(Command::new(&exe).status().unwrap().code(), Some(11), "the first archive's handler is used");
+        assert_eq!(run_exe(&tmp("fa-out"), &img, &[]).code(), Some(11), "the first archive's handler is used");
     }
 }
 
@@ -180,13 +191,9 @@ fn shared_object_loads_in_glibc_ld_so() {
         &Options { interp: Some(interp.into()), ..Options::default() },
     )
     .unwrap();
-    let exe_path = tmp("shmain");
-    std::fs::write(&exe_path, &exe).unwrap();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&exe_path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let st = Command::new(&exe_path).env("LD_LIBRARY_PATH", so_path.parent().unwrap()).status().unwrap();
+        let st = run_exe(&tmp("shmain"), &exe, &[("LD_LIBRARY_PATH", so_path.parent().unwrap())]);
         assert_eq!(st.code(), Some(40), "exit status of the dynamically linked program");
     }
 }
@@ -249,13 +256,9 @@ fn unwind_tables_are_usable_by_libgcc() {
         assert!(pc >= prev, "table not sorted");
         prev = pc;
     }
-    let path = tmp("unwexe");
-    std::fs::write(&path, &exe).unwrap();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let st = Command::new(&path).status().unwrap();
+        let st = run_exe(&tmp("unwexe"), &exe, &[]);
         assert!(st.code().is_some_and(|c| (4..=6).contains(&c)), "frames seen by _Unwind_Backtrace: {:?}", st.code());
     }
 }
@@ -295,12 +298,8 @@ void _start(void) {
     let elf = elf::Elf::parse(&img).expect("our own ELF parser accepts the output");
     assert_eq!(elf.kind, elf::Kind::Exec);
     assert_eq!(elf.entry, 0x400000);
-    let path = tmp("fixed.out");
-    std::fs::write(&path, &img).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let st = Command::new(&path).status().unwrap();
+        let st = run_exe(&tmp("fixed.out"), &img, &[]);
         assert_eq!(st.code(), Some(110));
     }
 }
