@@ -233,6 +233,10 @@ Use the background mode so a session can inspect the VM without blocking:
 - Only test packages are subject to `TEST_ONLY` (left out of production images); everything in `programs/` ships everywhere. A name clash (including with a test program's name, e.g. `libplug.so`) is a build error.
 - `programs/std` has its own lock file and a size-optimised profile (LTO, `opt-level = "s"`, strip); add its dependencies to `[workspace.dependencies]` there (root `Cargo.toml` for `nostd`).
 
+## Terminal UI (ADR 0017)
+- `ruit` (`programs/std/lib/ruit`) is the TUI library: `Terminal::draw(|f| ..)` renders widgets into a cell `Buffer` and writes only the diff; `Backend` is `SysBackend` (rustos only, wraps `utils::Term`) or `TestBackend`. `rano` (`programs/std/bin/rano`) is the editor on top of it; `syntax.rs` is the per-line highlighter (`Language::from_path`, `LexState` carried between lines).
+- Host tests: `cd programs/std && cargo test --offline -p ruit -p rano` (on the host `rano`'s `main` just exits; the logic and drawing are tested with `TestBackend`).
+
 ## Reproducible build, licensing (ADR 0015)
 - Project license: MIT (`LICENSE`, "Copyright (c) 2026 rust_os contributors"). `NOTICE` is generated: `cargo xtask notice` (the Docker build runs `--check`); images carry the license texts in `/usr/share/doc/rustos/licenses/` (`xtask/src/licenses.rs`, called from `rootimg::stage`).
 - Fresh start: `tools/clean.sh [--keep-sources] [--docker] [--dry-run]` removes all build output (and with `--docker` the image and BuildKit cache).

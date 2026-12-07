@@ -12,6 +12,7 @@ edition = "2024"
 # What programs may depend on: `name.workspace = true` in their Cargo.toml.
 [workspace.dependencies]
 # libraries of this workspace
+ruit = { path = "lib/ruit" }
 utils = { path = "lib/utils" }
 # libraries shared with the kernel and the host tools (pure logic, host-tested)
 accounts = { path = "../../crates/accounts" }

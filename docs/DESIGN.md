@@ -112,6 +112,7 @@ Order: serial (UART 16550), PIT/LAPIC timer, PS/2 keyboard, framebuffer console,
 - **init:** PID 1; runs `login` on the console in a loop (`login -f USER` with `/etc/autologin`), reaps orphans. Filesystems are mounted by the kernel (ADR 0012). DECIDED (ADR 0014).
 - **Shell:** a POSIX-subset `sh` with line editing, history, completion, `$PATH`, control flow, functions, `$(...)`, globbing (ADR 0014; `docs/USERGUIDE.md`). Pure logic in `crates/shlang` and `crates/lineedit`.
 - **Programs:** every program and program library is its own cargo package under `programs/` (`std/`, `nostd/`); the build discovers them and installs their binaries in `/bin` and shared libraries in `/lib` (ADR 0016, `programs/README.md`). DECIDED.
+- **Terminal UIs:** `ruit` (`programs/std/lib/ruit`) is the TUI library (layout, styles, a diffing cell buffer, widgets, a `Backend` trait); `rano` is the editor built on it, with a per-language highlighter (ADR 0017). DECIDED.
 - **Coreutils:** about 60 commands, one `std` binary each, sharing the `utils` library; set-user-id `su`/`sudo`/`passwd`, `install` and `rld` (ADR 0014, ADR 0016). DECIDED.
 - **Terminals:** termios (cooked/raw, echo, signals), window sizes, ANSI escapes on the framebuffer console, VT100 key sequences from every keyboard (ADR 0014).
 - **Executable format:** ELF64 static binaries to start; dynamic linking is out of scope.

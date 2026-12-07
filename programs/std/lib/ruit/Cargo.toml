@@ -1,0 +1,16 @@
+[package]
+name = "ruit"
+description = "ruit: a small terminal UI library (rust-ui-terminal): styles, a cell buffer, widgets, a diffing terminal"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+lineedit.workspace = true
+
+# The backend for this OS's console (raw mode, window size, keys). Everything else in ruit is
+# plain std and also builds and tests on the host.
+[target.'cfg(target_os = "rustos")'.dependencies]
+utils.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("rustos"))'] }

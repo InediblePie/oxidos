@@ -95,7 +95,7 @@ mylib = { path = "lib/mylib" }
 and depend on it with `mylib.workspace = true`. (This one line is the only edit outside the new
 directory, and only for libraries other packages use.)
 
-`utils` is the existing one: error messages, output that survives a closed pipe, option parsing,
+`ruit` is the terminal UI library (ADR 0017; `rano` is built on it). `utils` is the other one: error messages, output that survives a closed pipe, option parsing,
 the account files and raw-terminal handling.
 
 **Where a library belongs.** Code that only programs use goes here. Pure logic that the kernel or

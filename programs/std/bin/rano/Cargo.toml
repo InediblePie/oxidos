@@ -1,0 +1,15 @@
+[package]
+name = "rano"
+description = "rano: a small nano-like text editor with syntax highlighting, built on ruit"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ruit.workspace = true
+
+# Only the OS build needs these (error text and the console); the editor itself also tests on the host.
+[target.'cfg(target_os = "rustos")'.dependencies]
+utils.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("rustos"))'] }

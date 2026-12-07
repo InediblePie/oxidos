@@ -148,10 +148,10 @@ RUN --network=none cargo build -q --locked -p rld \
  && cargo xtask toolchain \
  && tools/rustc/build.sh \
  && tools/rustc/build-cargo.sh
-# The OS: hardware-test stick, installer stick (with the toolchain), USB system image. The test
+# The OS: hardware-test stick, installer stick and USB system image (both with the toolchain). The test
 # stick goes first: it builds the kernel with test features into the same target directory, and
 # dist.sh takes dist/boot/{kernel,initramfs.tar} from the last (production) build.
-RUN --network=none cargo xtask hwtest-installer && cargo xtask installer && cargo xtask usb
+RUN --network=none cargo xtask hwtest-installer && cargo xtask installer && RUSTOS_TOOLCHAIN=1 cargo xtask usb
 RUN --network=none tools/docker/dist.sh /dist
 
 # ---- dist: just the artifacts (docker build --output) ---------------------------------------------

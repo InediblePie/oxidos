@@ -288,6 +288,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rano"
+version = "0.1.0"
+dependencies = [
+ "ruit",
+ "utils",
+]
+
+[[package]]
 name = "readlink"
 version = "0.1.0"
 dependencies = [
@@ -338,6 +346,14 @@ dependencies = [
 name = "rmdir"
 version = "0.1.0"
 dependencies = [
+ "utils",
+]
+
+[[package]]
+name = "ruit"
+version = "0.1.0"
+dependencies = [
+ "lineedit",
  "utils",
 ]
 

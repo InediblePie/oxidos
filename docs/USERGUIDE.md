@@ -100,6 +100,14 @@ search, n/N next/previous match, q quits. Input that fits on the screen is just 
 Ctrl-G goes to a line, Ctrl-K cuts a line and Ctrl-U pastes it. New lines keep the
 indentation of the one before. No undo yet: save often.
 
+`rano [-l] [-p] [FILE]` is a nano-style editor with syntax highlighting (Rust, chosen by the
+`.rs` extension) and undo. The key bar at the bottom lists the commands: **Ctrl-O** writes the
+file, **Ctrl-X** exits (asks to save), Ctrl-W searches (Enter again: next match, ignores case),
+Ctrl-K cuts lines (several in a row add up) and Ctrl-U pastes, Ctrl-G goes to `LINE[,COL]`,
+Ctrl-Z / Alt-U undo, Alt-E redo, Ctrl-T toggles highlighting, Ctrl-L line numbers, Ctrl-C shows
+the position. `-l` starts with line numbers, `-p` with highlighting off. In Rust files Tab
+inserts spaces and Enter after `{` indents one level deeper.
+
 ## Users and administration
 
 ```sh
