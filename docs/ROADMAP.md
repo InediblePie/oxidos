@@ -200,8 +200,8 @@ Plan and dependency survey: ADR 0009 (stages 18a-e). Suggested order: 18a on-tar
 - [x] `ping` and a simple `nc`
 - [x] A service manager (`serviced`, `service start|stop|restart|enable|disable`, ADR 0020) with
   DHCP as its first service (`/bin/dhcpcd`)
-- [x] DHCP service, DNS and `ping` (local machines and the internet) confirmed on the I219
-  (Latitude 7490); TCP has only run in QEMU
+- [x] DHCP service, DNS, `ping` (local machines and the internet) and TCP (HTTP with `nc`)
+  confirmed on the I219 (Latitude 7490)
 - [ ] A `curl`-like tool (`programs/std/bin`)
 - [ ] Socket functions in the C library (`programs/runtime/rlibc`)
 - [ ] Gigabit on the I219: it links at 100 since the driver began resetting the PHY. Likely fix,
