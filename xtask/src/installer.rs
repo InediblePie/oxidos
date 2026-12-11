@@ -59,7 +59,7 @@ fn build_variant(size_mib: Option<u64>, hwtest: bool) -> PathBuf {
     let stage = rootimg::stage(&esp_dir, toolchain);
     let mut motd = String::from(MOTD);
     if hwtest {
-        motd.push_str("\nTEST BUILD: the hardware tests ran at boot. Report: cat /var/log/hwtest-report.txt\nThe system `install` writes also contains the tests and runs them at every boot.\n");
+        motd.push_str("\nTEST BUILD: the hardware tests ran at boot. Report: less /var/log/hwtest-report.txt\nThe system `install` writes also contains the tests and runs them at every boot.\n");
     }
     fs::create_dir_all(stage.join("etc/installer")).unwrap();
     fs::rename(stage.join("etc/motd"), stage.join("etc/installer/motd")).unwrap();
@@ -122,13 +122,13 @@ pub fn hwtest_report(path: Option<&str>) {
 
 /// Build the test image, boot it in QEMU, and check the suite ran and produced a clean report.
 pub fn hwtest_test() {
-    // `hwtest-nowait`: do not hold the screen for a key press (nobody is there).
-    // SAFETY: xtask is single-threaded at this point.
-    unsafe { env::set_var("RUSTOS_CMDLINE", "hwtest-nowait") };
     let img = build_hwtest_image(None);
     println!("xtask: boot the test image in QEMU");
     let cmd = usb::qemu_cmd_disks(&[(&img, "usb".into())], "ovmf_vars_hwtest.fd");
-    let log = usb::boot_script_with(cmd, &["cat /var/log/hwtest-report.txt", "poweroff"]);
+    let log = usb::boot_answering(cmd, &[("Press any key to continue", "")], &["cat /var/log/hwtest-report.txt", "poweroff"]);
+    if log.contains("no key pressed") {
+        die(&format!("hwtest: a key press did not end the wait after the tests:\n{log}"));
+    }
     for needle in ["==== rust_os hardware test ====", "PASS clock: accuracy vs the RTC", "PASS userland: /bin/stdtest", "PASS root disk: write, sync and read back", "report saved to: /var/log/hwtest-report.txt"] {
         if !log.contains(needle) {
             die(&format!("hwtest: missing {needle:?} in the console output:\n{log}"));

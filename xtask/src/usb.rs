@@ -216,16 +216,22 @@ fn boot_script(img: &Path, commands: &[&str]) -> String {
 
 /// Like `boot_script`, with the QEMU command (disks) chosen by the caller.
 pub fn boot_script_with(cmd: Command, commands: &[&str]) -> String {
-    boot_session(cmd, None, commands)
+    boot_session(cmd, &[], commands)
 }
 
 /// `boot_script_with` for a system that asks for a login: answer `login: ` and `Password: `
 /// with `user` and `password` first.
 pub fn boot_login(cmd: Command, user: &str, password: &str, commands: &[&str]) -> String {
-    boot_session(cmd, Some((user, password)), commands)
+    boot_answering(cmd, &[("login: ", user), ("Password: ", password)], commands)
 }
 
-fn boot_session(mut cmd: Command, login: Option<(&str, &str)>, commands: &[&str]) -> String {
+/// `boot_script_with` for a boot that stops to ask something: for each `(wait, answer)`, wait for
+/// the text and type the answer before the first command.
+pub fn boot_answering(cmd: Command, answers: &[(&str, &str)], commands: &[&str]) -> String {
+    boot_session(cmd, answers, commands)
+}
+
+fn boot_session(mut cmd: Command, answers: &[(&str, &str)], commands: &[&str]) -> String {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
     cmd.args(["-display", "none", "-serial", "stdio"]).stdin(Stdio::piped()).stdout(Stdio::piped());
@@ -260,17 +266,15 @@ fn boot_session(mut cmd: Command, login: Option<(&str, &str)>, commands: &[&str]
     // Long commands (a compile on the machine) need more than the default.
     let limit: u64 = env::var("RUSTOS_BOOT_TIMEOUT").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
     let start = Instant::now();
-    if let Some((user, password)) = login {
-        for (wait, answer) in [("login: ", user), ("Password: ", password)] {
-            while !text().contains(wait) {
-                if start.elapsed() > Duration::from_secs(limit) || child.try_wait().unwrap().is_some() {
-                    fail(&mut child, &format!("no {wait:?} prompt"), text());
-                }
-                std::thread::sleep(Duration::from_millis(50));
+    for &(wait, answer) in answers {
+        while !text().contains(wait) {
+            if start.elapsed() > Duration::from_secs(limit) || child.try_wait().unwrap().is_some() {
+                fail(&mut child, &format!("no {wait:?} prompt"), text());
             }
-            let _ = stdin.write_all(format!("{answer}\r").as_bytes());
-            let _ = stdin.flush();
+            std::thread::sleep(Duration::from_millis(50));
         }
+        let _ = stdin.write_all(format!("{answer}\r").as_bytes());
+        let _ = stdin.flush();
     }
     for (i, c) in commands.iter().enumerate() {
         // The interactive shell sets the terminal title before each prompt.

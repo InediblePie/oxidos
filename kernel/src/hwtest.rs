@@ -558,6 +558,10 @@ pub fn run() {
     }
     let summary = format!("\n==== {pass} passed, {fail} failed, {skip} skipped ====");
     line!(&summary);
+    // Repeat the failures here: the list above has scrolled off a laptop screen by now.
+    for r in results.iter().filter(|r| r.starts_with("FAIL")) {
+        println!("{r}");
+    }
 
     // Save the report where it can be read later.
     let mut saved = Vec::new();
@@ -579,18 +583,16 @@ pub fn run() {
     }
     let _ = crate::vfs::sync_all();
     println!("report saved to: {}", if saved.is_empty() { "(nowhere: no writable file system)".into() } else { saved.join(", ") });
-    println!("(on the machine: `cat {disk_report}`; on a PC: `cargo xtask hwtest-report <image or device>`)");
+    println!("(on the machine: `less {disk_report}`; on a PC: `cargo xtask hwtest-report <image or device>`)");
 
     // Hold the screen for a key (any key, USB/PS2/serial) or 60 s.
     if crate::boot::has_flag("hwtest-nowait") {
         crate::proc::set_next_pid(1);
         return;
     }
-    println!("Press any key to continue to the shell...");
-    let t0 = crate::time::monotonic_ns();
-    while crate::keyboard::pop_is_empty() && crate::time::monotonic_ns() - t0 < 60_000_000_000 {
-        crate::sched::sleep_ms(50);
+    println!("Press any key to continue to the shell (it starts by itself after 60 s)...");
+    if !crate::vfs::tty::wait_key(60_000_000_000) {
+        println!("no key pressed; continuing");
     }
-    let _ = crate::keyboard::pop();
     crate::proc::set_next_pid(1);
 }

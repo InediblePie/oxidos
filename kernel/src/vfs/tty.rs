@@ -55,6 +55,22 @@ fn pump() {
     }
 }
 
+/// Wait up to `timeout_ns` for a key press and swallow it; false if none came. The pump is held
+/// off meanwhile: it would otherwise take the key first, to echo it and queue it for a reader.
+#[cfg(feature = "hwtest")]
+pub fn wait_key(timeout_ns: u64) -> bool {
+    let _g = PUMP.lock();
+    let t0 = crate::time::monotonic_ns();
+    while crate::keyboard::pop_is_empty() {
+        if crate::time::monotonic_ns() - t0 >= timeout_ns {
+            return false;
+        }
+        crate::sched::sleep_ms(50);
+    }
+    while crate::keyboard::pop().is_some() {} // an arrow key is several bytes
+    true
+}
+
 /// Write raw bytes to the console (UTF-8 passes through; invalid bytes are shown as Latin-1).
 pub fn write_out(bytes: &[u8]) {
     match core::str::from_utf8(bytes) {
