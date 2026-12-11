@@ -118,6 +118,7 @@ are handles. DHCP (`/bin/dhcpcd`) and DNS (`std`) are in userland.
 - **Terminal UIs:** `ruit` (`programs/std/lib/ruit`) is the TUI library (layout, styles, a diffing cell buffer, widgets, a `Backend` trait); `rano` is the editor built on it, with a per-language highlighter (ADR 0017). DECIDED.
 - **Coreutils:** about 60 commands, one `std` binary each, sharing the `utils` library; set-user-id `su`/`sudo`/`passwd`, `install` and `rld` (ADR 0014, ADR 0016). DECIDED.
 - **Terminals:** termios (cooked/raw, echo, signals), window sizes, ANSI escapes on the framebuffer console, VT100 key sequences from every keyboard (ADR 0014).
+- **Remote access:** Telnet (`telnetd`, off by default, password always required); programs are updated by pushing them to the machine (ADR 0021, `docs/REMOTE.md`). DECIDED.
 - **Executable format:** ELF64 static binaries to start; dynamic linking is out of scope.
 
 ## 6. Security model (minimal)

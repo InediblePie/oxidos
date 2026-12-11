@@ -1,0 +1,6 @@
+[package]
+name = "telnet"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

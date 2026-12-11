@@ -1,0 +1,8 @@
+[package]
+name = "telnetd"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+telnet.workspace = true
+utils.workspace = true

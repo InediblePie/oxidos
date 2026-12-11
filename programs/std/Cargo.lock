@@ -57,6 +57,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "curl"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "utils",
+]
+
+[[package]]
 name = "cut"
 version = "0.1.0"
 dependencies = [
@@ -196,6 +204,10 @@ dependencies = [
  "accounts",
  "utils",
 ]
+
+[[package]]
+name = "http"
+version = "0.1.0"
 
 [[package]]
 name = "id"
@@ -407,6 +419,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha256sum"
+version = "0.1.0"
+dependencies = [
+ "accounts",
+ "utils",
+]
+
+[[package]]
 name = "shlang"
 version = "0.1.0"
 
@@ -465,6 +485,18 @@ dependencies = [
 name = "tee"
 version = "0.1.0"
 dependencies = [
+ "utils",
+]
+
+[[package]]
+name = "telnet"
+version = "0.1.0"
+
+[[package]]
+name = "telnetd"
+version = "0.1.0"
+dependencies = [
+ "telnet",
  "utils",
 ]
 

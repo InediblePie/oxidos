@@ -1,0 +1,8 @@
+[package]
+name = "sha256sum"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+accounts.workspace = true
+utils.workspace = true

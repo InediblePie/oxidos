@@ -1,0 +1,6 @@
+[package]
+name = "http"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

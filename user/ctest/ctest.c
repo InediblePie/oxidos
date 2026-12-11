@@ -1,5 +1,12 @@
 /* C test program for rlibc (M17). Built twice by xtask: statically against libc.a and
  * dynamically against libc.so (-DDYNAMIC adds a dlopen check). Exits 5 on success. */
+#include <poll.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -232,6 +239,204 @@ static void signal_tests(void) {
     signal(SIGCHLD, SIG_DFL);
 }
 
+/* ---- sockets and name lookup (everything over loopback) ------------------------------------ */
+
+static struct sockaddr_in loopback(unsigned short port) {
+    struct sockaddr_in a; memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    return a;
+}
+
+/* Echoes one connection until its end, then says goodbye. */
+static void *echo_server(void *arg) {
+    int listener = (int)(long)arg;
+    struct sockaddr_in peer; socklen_t len = sizeof peer;
+    int c = accept(listener, (struct sockaddr *)&peer, &len);
+    CHECK(c >= 0 && len == sizeof peer && peer.sin_family == AF_INET && peer.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
+    char b[256]; ssize_t n;
+    while ((n = recv(c, b, sizeof b, 0)) > 0) CHECK(send(c, b, n, MSG_NOSIGNAL) == n);
+    CHECK(n == 0);
+    CHECK(send(c, "bye", 3, 0) == 3);
+    close(c);
+    return 0;
+}
+
+/* A name server that knows one name. */
+static void *name_server(void *arg) {
+    int s = (int)(long)arg;
+    for (int i = 0; i < 2; i++) {
+        unsigned char m[600]; struct sockaddr_in from; socklen_t len = sizeof from;
+        ssize_t n = recvfrom(s, m, 512, 0, (struct sockaddr *)&from, &len);
+        if (n < 17) return 0;
+        int known = m[12] == 4 && memcmp(m + 13, "here", 4) == 0;
+        m[2] = 0x81; m[3] = known ? 0x80 : 0x83;
+        if (known) {
+            static const unsigned char answer[] = { 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 10, 1, 2, 3 };
+            m[7] = 1;
+            memcpy(m + n, answer, sizeof answer);
+            n += sizeof answer;
+        }
+        sendto(s, m, n, 0, (struct sockaddr *)&from, len);
+    }
+    return 0;
+}
+
+/* The first address of a lookup as text, or the error. */
+static const char *lookup(const char *name, const char *service, const struct addrinfo *hints, int *port) {
+    static char text[64];
+    struct addrinfo *list = 0;
+    int e = getaddrinfo(name, service, hints, &list);
+    if (e) { snprintf(text, sizeof text, "error %d", e); return text; }
+    struct sockaddr_in *a = (struct sockaddr_in *)list->ai_addr;
+    inet_ntop(AF_INET, &a->sin_addr, text, sizeof text);
+    if (port) *port = ntohs(a->sin_port);
+    freeaddrinfo(list);
+    return text;
+}
+
+static void address_tests(void) {
+    CHECK(htons(0x1234) == 0x3412 && ntohs(0x3412) == 0x1234 && htonl(0x01020304) == 0x04030201 && ntohl(htonl(7)) == 7);
+    struct in_addr a;
+    CHECK(inet_aton("10.1.2.3", &a) == 1 && a.s_addr == htonl(0x0a010203));
+    CHECK(strcmp(inet_ntoa(a), "10.1.2.3") == 0);
+    CHECK(inet_aton("0x7f.1", &a) == 1 && a.s_addr == htonl(INADDR_LOOPBACK));
+    CHECK(inet_aton("256.1.1.1", &a) == 0 && inet_aton("1.2.3.4.5", &a) == 0 && inet_aton("a.b", &a) == 0 && inet_aton("", &a) == 0);
+    CHECK(inet_addr("255.255.255.255") == INADDR_NONE && inet_addr("nonsense") == INADDR_NONE && inet_addr("0.0.0.0") == 0);
+    CHECK(inet_pton(AF_INET, "192.168.0.200", &a) == 1 && a.s_addr == htonl(0xc0a800c8));
+    CHECK(inet_pton(AF_INET, "1.2.3", &a) == 0);
+    CHECK(inet_pton(AF_INET6, "::1", &a) == -1 && errno == EAFNOSUPPORT);
+    char t[INET_ADDRSTRLEN];
+    CHECK(inet_ntop(AF_INET, &a, t, sizeof t) == t && strcmp(t, "192.168.0.200") == 0);
+    CHECK(inet_ntop(AF_INET, &a, t, 5) == NULL && errno == ENOSPC);
+}
+
+static void tcp_tests(void) {
+    CHECK(socket(AF_UNIX, SOCK_STREAM, 0) == -1 && errno == EAFNOSUPPORT);
+    CHECK(socket(AF_INET, SOCK_STREAM, IPPROTO_UDP) == -1 && errno == EPROTONOSUPPORT);
+    int l = socket(AF_INET, SOCK_STREAM, 0), one = 1, zero = 0;
+    CHECK(l >= 0);
+    CHECK(setsockopt(l, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) == 0);
+    CHECK(setsockopt(l, SOL_SOCKET, SO_KEEPALIVE, &zero, sizeof zero) == 0);
+    CHECK(setsockopt(l, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof one) == -1 && errno == ENOPROTOOPT);
+    CHECK(setsockopt(l, SOL_SOCKET, 999, &one, sizeof one) == -1 && errno == ENOPROTOOPT);
+    int file = open("/dev/null", O_RDONLY);
+    CHECK(setsockopt(file, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) == -1 && errno == ENOTSOCK);
+    CHECK(connect(file, 0, 0) == -1 && errno == EFAULT);
+    close(file);
+    struct sockaddr_in at = loopback(0); socklen_t len = sizeof at;
+    CHECK(bind(l, (struct sockaddr *)&at, 4) == -1 && errno == EINVAL);
+    CHECK(bind(l, (struct sockaddr *)&at, sizeof at) == 0);
+    CHECK(listen(l, SOMAXCONN) == 0);
+    CHECK(getsockname(l, (struct sockaddr *)&at, &len) == 0 && len == sizeof at && ntohs(at.sin_port) != 0);
+
+    pthread_t th; CHECK(pthread_create(&th, 0, echo_server, (void *)(long)l) == 0);
+    int c = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP);
+    CHECK(connect(c, (struct sockaddr *)&at, sizeof at) == 0);
+    CHECK(setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one) == 0);
+    int v = 0; len = sizeof v;
+    CHECK(getsockopt(c, IPPROTO_TCP, TCP_NODELAY, &v, &len) == 0 && v == 1 && len == sizeof v);
+    struct sockaddr_in peer; len = sizeof peer;
+    CHECK(getpeername(c, (struct sockaddr *)&peer, &len) == 0 && peer.sin_port == at.sin_port);
+    char b[16] = {0};
+    CHECK(send(c, "hello", 5, 0) == 5);
+    CHECK(recv(c, b, 5, MSG_PEEK) > 0 && b[0] == 'h');
+    CHECK(recv(c, b, 5, MSG_WAITALL) == 5 && memcmp(b, "hello", 5) == 0);
+    CHECK(recv(c, b, 1, MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    CHECK(send(c, "x", 1, MSG_OOB) == -1 && errno == EOPNOTSUPP);
+    /* read and write work on sockets too */
+    CHECK(write(c, "again", 5) == 5);
+    CHECK(recv(c, b, 5, MSG_WAITALL) == 5 && memcmp(b, "again", 5) == 0);
+    CHECK(shutdown(c, SHUT_WR) == 0);
+    CHECK(recv(c, b, sizeof b, MSG_WAITALL) == 3 && memcmp(b, "bye", 3) == 0);
+    CHECK(read(c, b, sizeof b) == 0);
+    pthread_join(th, 0);
+    close(c);
+    close(l);
+
+    /* Nobody listens any more: a non-blocking connect reports it through poll and SO_ERROR. */
+    c = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+    CHECK(connect(c, (struct sockaddr *)&at, sizeof at) == -1 && errno == EINPROGRESS);
+    struct pollfd p = { c, POLLOUT, 0 };
+    CHECK(poll(&p, 1, 5000) == 1);
+    v = 0; len = sizeof v;
+    CHECK(getsockopt(c, SOL_SOCKET, SO_ERROR, &v, &len) == 0 && v == ECONNREFUSED);
+    CHECK(strcmp(strerror(v), "connection refused") == 0);
+    close(c);
+}
+
+static void udp_tests(void) {
+    int s = socket(AF_INET, SOCK_DGRAM, 0), c = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    struct sockaddr_in at = loopback(0), from; socklen_t len = sizeof at;
+    CHECK(bind(s, (struct sockaddr *)&at, sizeof at) == 0);
+    CHECK(getsockname(s, (struct sockaddr *)&at, &len) == 0);
+    CHECK(sendto(c, "datagram", 8, 0, (struct sockaddr *)&at, sizeof at) == 8);
+    char b[64]; len = sizeof from;
+    CHECK(recvfrom(s, b, sizeof b, 0, (struct sockaddr *)&from, &len) == 8 && memcmp(b, "datagram", 8) == 0);
+    CHECK(len == sizeof from && from.sin_addr.s_addr == htonl(INADDR_LOOPBACK) && from.sin_port != 0);
+    CHECK(sendto(s, "back", 4, 0, (struct sockaddr *)&from, len) == 4);
+    CHECK(recv(c, b, sizeof b, 0) == 4);
+    struct timeval wait = { 0, 50 * 1000 }, got = { 9, 9 };
+    CHECK(setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait) == 0);
+    len = sizeof got;
+    CHECK(getsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &got, &len) == 0 && got.tv_sec == 0 && got.tv_usec == 50 * 1000);
+    CHECK(recv(s, b, sizeof b, 0) == -1 && errno == EAGAIN);
+    close(s);
+    close(c);
+}
+
+static void lookup_tests(void) {
+    struct addrinfo hints; memset(&hints, 0, sizeof hints);
+    int port = 0;
+    CHECK(strcmp(lookup("localhost", "80", 0, &port), "127.0.0.1") == 0 && port == 80);
+    CHECK(strcmp(lookup("10.20.30.40", "http", 0, &port), "10.20.30.40") == 0 && port == 80);
+    CHECK(strcmp(lookup(NULL, "8080", 0, &port), "127.0.0.1") == 0 && port == 8080);
+    hints.ai_flags = AI_PASSIVE; hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
+    CHECK(strcmp(lookup(NULL, "9", &hints, &port), "0.0.0.0") == 0 && port == 9);
+    hints.ai_flags = AI_CANONNAME;
+    struct addrinfo *list = 0;
+    CHECK(getaddrinfo("localhost", NULL, &hints, &list) == 0);
+    CHECK(list && list->ai_next == NULL && list->ai_socktype == SOCK_STREAM && list->ai_protocol == IPPROTO_TCP);
+    CHECK(list && list->ai_family == AF_INET && list->ai_addrlen == sizeof(struct sockaddr_in) && strcmp(list->ai_canonname, "localhost") == 0);
+    freeaddrinfo(list);
+    CHECK(getaddrinfo("127.0.0.1", "1", NULL, &list) == 0);
+    CHECK(list && list->ai_socktype == SOCK_STREAM && list->ai_next && list->ai_next->ai_socktype == SOCK_DGRAM && !list->ai_next->ai_next);
+    freeaddrinfo(list);
+    hints.ai_flags = AI_NUMERICHOST;
+    CHECK(strcmp(lookup("localhost", NULL, &hints, 0), "error -2") == 0);
+    CHECK(strcmp(lookup(NULL, NULL, 0, 0), "error -2") == 0);
+    CHECK(strcmp(lookup("localhost", "no-such-service", 0, 0), "error -8") == 0);
+    hints.ai_flags = 0; hints.ai_family = AF_INET6;
+    CHECK(strcmp(lookup("localhost", NULL, &hints, 0), "error -6") == 0);
+    CHECK(strcmp(gai_strerror(EAI_NONAME), "name or service not known") == 0);
+
+    /* Through a name server of our own; the machine's resolv.conf is put back afterwards. */
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in at = loopback(53);
+    struct timeval patience = { 5, 0 };
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience);
+    if (bind(s, (struct sockaddr *)&at, sizeof at) != 0) { close(s); return; }  /* not root */
+    char saved[1024];
+    int fd = open("/etc/resolv.conf", O_RDONLY);
+    ssize_t had = fd >= 0 ? read(fd, saved, sizeof saved) : -1;
+    if (fd >= 0) close(fd);
+    FILE *f = fopen("/etc/resolv.conf", "w");
+    CHECK(f != NULL);
+    fputs("nameserver 127.0.0.1\n", f);
+    fclose(f);
+    pthread_t th; CHECK(pthread_create(&th, 0, name_server, (void *)(long)s) == 0);
+    CHECK(strcmp(lookup("here.invalid", NULL, 0, 0), "10.1.2.3") == 0);
+    CHECK(strcmp(lookup("gone.invalid", NULL, 0, 0), "error -2") == 0);
+    pthread_join(th, 0);
+    close(s);
+    if (had < 0) {
+        unlink("/etc/resolv.conf");
+    } else {
+        fd = open("/etc/resolv.conf", O_WRONLY | O_TRUNC);
+        CHECK(fd >= 0 && write(fd, saved, had) == had);
+        close(fd);
+    }
+}
+
 int main(int argc, char **argv, char **envp) {
     (void)envp;
     if (argc == 2 && strcmp(argv[1], "child") == 0) return child_main();
@@ -280,6 +485,10 @@ int main(int argc, char **argv, char **envp) {
     char *g = malloc(10); strcpy(g, "grow me"); g = realloc(g, 100); CHECK(strcmp(g, "grow me") == 0); free(g);
 
     signal_tests();
+    address_tests();
+    tcp_tests();
+    udp_tests();
+    lookup_tests();
 
     /* setjmp/longjmp, errno, TLS */
     int r = setjmp(jb);

@@ -12,8 +12,10 @@
 //! & co. (forwarded to the dynamic linker; they fail in static programs), `<math.h>` (`libm`),
 //! and `scanf`. Wide characters and multibyte strings assume UTF-8; the only locale is the C
 //! locale (`C.UTF-8` for those functions).
+//! Sockets (IPv4 TCP and UDP) and `getaddrinfo` are in `net.rs`.
 //!
-//! What is stubbed or missing: sockets fail with `ENOSYS`, `tcgetattr` fails with `ENOTTY` (no
+//! What is stubbed or missing: IPv6, Unix-domain and raw sockets, `sendmsg`/`recvmsg`,
+//! `select`, `getnameinfo`, `tcgetattr` fails with `ENOTTY` (no
 //! termios in the C library yet), pthread cancellation,
 //! thread-specific signal masks, priorities and affinity are absent, `stdio` streams have no
 //! per-stream lock, and there are no real locales. See `docs/adr/0007-dynamic-linking-and-libc.md`
@@ -29,6 +31,7 @@ mod dl;
 mod math;
 mod misc;
 mod mem;
+mod net;
 mod posix;
 mod scanf;
 mod setjmp;

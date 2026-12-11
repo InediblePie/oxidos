@@ -1,0 +1,5 @@
+# Remote logins (ADR 0021). Everything, passwords included, crosses the network as plain text:
+# enable it only on a network you trust. Accounts without a password are refused.
+description = Telnet remote login
+exec = /bin/telnetd
+restart = on-failure

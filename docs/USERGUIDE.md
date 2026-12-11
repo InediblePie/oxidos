@@ -84,10 +84,10 @@ name: `more` is `less`, `nano` is `edit`, `sudo` and `passwd` are `su`).
 | Area | Commands |
 |---|---|
 | Files | `ls [-lah1dR]` `cp [-rv]` `mv` `rm [-rfv]` `mkdir [-p] [-m MODE]` `rmdir` `ln [-s]` `touch` `stat` `readlink` `chmod [-R] MODE` (`755`, `u+x`, `go-w`) `chown [-R] USER[:GROUP]` `find PATH -name PAT -type f/d -size -newer -maxdepth -delete` `du [-sh]` `df [-h]` |
-| Text | `cat [-n]` `less`/`more` `head [-n N]` `tail [-n N] [-f]` `grep [-ivncrlqFE]` `sort [-rnufk -t]` `uniq [-cdu]` `cut -f/-c [-d]` `tr [-d]` `wc [-lwc]` `tee [-a]` `edit` (`nano`) `echo [-ne]` `printf` `seq` `yes` `xargs [-n]` |
+| Text | `cat [-n]` `less`/`more` `head [-n N]` `tail [-n N] [-f]` `grep [-ivncrlqFE]` `sort [-rnufk -t]` `uniq [-cdu]` `cut -f/-c [-d]` `tr [-d]` `wc [-lwc]` `sha256sum` `tee [-a]` `edit` (`nano`) `echo [-ne]` `printf` `seq` `yes` `xargs [-n]` |
 | System | `ps` `kill [-SIGNAL] PID` (`kill -l`) `free [-h]` `uptime` `uname [-a]` `hostname [NAME]` `date [+%s]` `sleep` `env` `which` `sync` `poweroff` `reboot` `clear` `reset` `stty` |
 | Users | `id` `whoami` `groups` `login` `su [-] [USER] [-c CMD]` `sudo [-u USER] CMD` (`-s`, `-i`, `-k`) `passwd [USER]` `useradd` `userdel [-r]` `usermod` `groupadd` `groupdel` |
-| Network | `ping` `nc` |
+| Network | `ping` `nc` `curl` |
 | Services | `service` |
 | Development | `rustc`, `cargo` (installed systems and installer sticks), `rld` (the linker) |
 | Installer stick | `install` |
@@ -145,11 +145,26 @@ ping -c 4 example.com          # -c count, -i seconds between, -W wait, -s bytes
 nc example.com 80              # TCP: joins the terminal to the connection
 nc -l 5000                     # wait for one connection on port 5000
 nc -u -l 5000                  # the same with UDP; -w SECONDS stops after silence
+curl -i http://example.com/    # fetch over HTTP; -i with the headers, -v to see everything
+curl -L -o page.html URL       # follow redirects, save to a file
+curl -d name=x -H 'X-Key: 1' URL    # POST; -d @FILE reads the data, -X picks the method
 ```
+
+`curl` speaks plain HTTP only: there is no TLS yet, so `https://` addresses do not work.
 
 Names are looked up in `/etc/hosts`, then at the servers in `/etc/resolv.conf` (written when
 the address arrives). IPv4 only. Only root may listen on ports below 1024, and there is no
 firewall: what listens can be reached from the network.
+
+Logging in from another machine is done with Telnet, which is off until you turn it on:
+
+```sh
+sudo service enable telnet     # from every boot on
+sudo service start telnet      # now; cat /sys/net shows the address to connect to
+```
+
+Telnet sends everything, your password included, as plain text: use it only on a network you
+trust. The account needs a password (accounts without one are refused).
 
 Background programs such as the DHCP client are *services*:
 

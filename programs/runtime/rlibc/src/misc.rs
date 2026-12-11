@@ -1,5 +1,6 @@
 //! Odds and ends LLVM/rustc need: the (C-only) locale API, `getrlimit`/`getrusage`, `getpwnam`
-//! & co. over `/etc/passwd`, `alarm`/`getsid` stubs and socket stubs that fail with `ENOSYS`.
+//! & co. over `/etc/passwd`, `alarm`/`getsid` stubs and
+//! `socketpair`, which fails with `ENOSYS`.
 use crate::sys::{call, set_errno};
 use core::ffi::{c_char, c_int, c_void};
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -318,21 +319,9 @@ macro_rules! nosys {
         }
     )*};
 }
+// Only the Internet family exists (`net.rs`); there are no Unix-domain socket pairs.
 nosys! {
-    socket(a: c_int, b: c_int, c: c_int), bind(a: c_int, b: *const c_void, c: u32), listen(a: c_int, b: c_int),
-    accept(a: c_int, b: *mut c_void, c: *mut u32), connect(a: c_int, b: *const c_void, c: u32), shutdown(a: c_int, b: c_int),
-    setsockopt(a: c_int, b: c_int, c: c_int, d: *const c_void, e: u32), getsockopt(a: c_int, b: c_int, c: c_int, d: *mut c_void, e: *mut u32),
-    getsockname(a: c_int, b: *mut c_void, c: *mut u32), socketpair(a: c_int, b: c_int, c: c_int, d: *mut c_int),
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn send(_fd: c_int, _b: *const c_void, _n: usize, _f: c_int) -> isize {
-    set_errno(38);
-    -1
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn recv(_fd: c_int, _b: *mut c_void, _n: usize, _f: c_int) -> isize {
-    set_errno(38);
-    -1
+    socketpair(a: c_int, b: c_int, c: c_int, d: *mut c_int),
 }
 
 // ---- fenv flag access --------------------------------------------------------------------------

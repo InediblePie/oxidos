@@ -1,0 +1,8 @@
+[package]
+name = "curl"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+http.workspace = true
+utils.workspace = true

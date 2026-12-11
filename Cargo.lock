@@ -153,6 +153,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "http"
+version = "0.1.0"
+
+[[package]]
 name = "init"
 version = "0.1.0"
 dependencies = [
@@ -310,6 +314,7 @@ version = "0.1.0"
 dependencies = [
  "abi",
  "cfloat",
+ "dns",
  "dynlink",
  "libm",
  "rlibc-panic",
@@ -401,6 +406,10 @@ dependencies = [
  "quote",
  "unicode-ident",
 ]
+
+[[package]]
+name = "telnet"
+version = "0.1.0"
 
 [[package]]
 name = "thiserror"

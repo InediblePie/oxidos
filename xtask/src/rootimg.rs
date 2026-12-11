@@ -147,7 +147,13 @@ pub fn size_for(stage: &Path, free: u64) -> u64 {
 /// Make `target/<name>`, a fresh whole-disk RFS root volume for the ESP tree `esp`.
 /// `RUSTOS_DISK_MIB` sets the size; otherwise `mib`, otherwise just big enough (+64 MiB free).
 pub fn disk(name: &str, esp: &Path, toolchain: bool, mib: Option<u64>) -> PathBuf {
+    disk_with(name, esp, toolchain, mib, |_| {})
+}
+
+/// `disk`, with the staged tree changed by `edit` first.
+pub fn disk_with(name: &str, esp: &Path, toolchain: bool, mib: Option<u64>, edit: impl FnOnce(&Path)) -> PathBuf {
     let st = stage(esp, toolchain);
+    edit(&st);
     let mib = env::var("RUSTOS_DISK_MIB").ok().and_then(|v| v.parse().ok()).or(mib).unwrap_or_else(|| size_for(&st, 64));
     let img = root().join("target").join(name);
     if !rfstool(&["mkfs", img.to_str().unwrap(), &mib.to_string(), "--populate", st.to_str().unwrap()]) {

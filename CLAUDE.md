@@ -255,8 +255,14 @@ Use the background mode so a session can inspect the VM without blocking:
 ## Sockets and services (ADR 0019, 0020, ABI v11)
 - `kernel/src/net/{socket,syscalls}.rs`: a socket is a `FileOps` holding an id and readiness bits; protocol state is in `socket::Table` under `STACK`. `Drop` only queues the id (it may run under a spin lock). `poll` reads the atomic only. `phy.rs` adds loopback (`127.0.0.1` and the own address) to the one `smoltcp` interface.
 - Gotcha: `smoltcp`'s TCP timeout also aborts idle connections, so it is set only while connecting, half-open or with unacknowledged data (`refresh_sockets`).
+- C: `rlibc/src/net.rs` translates Linux constants and `sockaddr_in` to the kernel's (IPv4 TCP/UDP; `getaddrinfo` uses `crates/dns`). `tools/rustc/netstubs.c` links `libc.a`: keep its names from colliding. Tests in `user/ctest`.
 - Userland: `std::net` (`std-port/sys/net/connection/rustos.rs`, hunk in `patches/rust-std`), `std::os::rustos::net` (`PingSocket`, `interface`, `configure`). `crates/dns` is copied into std (keep its `mod tests` marker), `crates/dhcp` is the DHCP client's state machine.
 - The kernel has no DHCP client: `/bin/dhcpcd` sets the address (`netif_config`) and writes `/etc/resolv.conf`.
 - Services: `init` starts `/bin/serviced`; units in `/etc/service.d/*.service`, boot list `enabled` (kept by the dev-disk refresh), runtime state in `/run/service` (tmpfs `/run`). Logic in `crates/svc`.
 - Tests: `userstd/stdtest/src/net.rs` (TCP, UDP, names, ping, services; must run before the section that drops root), the `net:` selftest and hwtest lines run `dhcpcd --once`. Host: `cargo test -p dns -p dhcp -p svc`. By hand: `ping 10.0.2.2` in `cargo xtask run` (QEMU's gateway is also the host for `nc`).
 
+## Remote access (ADR 0021, docs/REMOTE.md)
+- `telnetd` (service `telnet`, not enabled by default) runs `login -r` on a pty per connection; protocol in `crates/telnet` (`cargo test -p telnet`). `login -r` refuses empty passwords.
+- `tools/telnet/rtel.py HOST run CMD...` / `push FILE DEST` works on the user's laptop; take the IP and password from the user at run time (`--password-file` or `RUSTOS_PASSWORD`), never commit them. `push` updates userland only: the kernel needs a reflash.
+- QEMU: `cargo xtask telnet-test` (end to end), `RUSTOS_HOSTFWD="2323:23 9000:9000"` for any run. The `telnet` self-test is in `userstd/stdtest/src/net.rs`.
+- Self-tests have no `init`, so orphans stay zombies; a panic in `stdtest` while a service it started still runs shows up only as a self-test timeout (the service holds the output pipe).

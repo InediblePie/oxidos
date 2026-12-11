@@ -44,5 +44,11 @@ any of it. M19 asks for sockets, `std::net`, `ping` and `nc`.
 - ICMP errors are not reported: an unreachable host shows as a timeout, and `ping -t` does not
   say where the packet died.
 - `std` returns "unsupported" for linger, keepalive and multicast.
-- The C library has no socket functions yet.
+- The C library's sockets (added 2026-12-11) are a translation layer in `rlibc/src/net.rs`.
+  Headers use Linux's values for constants and structure layouts, so C code needs no changes;
+  the library converts `sockaddr_in` and option numbers to the kernel's. Only IPv4 TCP and UDP
+  exist: `socketpair`, `sendmsg`/`recvmsg`, `select`, `gethostbyname`, `getnameinfo`, `MSG_OOB`,
+  keepalive, linger and ping sockets do not. Unknown options fail with `ENOPROTOOPT`, except
+  buffer sizes and address reuse, which are accepted and do nothing.
+- `getaddrinfo` repeats `std`'s lookup order and uses the same `crates/dns`.
 - A server listening on `0.0.0.0` is reachable from the network; there is no firewall.

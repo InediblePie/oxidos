@@ -16,9 +16,13 @@
 //!                              development root disk target/root.img (its system is refreshed
 //!                              from the build on every run, your files stay; rootimg.rs)
 //!
+//!   telnet-test                boot with the telnet service on and log in from the host
+//!                              (tools/telnet/rtel.py): commands, pushing a program, poweroff
 //!   test [--release]           boot with the `selftest` feature twice from a fresh root disk (to
 //!                              check persistence); pass/fail via exit code
 //!   fsck [image]               check a root disk (default target/root.img) with rfstool
+//!
+//! RUSTOS_HOSTFWD="2323:23 9000:9000" forwards those ports of 127.0.0.1 to the guest.
 //!
 //! RUSTOS_TOOLCHAIN=1 puts the toolchain (rustc, cargo: /usr/lib/rustos) on any image,
 //! RUSTOS_TOOLCHAIN=0 leaves it out; by default only the installer images have it.
@@ -47,6 +51,7 @@ mod json;
 mod licenses;
 mod patches;
 mod programs;
+mod remote;
 mod sources;
 mod stdport;
 mod toolchain;
@@ -593,6 +598,22 @@ fn rfstool(args: &[&str]) -> bool {
 /// Common QEMU command line: firmware, the ESP tree `esp` (from `image()`) as a FAT drive, the
 /// root disk `disk` on virtio, the debug-exit device.
 fn qemu_base(esp: &Path, disk: &Path) -> Command {
+    // RUSTOS_HOSTFWD="HOSTPORT:GUESTPORT ...": reach the guest's servers from this machine.
+    let forwards: Vec<(u16, u16)> = env::var("RUSTOS_HOSTFWD")
+        .unwrap_or_default()
+        .split([' ', ','])
+        .filter(|f| !f.is_empty())
+        .map(|f| {
+            f.split_once(':')
+                .and_then(|(h, g)| Some((h.parse().ok()?, g.parse().ok()?)))
+                .unwrap_or_else(|| die(&format!("RUSTOS_HOSTFWD: '{f}' is not HOSTPORT:GUESTPORT")))
+        })
+        .collect();
+    qemu_base_with(esp, disk, &forwards)
+}
+
+/// `qemu_base` with `(host port, guest port)` pairs forwarded from the host's loopback.
+fn qemu_base_with(esp: &Path, disk: &Path, forwards: &[(u16, u16)]) -> Command {
     let (code, vars) = find_ovmf();
     let vars_copy = root().join("target/ovmf_vars.fd");
     fs::copy(vars, &vars_copy).unwrap();
@@ -617,7 +638,8 @@ fn qemu_base(esp: &Path, disk: &Path) -> Command {
         .args(["-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0"])
         // The same driver family as the Intel NICs of real laptops, on QEMU's built-in NAT
         // network (DHCP, a gateway that answers ping).
-        .args(["-nic", "user,model=e1000e"]);
+        .arg("-nic")
+        .arg(forwards.iter().fold(String::from("user,model=e1000e"), |nic, (host, guest)| format!("{nic},hostfwd=tcp:127.0.0.1:{host}-:{guest}")));
     // Extra QEMU arguments, e.g. RUSTOS_QEMU_EXTRA="-global i8042.... " (whitespace separated).
     if let Ok(extra) = std::env::var("RUSTOS_QEMU_EXTRA") {
         cmd.args(extra.split_whitespace());
@@ -1031,6 +1053,7 @@ fn main() {
         Some("usb-run") => usb::run(flag("--headless")),
         Some("usb-fsck") => usb::fsck(),
         Some("usb-test") => usb::test(),
+        Some("telnet-test") => remote::test(),
         Some("start") => start(release, flag("--gdb")),
         Some("stop") => stop(),
         Some("monitor") => {
@@ -1048,7 +1071,7 @@ fn main() {
             println!("{}", out.display());
         }
         _ => {
-            eprintln!("usage: cargo xtask <build|fetch|patch|limine|ovmf|unwind|image|run|test|stress|fsck|std-setup|std-build|start|stop|monitor|serial|screenshot|usb|usb-run|usb-fsck|usb-test|installer|hwtest-installer|hwtest-installer-run|hwtest-installer-test|hwtest-report> [--release] [--gdb] [--headless]");
+            eprintln!("usage: cargo xtask <build|fetch|patch|limine|ovmf|unwind|image|run|test|stress|fsck|std-setup|std-build|start|stop|monitor|serial|screenshot|usb|usb-run|usb-fsck|usb-test|installer|hwtest-installer|hwtest-installer-run|hwtest-installer-test|hwtest-report|telnet-test> [--release] [--gdb] [--headless]");
             exit(2);
         }
     }
