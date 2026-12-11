@@ -30,6 +30,7 @@ The production `cargo xtask installer` image contains none of this.
 | Installer | `cargo xtask installer`, `install` | HW (E2-9000e) | Wipes + installs onto any raw disk (see below). |
 | NVMe | `kernel/src/nvme.rs` | QEMU | Polled, one queue pair, 4 KiB PRP, namespace 1. |
 | virtio-blk | `virtio_blk.rs` | QEMU | |
+| Ethernet (Intel e1000e) | `kernel/src/net/e1000e.rs` | HW (I219-LM `8086:15d7`), QEMU (82574L) | DHCP and ping only, no sockets yet (ADR 0018). I217/I218 and other I219 ids are untested. |
 | Serial | 16550 COM1 | HW if present | |
 | CPU clocks | `/sys/cpu` (read only) | HW (AMD fam 15h) | |
 | Power | QEMU ports, i8042/0xCF9 reset | QEMU only | ACPI S5 (FADT PM1 + DSDT `_S5`) and RESET_REG implemented; not yet confirmed on hardware. |
@@ -56,6 +57,17 @@ anywhere else, so the machine's own OS drive is safe *as long as* it has no such
 **boot the USB stick and do not point the OS at a disk you care about until it has proven itself.**
 
 ## Per-machine notes
+
+### Dell Latitude 7490 (Intel 8th gen)
+Installing to the NVMe drive works. Ethernet (Intel I219-LM, `8086:15d7`) works as of 2026-12-11:
+DHCP lease from a home router, and it answers pings from another computer. It linked at **100 Mbit/s**; the first image, which did not reset the
+PHY, linked at 1000 on this laptop. The likely cause is that the NVM's low-power-link-up / gigabit
+bits are not reapplied after the PHY reset (Linux: `e1000_oem_bits_config_ich8lan`); not done yet.
+
+`cat /sys/net` shows the state. With no lease: `wire_sent` 0 means the chip does not transmit;
+`wire_sent` counting up with `dhcp_replies` 0 means nothing answers; `dhcp_replies` above 0 means the
+stack rejects the answers. The hardware-test image then also tries other bring-up setups and shows
+them under `diagnosis:`. `nophyreset` or `nonet` on the kernel command line if it misbehaves.
 
 ### AMD E2-9000e (tested)
 Boots, PS/2 keyboard works, 1700 MHz P-state3 reported. Storage is SATA (AHCI), which works now (installs to the internal disk have been done).
@@ -113,8 +125,9 @@ failed": its initramfs carried a second system inside the 32 MiB kernel heap); f
    CPPC MSRs, not the fam-15h layout), thermal zones, fan, battery and lid via the EC/ACPI.
 9. **Graphics.** Native modesetting (AMD amdgpu is huge; Intel Gen9 is more tractable) and fast
    framebuffer via PAT write-combining. GOP resolution selection for hi-DPI panels.
-10. **Networking.** Wired USB Ethernet (CDC-ECM/ASIX/Realtek) is the realistic first step (pairs
-    with xHCI + `smoltcp`); Wi-Fi (MT7922, Intel 9560 CNVi) needs firmware blobs and is a huge task.
+10. **Networking, more devices.** Intel PCI Ethernet is done (above). Next candidates: USB Ethernet
+    (CDC-ECM/ASIX/Realtek, for machines without a port) and Realtek r8169. Wi-Fi (MT7922, Intel
+    8265/9560) needs firmware blobs and is a huge task.
 11. **Audio** (Intel HDA, AMD ACP/Ryzen audio), **Bluetooth** (USB btusb), **webcam** (UVC),
     **SD card reader** (Realtek USB/PCI), **fingerprint reader**: low priority.
 12. **Security / robustness.** SMEP/SMAP, guard pages on kernel stacks, Secure Boot signing

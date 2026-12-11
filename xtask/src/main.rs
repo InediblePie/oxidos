@@ -614,7 +614,10 @@ fn qemu_base(esp: &Path, disk: &Path) -> Command {
         .arg("-drive")
         .arg(format!("if=none,id=disk0,format=raw,file={}", disk.display()))
         .args(["-device", "virtio-blk-pci,drive=disk0,disable-legacy=on"])
-        .args(["-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0"]);
+        .args(["-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0"])
+        // The same driver family as the Intel NICs of real laptops, on QEMU's built-in NAT
+        // network (DHCP, a gateway that answers ping).
+        .args(["-nic", "user,model=e1000e"]);
     // Extra QEMU arguments, e.g. RUSTOS_QEMU_EXTRA="-global i8042.... " (whitespace separated).
     if let Ok(extra) = std::env::var("RUSTOS_QEMU_EXTRA") {
         cmd.args(extra.split_whitespace());

@@ -47,10 +47,16 @@ crate | version | license (Cargo.toml) | license files in vendor/<crate>-<versio
 addr2line | 0.27.1 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | LICENSE-0BSD, LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 bit_field | 0.10.4 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
+bitflags | 1.3.2 | MIT/Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 bitflags | 2.13.2 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
+byteorder | 1.5.1 | Unlicense OR MIT | COPYING, LICENSE-MIT, UNLICENSE | kernel/no_std userland/host tools
 cc | 1.4.3 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 cfg-if | 1.0.4 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
+cfg-if | 1.0.5 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 const_fn | 0.4.12 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
+defmt | 1.2.0 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
+defmt-macros | 1.2.0 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
+defmt-parser | 1.1.0 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 dlmalloc | 0.2.14 | MIT/Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 find-msvc-tools | 0.1.11 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 foldhash | 0.2.0 | Zlib | LICENSE | the Rust standard library (-Zbuild-std)
@@ -58,17 +64,22 @@ font8x8 | 0.3.1 | MIT | LICENSE | kernel/no_std userland/host tools
 fortanix-sgx-abi | 0.6.1 | MPL-2.0 | none in the crate | the Rust standard library (-Zbuild-std)
 getopts | 0.2.24 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 gimli | 0.34.0 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
+hash32 | 0.3.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 hashbrown | 0.17.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
+heapless | 0.9.4 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 hermit-abi | 0.5.3 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 libc | 0.2.189 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 libm | 0.2.16 | MIT | LICENSE.txt | kernel/no_std userland/host tools
 limine | 0.5.0 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 linked_list_allocator | 0.10.6 | Apache-2.0/MIT | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 lock_api | 0.4.14 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
+managed | 0.8.0 | 0BSD | LICENSE-0BSD.txt | kernel/no_std userland/host tools
 memchr | 2.8.3 | Unlicense OR MIT | COPYING, LICENSE-MIT, UNLICENSE | the Rust standard library (-Zbuild-std)
 miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | LICENSE, LICENSE-APACHE.md, LICENSE-MIT.md, LICENSE-ZLIB.md | the Rust standard library (-Zbuild-std)
 moto-rt | 0.17.4 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 object | 0.39.1 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
+proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
+quote | 1.0.47 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | AUTHORS | the Rust standard library (-Zbuild-std)
 r-efi-alloc | 2.1.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | AUTHORS | the Rust standard library (-Zbuild-std)
 rand | 0.9.5 | MIT OR Apache-2.0 | COPYRIGHT, LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
@@ -79,8 +90,14 @@ rustc-literal-escaper | 0.0.8 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT 
 rustversion | 1.0.23 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 scopeguard | 1.2.0 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 shlex | 2.0.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
+smoltcp | 0.14.0 | 0BSD | LICENSE-0BSD.txt | kernel/no_std userland/host tools
 spin | 0.12.3 | MIT | LICENSE | kernel/no_std userland/host tools
 spinning_top | 0.2.5 | MIT/Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
+stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
+syn | 3.0.10 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
+thiserror | 2.0.21 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
+thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
+unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | LICENSE-APACHE, LICENSE-MIT, LICENSE-UNICODE | kernel/no_std userland/host tools
 unwinding | 0.2.10 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 vex-sdk | 0.27.1 | MIT | none in the crate | the Rust standard library (-Zbuild-std)
 volatile | 0.4.6 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools

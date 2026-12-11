@@ -103,8 +103,9 @@ Limine hands off in 64-bit long mode with: higher-half direct map (HHDM), memory
 ### 4.6 Drivers
 Order: serial (UART 16550), PIT/LAPIC timer, PS/2 keyboard, framebuffer console, PCI enumeration, virtio-blk, virtio-net (later), RTC. A `Driver`/`Device` trait set with interrupt registration. Drivers are in-kernel modules (monolithic), compiled in.
 
-### 4.7 Networking (stretch)
-`virtio-net` plus a TCP/IP stack, likely via the `smoltcp` crate as plumbing, exposed through socket handles.
+### 4.7 Networking (ADR 0018)
+DECIDED: an Intel `e1000e` driver (QEMU and the laptop's I219) plus `smoltcp` in the kernel, polled by a
+`net` task; DHCP and ping today, status in `/sys/net`. PROPOSED: sockets exposed as handles.
 
 ## 5. Userland
 

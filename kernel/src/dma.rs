@@ -50,6 +50,13 @@ impl DmaBuf {
         v
     }
 
+    /// Copy `out.len()` bytes starting at `offset` into `out` (no allocation).
+    pub fn read_into(&self, offset: usize, out: &mut [u8]) {
+        assert!(offset + out.len() <= self.len());
+        // SAFETY: in bounds; `out` is a distinct buffer.
+        unsafe { core::ptr::copy_nonoverlapping((self.virt() + offset as u64) as *const u8, out.as_mut_ptr(), out.len()) };
+    }
+
     pub fn write_bytes(&self, offset: usize, data: &[u8]) {
         assert!(offset + data.len() <= self.len());
         // SAFETY: in bounds and exclusively ours.

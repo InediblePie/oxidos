@@ -48,6 +48,8 @@ pub fn shutdown(kind: u64, caller_pid: u64) -> ! {
         Ok(()) => println!("filesystems synced"),
         Err(e) => println!("warning: sync failed: {e:?}"),
     }
+    // A running network card would keep writing into memory across a reboot.
+    crate::net::shutdown();
 
     // 3. Only this CPU runs from here on.
     if !crate::smp::begin_panic() {

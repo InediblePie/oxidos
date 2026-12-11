@@ -33,6 +33,32 @@ const TESTS: &[Test] = &[
     ("base revision supported", || {
         assert!(crate::boot::BASE_REVISION.is_supported());
     }),
+    ("net: e1000e gets a DHCP lease and the gateway answers ping", || {
+        let end = crate::time::uptime_ms() + 20_000;
+        let lease = loop {
+            if let Some(l) = crate::net::status().expect("no ethernet controller").lease {
+                break l;
+            }
+            assert!(crate::time::uptime_ms() < end, "no DHCP lease: {}", crate::net::report());
+            crate::sched::sleep_ms(50);
+        };
+        let gateway = lease.gateway.expect("lease without a gateway");
+        // Enough round trips to wrap both descriptor rings (128 receive, 32 transmit).
+        for i in 0..200 {
+            assert!(crate::net::ping(gateway, 2000).is_some(), "ping {i} unanswered: {}", crate::net::report());
+        }
+        // The transmit diagnosis restarts the running controller: it must work again afterwards.
+        let text = crate::net::diagnose().expect("no ethernet controller");
+        assert!(text.contains("sent 4"), "{text}");
+        let end = crate::time::uptime_ms() + 20_000;
+        while crate::net::status().unwrap().lease.is_none() {
+            assert!(crate::time::uptime_ms() < end, "no lease after a restart: {}", crate::net::report());
+            crate::sched::sleep_ms(50);
+        }
+        for i in 0..40 {
+            assert!(crate::net::ping(gateway, 2000).is_some(), "ping {i} after a restart: {}", crate::net::report());
+        }
+    }),
     ("hhdm is in the higher half", || {
         let hhdm = crate::boot::HHDM.get_response().expect("no HHDM response");
         assert!(hhdm.offset() >= 0xffff_8000_0000_0000);

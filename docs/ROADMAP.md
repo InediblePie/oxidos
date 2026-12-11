@@ -189,8 +189,11 @@ Plan and dependency survey: ADR 0009 (stages 18a-e). Suggested order: 18a on-tar
 - [ ] Optional stepping stone first: `tcc` or a tiny self-written compiler running on-target (skipped: rustc runs on-target; a C compiler on rust_os is still missing, see BACKLOG)
 
 ## M19 - Networking (stretch, after self-hosting)
-- [ ] virtio-net driver (QEMU), then a real NIC: USB CDC-ECM/ASIX/Realtek via xHCI, Intel e1000e/I219, Realtek r8169
-- [ ] `smoltcp` integration; DHCP, ICMP, UDP, TCP, DNS
+- [x] Intel e1000e driver, QEMU's 82574L (ADR 0018; virtio-net dropped)
+- [x] The same driver confirmed on real hardware (I219, Latitude 7490; links at 100 Mbit/s, see HARDWARE.md)
+- [ ] Other NICs: USB CDC-ECM/ASIX/Realtek via xHCI, Realtek r8169; MSI instead of polling
+- [x] `smoltcp` integration; DHCP and ICMP echo
+- [ ] UDP, TCP, DNS
 - [ ] Socket handles, `std::net`, `ping`, simple `nc`/`curl`-like tools
 - [ ] TLS client (rustls) so `cargo` can fetch crates; then drop the vendored-deps requirement of M18
 - [ ] Wi-Fi is out of scope (firmware blobs); see `docs/HARDWARE.md`

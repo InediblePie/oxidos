@@ -20,6 +20,7 @@ mod initramfs;
 mod heap;
 mod keyboard;
 mod mem;
+mod net;
 mod pci;
 mod percpu;
 mod pmm;
@@ -132,8 +133,10 @@ extern "C" fn _start() -> ! {
     sched::init();
     syscall::init();
     smp::init();
-    let disks = storage::probe(&pci::init());
+    let pci_devices = pci::init();
+    let disks = storage::probe(&pci_devices);
     vfs::init(disks);
+    net::init(&pci_devices);
     if let Err(e) = serial::init_rx() {
         warn!("serial input unavailable: {e}");
     }

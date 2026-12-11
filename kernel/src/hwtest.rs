@@ -40,11 +40,74 @@ const TESTS: &[Test] = &[
     ("pci: device inventory", pci_inventory),
     ("storage: disks and the root volume", storage_info),
     ("root disk: write, sync and read back", root_disk_roundtrip),
+    ("net: ethernet controller and link", net_link),
+    ("net: DHCP lease and gateway ping", net_dhcp),
+    ("net: transmit diagnosis (only without a lease; about 40 s)", net_transmit),
     ("userland: /bin/stdtest (SSE, threads, faults, ...)", userland),
     ("userland: PIE/ASLR, interpreter, dlopen, TLS", dynamic_linking),
     ("userland: C library, static + dynamic (float, scanf, spawn, pthreads)", c_library),
     ("userland: fork/exec, copy-on-write, no leaked frames", fork_exec),
 ];
+
+/// Wait up to `secs` for the network status to satisfy `f`.
+fn net_wait<T>(secs: u64, f: impl Fn(&crate::net::Status) -> Option<T>) -> Option<T> {
+    let end = crate::time::uptime_ms() + secs * 1000;
+    loop {
+        if let Some(v) = crate::net::status().as_ref().and_then(&f) {
+            return Some(v);
+        }
+        if crate::time::uptime_ms() > end {
+            return None;
+        }
+        crate::sched::sleep_ms(100);
+    }
+}
+
+fn net_summary() -> String {
+    crate::net::report().trim_end().replace('\n', ", ")
+}
+
+fn net_link() -> Outcome {
+    if crate::net::status().is_none() {
+        return Skip("no supported ethernet controller (or nonet)".into());
+    }
+    // Auto-negotiation takes a few seconds after the driver starts.
+    match net_wait(10, |s| s.link) {
+        Some(_) => Pass(net_summary()),
+        None => Skip(format!("no link (is a cable plugged in?): {}", net_summary())),
+    }
+}
+
+fn net_dhcp() -> Outcome {
+    if crate::net::status().and_then(|s| s.link).is_none() {
+        return Skip("no link".into());
+    }
+    let Some(lease) = net_wait(20, |s| s.lease) else {
+        return Fail(format!("link up but no DHCP lease after 20 s: {}", net_summary()));
+    };
+    // Some routers drop pings, so only the lease decides pass or fail.
+    let ping = match lease.gateway {
+        Some(g) => match (0..3).find_map(|_| crate::net::ping(g, 1000)) {
+            Some(us) => format!("gateway {g} answered ping in {us} us"),
+            None => format!("gateway {g} did not answer ping"),
+        },
+        None => "no gateway".into(),
+    };
+    Pass(format!("{}; {ping}", lease.address))
+}
+
+fn net_transmit() -> Outcome {
+    match crate::net::status() {
+        None => return Skip("no controller".into()),
+        Some(s) if s.lease.is_some() => return Skip("the network works".into()),
+        Some(_) => {}
+    }
+    let Some(text) = crate::net::diagnose() else { return Fail("no controller".into()) };
+    match net_wait(20, |s| s.lease) {
+        Some(lease) => Pass(format!("got {} after changing the setup\n{text}", lease.address)),
+        None => Info(format!("still no lease\n{text}")),
+    }
+}
 
 fn cpu_features() -> Outcome {
     use x86_64::registers::control::{Cr0, Cr4, Cr4Flags};
