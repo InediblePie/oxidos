@@ -7,7 +7,7 @@
 //! -d DATA       POST DATA (@FILE reads it; also --data-raw, --data-binary)
 //! -H "N: V"     add or replace a request header ("N:" removes it, "N;" sends it empty)
 //! -X METHOD     use another method            -A AGENT   the User-Agent
-//! -m SECONDS    give up after this long       -s   no error messages
+//! -m SECONDS    give up after this long       -s   no error messages (-sS: errors only)
 //! -v            show the connection and both heads on standard error
 //! ```
 use http::{Chunked, Framing, Head, Url, UrlError};
@@ -16,7 +16,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: curl [-iILsv] [-o FILE] [-H HEADER] [-d DATA] [-X METHOD] [-A AGENT] [-m SECONDS] URL";
+const USAGE: &str = "usage: curl [-iILsSv] [-o FILE] [-H HEADER] [-d DATA] [-X METHOD] [-A AGENT] [-m SECONDS] URL";
 const MAX_REDIRECTS: u32 = 50;
 
 /// A message and the exit status that goes with it.
@@ -305,7 +305,7 @@ fn data_argument(option: &str, value: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-const FLAGS: &[&str] = &["i", "I", "L", "s", "v", "--include", "--head", "--location", "--silent", "--verbose"];
+const FLAGS: &[&str] = &["i", "I", "L", "s", "S", "v", "--include", "--head", "--location", "--silent", "--show-error", "--verbose"];
 const VALUES: &[&str] = &["o", "H", "d", "X", "A", "m", "--output", "--header", "--data", "--data-raw", "--data-binary", "--request", "--user-agent", "--max-time", "--url"];
 
 fn run(opts: &utils::Opts) -> Result<()> {
@@ -373,7 +373,7 @@ fn main() {
         utils::usage_error("curl", &format!("unknown option {dash}{unknown}\n{USAGE}"));
     }
     if let Err(Failure(status, message)) = run(&opts) {
-        if !opts.has(&["s", "--silent"]) {
+        if !opts.has(&["s", "--silent"]) || opts.has(&["S", "--show-error"]) {
             eprintln!("curl: ({status}) {message}");
         }
         std::process::exit(status);

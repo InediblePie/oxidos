@@ -24,6 +24,8 @@ pub struct Counters {
     /// Received frames addressed to our MAC, and DHCP server replies among all received.
     pub rx_for_us: u64,
     pub dhcp_replies: u64,
+    /// ARP replies to our address: proof that what we send gets out.
+    pub arp_replies: u64,
 }
 
 pub struct Phy {
@@ -109,6 +111,23 @@ impl Phy {
         Phy { nic, mac, address: [0; 4], counters: Counters::default(), looped: VecDeque::new(), rx: Box::new([0; RX_BUF]) }
     }
 
+    /// Ask who has `target` (the gateway), on the wire.
+    pub fn probe(&mut self, target: [u8; 4]) {
+        if self.address == [0; 4] {
+            return;
+        }
+        let mut f = [0u8; 60];
+        f[..6].fill(0xFF);
+        f[6..12].copy_from_slice(&self.mac);
+        f[12..22].copy_from_slice(&[0x08, 0x06, 0, 1, 0x08, 0, 6, 4, 0, 1]);
+        f[22..28].copy_from_slice(&self.mac);
+        f[28..32].copy_from_slice(&self.address);
+        f[38..42].copy_from_slice(&target);
+        if self.nic.as_mut().is_some_and(|n| n.transmit(&f)) {
+            self.counters.tx_packets += 1;
+        }
+    }
+
     pub fn loop_pending(&self) -> bool {
         !self.looped.is_empty()
     }
@@ -138,6 +157,8 @@ impl Phy {
                     self.counters.rx_packets += 1;
                     self.counters.rx_for_us += frame.starts_with(&self.mac) as u64;
                     self.counters.dhcp_replies += dhcp_reply(frame).is_some() as u64;
+                    let answered = arp(frame).is_some_and(|(op, _, to)| op == 2 && to == self.address && to != [0; 4]);
+                    self.counters.arp_replies += (answered && frame.starts_with(&self.mac)) as u64;
                     if forged_loopback(frame) {
                         continue;
                     }

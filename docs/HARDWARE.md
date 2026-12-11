@@ -61,8 +61,10 @@ anywhere else, so the machine's own OS drive is safe *as long as* it has no such
 ### Dell Latitude 7490 (Intel 8th gen)
 Installing to the NVMe drive works. Ethernet (Intel I219-LM, `8086:15d7`) works as of 2026-12-11:
 DHCP lease from a home router, and it answers pings from another computer. It linked at **100 Mbit/s**; the first image, which did not reset the
-PHY, linked at 1000 on this laptop. The likely cause is that the NVM's low-power-link-up / gigabit
-bits are not reapplied after the PHY reset (Linux: `e1000_oem_bits_config_ich8lan`); not done yet.
+PHY, linked at 1000 on this laptop. The driver now reapplies the PHY's low-power-link-up and gigabit
+bits after the reset and falls back to 100 if that does not work (ADR 0018); **the link is at
+1000 Mbit/s again with that image (2026-12-11, reported by the user).** `/sys/net` ends with a log of
+what was tried.
 
 `cat /sys/net` shows the state. With no lease: `wire_sent` 0 means the chip does not transmit;
 `wire_sent` counting up with `dhcp_replies` 0 means nothing answers; `dhcp_replies` above 0 means the

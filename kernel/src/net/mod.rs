@@ -20,6 +20,7 @@ use crate::sync::{Mutex, SpinLock};
 use abi::Errno;
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt::Write;
+use linkguard::{Action, Guard, Timing};
 use phy::{Counters, Phy};
 use smoltcp::iface::{Config, Interface, SocketSet};
 use smoltcp::time::Instant;
@@ -48,6 +49,14 @@ pub trait Nic: Send {
     fn link(&self) -> Option<LinkState>;
     /// The link has just come up (or changed): apply what depends on it.
     fn link_up(&mut self);
+    /// Reset the controller and PHY and set them up again, for gigabit or the proven way.
+    fn restart(&mut self, gigabit: bool) -> Result<(), &'static str>;
+    /// Whether the current setup is one that has to prove itself.
+    fn on_trial(&self) -> bool;
+    /// Whether a transmit queue under trial has stopped moving.
+    fn stalled(&mut self, now_ms: u64) -> bool;
+    /// Read or write a register for `/dev/netctl`: what happened, and whether anything changed.
+    fn debug(&mut self, words: &[&str]) -> Result<(String, bool), &'static str>;
     fn rx_pending(&self) -> bool;
     /// Take the next received frame: `None` if there is none, `Err` if it was bad and dropped.
     fn receive(&mut self, out: &mut [u8]) -> Option<Result<usize, ()>>;
@@ -82,12 +91,33 @@ pub struct Stack {
     config: Option<Address>,
     /// When our own addresses were last put in the neighbour cache (entries expire).
     primed_ms: u64,
+    /// A link setup on trial, and whether an address has been configured since it began.
+    guard: Option<Guard>,
+    leased: bool,
 }
 
 static STACK: Mutex<Option<Stack>> = Mutex::new(None);
 static STATUS: SpinLock<Option<Status>> = SpinLock::new(None);
 /// The driver's identification, fixed after `init` (empty without a controller).
 static INFO: SpinLock<String> = SpinLock::new(String::new());
+
+/// What happened to the link setup and what `/dev/netctl` answered, newest last.
+static LOG: SpinLock<Vec<String>> = SpinLock::new(Vec::new());
+const LOG_LINES: usize = 40;
+
+fn note(line: String) {
+    info!("net: {line}");
+    let mut log = LOG.lock();
+    if log.len() == LOG_LINES {
+        log.remove(0);
+    }
+    log.push(alloc::format!("[{}s] {line}", crate::time::uptime_ms() / 1000));
+}
+
+/// The last lines about the link setup (`/dev/netctl`, `/sys/net`).
+pub fn log() -> String {
+    LOG.lock().iter().flat_map(|l| [l.as_str(), "\n"]).collect()
+}
 
 /// The last transmit diagnosis, shown in `/sys/net`.
 static DIAGNOSIS: SpinLock<String> = SpinLock::new(String::new());
@@ -130,9 +160,21 @@ pub fn init(devs: &[pci::Device]) {
     // SAFETY: RDTSC exists on every x86-64 CPU and only reads a counter.
     config.random_seed = unsafe { core::arch::x86_64::_rdtsc() } ^ u64::from_le_bytes([mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], 0, 0]);
     let iface = Interface::new(config, &mut phy, now());
-    let mut stack =
-        Stack { phy, iface, sockets: SocketSet::new(Vec::new()), table: Default::default(), link: None, config: None, primed_ms: 0 };
+    let mut stack = Stack {
+        phy,
+        iface,
+        sockets: SocketSet::new(Vec::new()),
+        table: Default::default(),
+        link: None,
+        config: None,
+        primed_ms: 0,
+        guard: None,
+        leased: false,
+    };
     stack.apply(None);
+    if stack.phy.nic.as_ref().is_some_and(|n| n.on_trial()) {
+        stack.start_guard(linkguard::TIMING);
+    }
 
     if present {
         *STATUS.lock() = Some(Status { link: None, config: None, counters: Counters::default() });
@@ -160,6 +202,7 @@ fn run() {
 impl Stack {
     fn step(&mut self) {
         self.watch_link();
+        self.watch_setup();
         self.close_pending();
         let now_ms = crate::time::uptime_ms();
         if now_ms - self.primed_ms >= 20_000 {
@@ -179,6 +222,68 @@ impl Stack {
         if self.phy.nic.is_some() {
             *STATUS.lock() = Some(Status { link: self.link, config: self.config, counters: self.phy.counters });
         }
+    }
+
+    fn start_guard(&mut self, timing: Timing) {
+        self.guard = Some(Guard::new(crate::time::uptime_ms(), timing));
+        self.leased = false;
+    }
+
+    /// Judge a link setup that is on trial, and go back to the proven one if it fails.
+    fn watch_setup(&mut self) {
+        let now = crate::time::uptime_ms();
+        let Some(nic) = self.phy.nic.as_mut() else { return };
+        if nic.stalled(now) {
+            self.give_up("the transmit queue is stuck");
+            return;
+        }
+        let Some(guard) = self.guard.as_mut() else { return };
+        let gateway = self.config.and_then(|c| c.gateway);
+        let c = self.phy.counters;
+        let input = linkguard::Input {
+            now,
+            link: self.link.is_some(),
+            sent: c.tx_packets + c.tx_dropped,
+            replies: c.arp_replies,
+            gateway: gateway.is_some(),
+            leased: self.leased,
+        };
+        match guard.poll(input) {
+            Action::Wait => {}
+            Action::Probe => {
+                if let Some(g) = gateway {
+                    self.phy.probe(g.octets());
+                }
+            }
+            Action::Confirm => {
+                self.guard = None;
+                let speed = self.link.map_or(0, |l| l.mbps);
+                note(alloc::format!("setup confirmed at {speed} Mbit/s"));
+            }
+            Action::GiveUp(why) => self.give_up(why.text()),
+        }
+    }
+
+    /// Record what the card looked like, then set it up the way that is known to work.
+    fn give_up(&mut self, why: &str) {
+        self.guard = None;
+        let Some(nic) = self.phy.nic.as_mut() else { return };
+        let speed = self.link.map_or(0, |l| l.mbps);
+        note(alloc::format!("gave up the new setup ({why}); link {speed}"));
+        let state = alloc::format!("{}\n{}", nic.registers(), nic.statistics());
+        for line in state.lines() {
+            note(alloc::format!("  {line}"));
+        }
+        self.set_up_again(false);
+    }
+
+    fn set_up_again(&mut self, gigabit: bool) {
+        let Some(nic) = self.phy.nic.as_mut() else { return };
+        if let Err(why) = nic.restart(gigabit).or_else(|_| nic.restart(gigabit)) {
+            note(alloc::format!("restarting the controller failed: {why}"));
+        }
+        // Whatever comes up now is a new link.
+        self.link = None;
     }
 
     fn watch_link(&mut self) {
@@ -240,6 +345,7 @@ pub fn configure(c: abi::NetConfig) -> Result<(), Errno> {
     if stack.phy.nic.is_none() {
         return Err(Errno::NoEnt);
     }
+    stack.leased |= new.is_some();
     if new != stack.config {
         match new {
             Some(a) => info!("net: address {} gateway {}", a.address, a.gateway.map_or_else(|| String::from("none"), |g| alloc::format!("{g}"))),
@@ -248,6 +354,47 @@ pub fn configure(c: abi::NetConfig) -> Result<(), Errno> {
         stack.apply(new);
     }
     stack.step();
+    Ok(())
+}
+
+/// `/dev/netctl` (root): try link setups and registers on a running machine. Whatever changes
+/// something is on trial, and undone by a reset if the gateway stops answering.
+///
+/// `gigabit` | `safe` | `renegotiate` | `phy PAGE REG [VALUE]` | `mac OFFSET [VALUE]`
+pub fn control(command: &str) -> Result<(), Errno> {
+    control_timed(command, linkguard::TIMING)
+}
+
+pub fn control_timed(command: &str, timing: Timing) -> Result<(), Errno> {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let mut guard = STACK.lock();
+    let stack = guard.as_mut().ok_or(Errno::NetUnreach)?;
+    let nic = stack.phy.nic.as_mut().ok_or(Errno::NoEnt)?;
+    match words[..] {
+        [] => return Ok(()),
+        ["gigabit"] => {
+            note("trying the gigabit setup".into());
+            stack.set_up_again(true);
+            stack.start_guard(timing);
+        }
+        ["safe"] => {
+            note("back to the safe setup".into());
+            stack.guard = None;
+            stack.set_up_again(false);
+        }
+        _ => match nic.debug(&words) {
+            Ok((result, changed)) => {
+                note(result);
+                if changed {
+                    stack.start_guard(timing);
+                }
+            }
+            Err(why) => {
+                note(alloc::format!("{command:?}: {why}"));
+                return Err(Errno::Inval);
+            }
+        },
+    }
     Ok(())
 }
 
@@ -291,7 +438,10 @@ pub fn diagnose() -> Option<String> {
     let mut text = String::new();
     {
         let mut guard = STACK.lock();
-        let nic = guard.as_mut()?.phy.nic.as_mut()?;
+        let stack = guard.as_mut()?;
+        // The diagnosis sets the card up in its own ways: nothing is on trial any more.
+        stack.guard = None;
+        let nic = stack.phy.nic.as_mut()?;
         nic.diagnose(&mut |line| {
             text.push_str(&line);
             text.push('\n');
@@ -323,6 +473,10 @@ pub fn report() -> String {
     if let Some(nic) = STACK.lock().as_mut().and_then(|s| s.phy.nic.as_mut()) {
         let _ = writeln!(out, "registers {}", nic.registers());
         out.push_str(&nic.statistics());
+    }
+    let log = log();
+    if !log.is_empty() {
+        let _ = write!(out, "log:\n{log}");
     }
     let c = s.counters;
     let diagnosis = DIAGNOSIS.lock().clone();

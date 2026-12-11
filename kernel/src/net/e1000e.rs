@@ -11,6 +11,11 @@
 //! each time the link comes up. Not handled: a PHY left in SMBus mode (reported at boot), the
 //! NVM's extra PHY configuration, interrupts, checksum offload, jumbo frames, energy-efficient
 //! Ethernet. `nophyreset` on the kernel command line keeps the firmware's PHY state.
+//!
+//! A PHY reset leaves a PCH PHY with "low-power link up" set, which negotiates the lowest common
+//! speed. The gigabit setup ([`E1000e::enable_gigabit`] and part of `link_up`) undoes that; it is
+//! tried first and given up if it does not carry traffic (`crates/linkguard`, `net/mod.rs`),
+//! which leaves the 100 Mbit/s setup that is known to work. `nogigabit` skips the attempt.
 
 use super::{LinkState, Nic};
 use crate::dma::DmaBuf;
@@ -25,6 +30,10 @@ const PBA: u32 = 0x1000;
 const TDFH: u32 = 0x3410;
 const TDFT: u32 = 0x3418;
 const FEXTNVM6: u32 = 0x0010;
+const FEXTNVM4: u32 = 0x0024;
+const FEXTNVM: u32 = 0x0028;
+/// What the platform wants of the PHY: gigabit off, low-power link up.
+const PHY_CTRL: u32 = 0x0F10;
 const MDIC: u32 = 0x0020;
 /// The register window onto the MAC-to-PHY interconnect ("Kumeran").
 const KMRNCTRLSTA: u32 = 0x0034;
@@ -120,6 +129,22 @@ const MDIC_ERROR: u32 = 1 << 30;
 const PHY_BMCR: u32 = 0;
 const PHY_ID1: u32 = 2;
 const PHY_ID2: u32 = 3;
+const PHY_BMSR: u32 = 1;
+const PHY_ADVERTISE: u32 = 4;
+const PHY_PARTNER: u32 = 5;
+const PHY_GB_CONTROL: u32 = 9;
+const PHY_GB_STATUS: u32 = 10;
+const GB_ADVERTISE_FULL: u16 = 1 << 9;
+/// Access to the PHY's extended ("EMI") registers.
+const PHY_EMI_ADDR: u32 = 0x10;
+const PHY_EMI_DATA: u32 = 0x11;
+const EMI_I217_RX_CONFIG: u16 = 0xB20C;
+/// Bits of the PHY's OEM register (page 768, register 25).
+const OEM_LPLU: u16 = 1 << 2;
+const OEM_GBE_DIS: u16 = 1 << 6;
+const OEM_RESTART_AN: u16 = 1 << 10;
+const PHY_CTRL_GBE_DISABLE: u32 = 1 << 6;
+const FEXTNVM_SW_CONFIG: u32 = 1 << 27;
 /// Page-select register of the PCH PHYs, used for registers above 15 of pages 768 and up.
 const PHY_PAGE_SELECT: u32 = 31;
 const BMCR_ANRESTART: u16 = 1 << 9;
@@ -143,6 +168,11 @@ const BAR_LEN: u64 = 0x2_0000;
 const RX_DESCS: usize = 128;
 const TX_DESCS: usize = 32;
 const BUF: usize = 2048;
+/// A transmit queue that has not moved for this long is stuck.
+const STALL_MS: u64 = 5000;
+
+/// MAC registers that `/dev/netctl` may write: none of them can point the card's DMA anywhere.
+const WRITABLE: [u32; 9] = [CTRL, CTRL_EXT, FEXTNVM, FEXTNVM4, FEXTNVM6, PHY_CTRL, TIPG, FEXTNVM11, KMRNCTRLSTA];
 
 /// Which generation a device id belongs to; later ones need more care.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -207,6 +237,12 @@ pub struct E1000e {
     tx_bufs: DmaBuf,
     rx_next: usize,
     tx_next: usize,
+    /// Set up for gigabit (PCH parts only; see the module comment).
+    gigabit: bool,
+    /// The PHY's OEM register before the gigabit setup changed it.
+    oem_before: Option<u16>,
+    /// Where the transmit queue's head was last seen moving, and when.
+    stall: (u32, u64),
     /// What was done at reset and link-up, for `/sys/net`.
     phy_was_reset: bool,
     pointer_gap: Option<(u16, u16)>,
@@ -311,6 +347,9 @@ impl E1000e {
             rx_next: 0,
             tx_next: 0,
             counted: [0; COUNTERS.len()],
+            gigabit: kind != Kind::Discrete && !crate::boot::has_flag("nogigabit"),
+            oem_before: None,
+            stall: (0, 0),
             phy_was_reset: false,
             pointer_gap: None,
         };
@@ -344,8 +383,103 @@ impl E1000e {
         }
         self.setup_rx();
         self.setup_tx();
+        if self.gigabit && self.is_pch() {
+            self.enable_gigabit();
+        } else if !self.phy_was_reset {
+            self.restore_oem();
+        }
         self.start_link();
         Ok(())
+    }
+
+    /// Read or write PHY register `reg` of page `page`: page 0 (the standard registers and the
+    /// first page of extended ones) or 768 and up. The caller holds the semaphore.
+    fn phy_reg(&self, page: u16, reg: u32, write: Option<u16>) -> Option<u16> {
+        // The standard registers answer at the PHY's own address, the pages from 768 up at 1,
+        // which is also where the page is selected (768 itself as page 0).
+        let own = self.phy.map_or(if self.is_pch() { 2 } else { 1 }, |p| p.0);
+        let addr = if page >= 768 { 1 } else { own };
+        if self.is_pch() && reg > 15 {
+            let select = if page == 768 { 0 } else { page };
+            self.mdio(1, PHY_PAGE_SELECT, Some(select << 5))?;
+        }
+        self.mdio(addr, reg, write)
+    }
+
+    /// Undo what the PHY reset left behind that keeps the link at 100: Linux's
+    /// `e1000_oem_bits_config_ich8lan`, plus clearing low-power link up as it does at start.
+    fn enable_gigabit(&mut self) {
+        if !self.acquire_phy() {
+            super::note("gigabit: the PHY semaphore is busy, nothing changed".into());
+            return;
+        }
+        let (fextnvm, phy_ctrl) = (self.rd(FEXTNVM), self.rd(PHY_CTRL));
+        let advertised = self.phy_reg(0, PHY_GB_CONTROL, None);
+        if let Some(v) = advertised {
+            self.phy_reg(0, PHY_GB_CONTROL, Some(v | GB_ADVERTISE_FULL));
+        }
+        let old = self.phy_reg(768, 25, None);
+        self.oem_before = self.oem_before.or(old);
+        let new = old.map(|old| {
+            let mut new = old & !(OEM_GBE_DIS | OEM_LPLU);
+            if phy_ctrl & PHY_CTRL_GBE_DISABLE != 0 {
+                new |= OEM_GBE_DIS;
+            }
+            self.phy_reg(768, 25, Some(new | OEM_RESTART_AN));
+            new
+        });
+        self.release_phy();
+        super::note(alloc::format!(
+            "gigabit: oem {old:x?} -> {new:x?} fextnvm {fextnvm:#x}{} phy_ctrl {phy_ctrl:#x} gbcr was {advertised:x?}",
+            if fextnvm & FEXTNVM_SW_CONFIG == 0 { " (no sw config)" } else { "" },
+        ));
+    }
+
+    /// Without a PHY reset, going back from the gigabit setup has to be done by hand.
+    fn restore_oem(&mut self) {
+        if let Some(old) = self.oem_before.filter(|_| self.acquire_phy()) {
+            self.phy_reg(768, 25, Some(old | OEM_RESTART_AN));
+            self.release_phy();
+        }
+    }
+
+    /// The rest of Linux's link-up settings for a PCH PHY; the caller holds the semaphore.
+    fn gigabit_link_up(&self, mbps: u32) {
+        if self.phy_reg(0, PHY_EMI_ADDR, Some(EMI_I217_RX_CONFIG)).is_some() {
+            self.phy_reg(0, PHY_EMI_DATA, Some(1));
+        }
+        if let Some(v) = self.phy_reg(772, 28, None) {
+            self.phy_reg(772, 28, Some((v & !0x07FF) | if mbps == 1000 { 0x0FA } else { 0x3E8 }));
+        }
+        if mbps == 1000 {
+            // Let the interconnect ask for its clock when it leaves power saving.
+            if let Some(v) = self.phy_reg(770, 17, None) {
+                self.phy_reg(770, 17, Some(v | 1 << 9));
+            }
+        }
+        self.set(FEXTNVM4, 0x7); // beacon duration 8 us
+    }
+
+    /// The PHY's view of the link, for bug reports.
+    fn phy_state(&self) -> alloc::string::String {
+        if self.phy.is_none() || !self.acquire_phy() {
+            return "unavailable".into();
+        }
+        let r = |page, reg| self.phy_reg(page, reg, None).map_or_else(|| "?".into(), |v| alloc::format!("{v:x}"));
+        let mut text = alloc::format!(
+            "bmcr {} bmsr {} adv {} partner {} gbcr {} gbsr {}",
+            r(0, PHY_BMCR),
+            r(0, PHY_BMSR),
+            r(0, PHY_ADVERTISE),
+            r(0, PHY_PARTNER),
+            r(0, PHY_GB_CONTROL),
+            r(0, PHY_GB_STATUS),
+        );
+        if self.is_pch() {
+            text.push_str(&alloc::format!(" oem {} fextnvm {:x} phy_ctrl {:x}", r(768, 25), self.rd(FEXTNVM), self.rd(PHY_CTRL)));
+        }
+        self.release_phy();
+        text
     }
 
     fn read_mac(&self) -> Option<[u8; 6]> {
@@ -637,8 +771,9 @@ impl Nic for E1000e {
 
     fn registers(&self) -> alloc::string::String {
         let fwsm = if self.is_pch() { self.rd(FWSM) } else { 0 };
+        let setup = if self.gigabit { "gigabit" } else { "safe" };
         alloc::format!(
-            "ctrl {:#x} status {:#x} ctrl_ext {:#x} fwsm {fwsm:#x}\nrctl {:#x} tctl {:#x} txdctl {:#x} tarc0 {:#x}",
+            "ctrl {:#x} status {:#x} ctrl_ext {:#x} fwsm {fwsm:#x}\nrctl {:#x} tctl {:#x} txdctl {:#x} tarc0 {:#x}\nsetup {setup}\nphy_regs {}",
             self.rd(CTRL),
             self.rd(STATUS),
             self.rd(CTRL_EXT),
@@ -646,6 +781,7 @@ impl Nic for E1000e {
             self.rd(TCTL),
             self.rd(TXDCTL0),
             self.rd(TARC0),
+            self.phy_state(),
         )
     }
 
@@ -706,7 +842,91 @@ impl Nic for E1000e {
                 self.phy_paged(776, 20, Some(0xC023));
             }
         }
+        if self.gigabit {
+            self.gigabit_link_up(link.mbps);
+        }
         self.release_phy();
+    }
+
+    fn restart(&mut self, gigabit: bool) -> Result<(), &'static str> {
+        self.gigabit = gigabit;
+        self.recipe = RECIPES[0];
+        self.stall = (0, 0);
+        self.bring_up()
+    }
+
+    fn on_trial(&self) -> bool {
+        self.gigabit && self.is_pch()
+    }
+
+    fn stalled(&mut self, now_ms: u64) -> bool {
+        if !self.on_trial() || self.link().is_none_or(|l| l.mbps != 1000) {
+            self.stall = (0, 0);
+            return false;
+        }
+        let (head, tail) = (self.rd(TDH), self.rd(TDT));
+        if head == tail || head != self.stall.0 || self.stall.1 == 0 {
+            self.stall = (head, now_ms);
+        }
+        now_ms - self.stall.1 > STALL_MS
+    }
+
+    fn debug(&mut self, words: &[&str]) -> Result<(alloc::string::String, bool), &'static str> {
+        let number = |w: &str| match w.strip_prefix("0x") {
+            Some(hex) => u32::from_str_radix(hex, 16),
+            None => w.parse(),
+        };
+        let n = |w: &str| number(w).map_err(|_| "not a number");
+        match *words {
+            ["phy", page, reg, ref rest @ ..] if rest.len() <= 1 => {
+                let (page, reg) = (n(page)?, n(reg)?);
+                // Pages 1 to 767 and 800 are reached in other ways.
+                if !(page == 0 || (768..2048).contains(&page) && page != 800) || reg > 31 {
+                    return Err("page 0 or 768 and up (not 800), register 0 to 31");
+                }
+                let write = match rest.first() {
+                    Some(&v) => Some(u16::try_from(n(v)?).map_err(|_| "a PHY register has 16 bits")?),
+                    None => None,
+                };
+                if !self.acquire_phy() {
+                    return Err("the PHY semaphore is busy");
+                }
+                let before = self.phy_reg(page as u16, reg, None);
+                if write.is_some() {
+                    self.phy_reg(page as u16, reg, write);
+                }
+                let after = self.phy_reg(page as u16, reg, None);
+                self.release_phy();
+                Ok((alloc::format!("phy {page} {reg}: {before:x?} -> {after:x?}"), write.is_some()))
+            }
+            ["mac", reg, ref rest @ ..] if rest.len() <= 1 => {
+                let reg = n(reg)?;
+                if reg as u64 >= BAR_LEN || reg % 4 != 0 {
+                    return Err("no such register");
+                }
+                let before = self.rd(reg);
+                if let Some(&v) = rest.first() {
+                    if !WRITABLE.contains(&reg) {
+                        return Err("that register may not be written");
+                    }
+                    self.wr(reg, n(v)?);
+                    self.flush_writes();
+                }
+                Ok((alloc::format!("mac {reg:#x}: {before:#x} -> {:#x}", self.rd(reg)), !rest.is_empty()))
+            }
+            ["renegotiate"] => {
+                if !self.acquire_phy() {
+                    return Err("the PHY semaphore is busy");
+                }
+                let bmcr = self.phy_reg(0, PHY_BMCR, None);
+                if let Some(v) = bmcr {
+                    self.phy_reg(0, PHY_BMCR, Some(v | BMCR_ANENABLE | BMCR_ANRESTART));
+                }
+                self.release_phy();
+                Ok((alloc::format!("renegotiating (bmcr was {bmcr:x?})"), true))
+            }
+            _ => Err("unknown command"),
+        }
     }
 
     fn link(&self) -> Option<LinkState> {
@@ -770,6 +990,7 @@ impl Nic for E1000e {
     }
 
     fn diagnose(&mut self, line: &mut dyn FnMut(alloc::string::String)) {
+        self.gigabit = false;
         for recipe in RECIPES {
             self.recipe = recipe;
             if let Err(why) = self.bring_up() {

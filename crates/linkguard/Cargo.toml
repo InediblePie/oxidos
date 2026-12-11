@@ -1,0 +1,6 @@
+[package]
+name = "linkguard"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

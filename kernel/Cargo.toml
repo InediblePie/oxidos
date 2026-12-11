@@ -20,6 +20,7 @@ mm = { version = "0.1.0", path = "../crates/mm" }
 slab = { version = "0.1.0", path = "../crates/slab" }
 # TCP/IP (plumbing; the NIC drivers are ours, ADR 0018).
 smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-icmp", "socket-udp", "socket-tcp", "auto-icmp-echo-reply"] }
+linkguard = { path = "../crates/linkguard" }
 rfs = { version = "0.1.0", path = "../crates/rfs" }
 spin = { version = "0.12.3", default-features = false, features = ["spin_mutex", "once", "lazy"] }
 ustar = { version = "0.1.0", path = "../crates/ustar" }

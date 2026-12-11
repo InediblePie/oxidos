@@ -250,6 +250,7 @@ Use the background mode so a session can inspect the VM without blocking:
 ## Networking (ADR 0018)
 - `kernel/src/net/mod.rs`: `smoltcp` (Ethernet, IPv4, ICMP, DHCP), one `net` task polling every tick, `STACK` is a sleeping mutex, status in `/sys/net` (includes NIC registers); `nonet` on the command line leaves the controller alone (loopback still works).
 - `kernel/src/net/e1000e.rs`: polled Intel e1000e (QEMU 82574L) and PCH I217/I218/I219. PCH quirks follow Linux's `e1000e` (MAC+PHY reset, link-up workarounds; `nophyreset` skips the PHY reset). QEMU exercises none of the PCH paths; the I219 works on the Latitude 7490, so test changes to them there. On it, nothing was transmitted until TCTL kept its reset bits (MULR) and PBA was set to 26 (which of the two mattered was not isolated). Real-hardware path (I219) is untested until the Latitude 7490 confirms it.
+- PCH gigabit setup is on trial at boot (`crates/linkguard`: gateway must answer ARP, else reset into the 100 Mbit/s setup); `nogigabit` skips it. `/dev/netctl` (root, temporary) pokes PHY/MAC registers and retries on a running machine; the log is in `/sys/net`.
 - xtask's QEMU has `-nic user,model=e1000e` (gateway 10.0.2.2); the selftest needs a DHCP lease and 200 pings, hwtest has two `net:` lines (skip without a cable).
 
 ## Sockets and services (ADR 0019, 0020, ABI v11)

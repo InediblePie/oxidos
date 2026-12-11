@@ -204,17 +204,20 @@ Plan and dependency survey: ADR 0009 (stages 18a-e). Suggested order: 18a on-tar
   confirmed on the I219 (Latitude 7490)
 - [x] Telnet logins (`telnetd`, off by default; ADR 0021), a client for the development machine
   (`tools/telnet/rtel.py`) and pushing programs to a running machine (docs/REMOTE.md).
-  QEMU-tested (`cargo xtask test`, `cargo xtask telnet-test`); to be confirmed on the laptop
+  QEMU-tested (`cargo xtask test`, `cargo xtask telnet-test`) and in use on the laptop
 - [x] `curl` (`programs/std/bin/curl`, logic in `crates/http`): HTTP only; GET/POST, `-o -i -I -L -H -d -X
-  -m -s -v`, chunked responses
+  -m -s -S -v`, chunked responses; run on the laptop
 - [x] Socket functions in the C library (`rlibc/src/net.rs`): `sys/socket.h`, `netinet/in.h`,
   `netinet/tcp.h`, `arpa/inet.h`, `netdb.h` with `getaddrinfo`, with Linux's constants translated
   to the kernel's calls (ADR 0019). `user/ctest`, static and dynamic. IPv4 TCP and UDP only; no
-  `socketpair`, `sendmsg`/`recvmsg`, `select`, `gethostbyname` or `getnameinfo`
-- [ ] Gigabit on the I219: it links at 100 since the driver began resetting the PHY. Likely fix,
-  untried: reapply the low-power-link-up and gigabit-disable bits afterwards (Linux
-  `e1000_oem_bits_config_ich8lan`) and restart auto-negotiation. Only testable on the laptop.
-  Afterwards, decide whether the transmit-diagnosis setups in `kernel/src/net/e1000e.rs` stay.
+  `socketpair`, `sendmsg`/`recvmsg`, `select`, `gethostbyname` or `getnameinfo`. `user/ctest` passes on the
+  laptop too
+- [x] Gigabit on the I219: it linked at 100 since the driver began resetting the PHY. Fixed
+  (ADR 0018): the PHY's low-power-link-up and gigabit bits are rewritten after the reset, with a
+  fallback to the 100 Mbit/s setup (`crates/linkguard`). The laptop links at 1000 Mbit/s with it
+  (2026-12-11).
+- [ ] Clean-up after gigabit: remove `/dev/netctl` (a debugging tool for that problem) and decide
+  whether the transmit-diagnosis setups in `kernel/src/net/e1000e.rs` stay.
 
 Later:
 - [ ] Other NICs: USB CDC-ECM/ASIX/Realtek via xHCI, Realtek r8169; MSI instead of polling

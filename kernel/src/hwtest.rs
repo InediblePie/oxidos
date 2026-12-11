@@ -80,7 +80,8 @@ fn net_link() -> Outcome {
 
 /// Ask for a lease with the system's DHCP client.
 fn dhcp_lease() -> Result<crate::net::Address, String> {
-    let (status, text) = run_user("/bin/dhcpcd", &["dhcpcd", "--once", "--timeout", "20"])?;
+    // Long enough for a gigabit setup that carries nothing to be given up (`net/mod.rs`).
+    let (status, text) = run_user("/bin/dhcpcd", &["dhcpcd", "--once", "--timeout", "60"])?;
     match crate::net::status().and_then(|s| s.config) {
         Some(lease) if status == Some(0) => Ok(lease),
         _ => Err(format!("dhcpcd exit {status:?}: {}", tail(&text))),

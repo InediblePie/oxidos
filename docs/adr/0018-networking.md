@@ -29,6 +29,26 @@ allocation is written (26 KiB for receive). Which of the two mattered was not is
 additions (PHY reset, link-up workarounds) stay, as Linux does them, though none made it transmit
 by itself.
 
+## Gigabit on the I219 (added 2026-12-11; the laptop links at 1000 Mbit/s with it)
+After the PHY reset the link came up at 100 Mbit/s. A reset leaves a PCH PHY set to "low-power
+link up", which negotiates the lowest common speed, and Linux rewrites that and the gigabit-disable
+bit afterwards (`e1000_oem_bits_config_ich8lan`). The driver now does the same, and applies the rest
+of Linux's PCH link-up settings.
+
+Only the laptop can test this, a failure there takes away the way of looking at it, and each new
+image has to be flashed. So:
+- **The setup is on trial** (`crates/linkguard`): it is kept once the gateway has answered five ARP
+  requests. With no link after 20 s, no answer 30 s after something started sending, or a stuck
+  transmit queue later on, the card is reset into the 100 Mbit/s setup, and `/sys/net` keeps the
+  registers it had when it was given up. `nogigabit` skips the trial.
+- **`/dev/netctl`** (root) tries things on a running machine: `gigabit`, `safe`, `renegotiate`,
+  `phy PAGE REG [VALUE]`, `mac OFFSET [VALUE]`; reading it shows the log. Anything it changes is on
+  the same trial. It can write only MAC registers that cannot direct the card's DMA. It is a tool
+  for this problem and should go once gigabit works.
+
+Plugging the cable in after boot gets 100 Mbit/s (the trial has given up by then);
+`echo gigabit > /dev/netctl` tries again.
+
 ## Consequences and limits
 - Latency is up to one tick (10 ms) when idle; throughput is bounded by the 128-descriptor receive
   ring per poll. MSI would remove both.

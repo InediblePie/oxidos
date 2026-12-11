@@ -283,6 +283,8 @@ fn curl() {
         assert_eq!(code, status, "curl {url}: {text}");
     }
     assert_eq!(run(&["/bin/curl", "-s", "http://localhost:1/"]), (7, String::new()));
+    let (code, text) = run(&["/bin/curl", "-sS", "http://localhost:1/"]);
+    assert!(code == 7 && text.starts_with("curl: (7) "), "{code} {text}");
     for f in ["/tmp/curl-data", "/tmp/curl-out"] {
         std::fs::remove_file(f).unwrap();
     }

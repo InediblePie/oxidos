@@ -1,4 +1,4 @@
-//! Device filesystem: `/dev/console`, `null`, `zero`, `random`.
+//! Device filesystem: `/dev/console`, `null`, `zero`, `random`, `netctl`.
 
 use super::*;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -14,14 +14,17 @@ enum Dev {
     Zero,
     Random,
     Ptmx,
+    /// Network controller experiments (`net::control`): write a command, read the log.
+    NetCtl,
 }
 
-const DEVICES: [(&str, Dev); 5] = [
+const DEVICES: [(&str, Dev); 6] = [
     ("console", Dev::Console),
     ("null", Dev::Null),
     ("zero", Dev::Zero),
     ("random", Dev::Random),
     ("ptmx", Dev::Ptmx),
+    ("netctl", Dev::NetCtl),
 ];
 
 struct DevRoot {
@@ -99,9 +102,9 @@ impl Inode for CharDev {
         FileKind::Char
     }
     fn mode(&self) -> u32 {
-        0o666
+        if self.dev == Dev::NetCtl { 0o600 } else { 0o666 }
     }
-    fn read_at(&self, _off: u64, buf: &mut [u8]) -> Result<usize> {
+    fn read_at(&self, off: u64, buf: &mut [u8]) -> Result<usize> {
         match self.dev {
             Dev::Null => Ok(0),
             Dev::Zero => {
@@ -116,12 +119,23 @@ impl Inode for CharDev {
                 Ok(buf.len())
             }
             Dev::Console | Dev::Ptmx => Err(Errno::Inval), // reached only via open_special
+            Dev::NetCtl => {
+                let log = crate::net::log();
+                let from = (off as usize).min(log.len());
+                let n = buf.len().min(log.len() - from);
+                buf[..n].copy_from_slice(&log.as_bytes()[from..from + n]);
+                Ok(n)
+            }
         }
     }
     fn write_at(&self, _off: u64, buf: &[u8]) -> Result<usize> {
         match self.dev {
             Dev::Null | Dev::Zero | Dev::Random => Ok(buf.len()),
             Dev::Console | Dev::Ptmx => Err(Errno::Inval),
+            Dev::NetCtl => {
+                crate::net::control(core::str::from_utf8(buf).map_err(|_| Errno::Inval)?)?;
+                Ok(buf.len())
+            }
         }
     }
     fn open_special(&self) -> Option<Arc<dyn FileOps>> {
