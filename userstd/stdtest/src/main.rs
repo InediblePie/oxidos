@@ -2,6 +2,7 @@
 //! process spawning. Prints `ok <name>` per check and exits non-zero on the first failure.
 mod fstest;
 mod memtest;
+mod net;
 mod posix;
 mod signals;
 mod unwind;
@@ -129,6 +130,10 @@ fn main() {
             return;
         }
         _ => {}
+    }
+    if std::env::args().nth(1).as_deref() == Some("service-user") {
+        net::user_checks();
+        return;
     }
     if std::env::args().nth(1).as_deref() == Some("user") {
         user_checks();
@@ -436,6 +441,9 @@ fn main() {
     // The child runs the suite up to this point first, so a failure there ends up here.
     assert_eq!(st.status.code(), Some(134), "abort exit status; child stderr: {}", String::from_utf8_lossy(&st.stderr));
     ok("panic-exit-codes");
+
+    // --- sockets and services (needs root, so before it is given up)
+    net::test();
 
     // --- users and permissions: drop root, then check what a plain user may and may not do
     {

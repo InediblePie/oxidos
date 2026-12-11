@@ -75,6 +75,7 @@ pub fn fingerprint() -> String {
     fs::read(root().join("xtask/src/stdport.rs")).unwrap().hash(&mut h);
     fs::read(root().join("crates/abi/src/lib.rs")).unwrap().hash(&mut h);
     fs::read(root().join("crates/dynlink/src/lib.rs")).unwrap().hash(&mut h);
+    fs::read(root().join("crates/dns/src/lib.rs")).unwrap().hash(&mut h);
     format!("{:016x}", h.finish())
 }
 
@@ -131,6 +132,11 @@ pub fn setup() -> PathBuf {
     // The syscall ABI is shared verbatim with the kernel (minus the crate-level `no_std`).
     let abi = fs::read_to_string(root().join("crates/abi/src/lib.rs")).unwrap().replacen("#![no_std]\n", "", 1);
     fs::write(lib.join("std/src/sys/pal/rustos/abi.rs"), abi).unwrap();
+    // And the DNS wire format of the resolver.
+    let dns = fs::read_to_string(root().join("crates/dns/src/lib.rs")).unwrap();
+    let dns = dns.split("#[cfg(test)]\nmod tests").next().unwrap();
+    let dns = dns.replacen("#![cfg_attr(not(test), no_std)]\n", "", 1).replacen("#[cfg(test)]\nextern crate std;\n", "", 1);
+    fs::write(lib.join("std/src/sys/pal/rustos/dns.rs"), dns).unwrap();
     // Likewise the self-relocation code (static-PIE start-up), without its host tests.
     let dl = fs::read_to_string(root().join("crates/dynlink/src/lib.rs")).unwrap();
     let dl = dl.split("#[cfg(test)]\nmod tests").next().unwrap().replacen("#![cfg_attr(not(test), no_std)]\n#[cfg(test)]\nextern crate std;\n", "", 1);

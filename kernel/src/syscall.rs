@@ -527,6 +527,7 @@ fn dispatch(num: u64, a: [u64; 6]) -> SysResult {
             let pid = me.pid;
             crate::power::shutdown(a[0], pid)
         }
+        sys::SOCKET..=sys::NETIF_CONFIG => crate::net::syscalls::dispatch(&me, num, a),
         _ => Err(Errno::NoSys),
     }
 }

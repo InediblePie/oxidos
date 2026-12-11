@@ -369,3 +369,17 @@ diff -ruN a/std/src/sys/time/mod.rs b/std/src/sys/time/mod.rs
      target_os = "motor" => {
          use moto_rt::time as imp;
      }
+diff -ruN a/std/src/sys/net/connection/mod.rs b/std/src/sys/net/connection/mod.rs
+--- a/std/src/sys/net/connection/mod.rs
++++ b/std/src/sys/net/connection/mod.rs
+@@ -17,6 +17,10 @@
+         mod wasip1;
+         pub use wasip1::*;
+     }
++    target_os = "rustos" => {
++        mod rustos;
++        pub use rustos::*;
++    }
+     target_os = "motor" => {
+         mod motor;
+         pub use motor::*;

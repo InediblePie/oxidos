@@ -1,6 +1,6 @@
-# Syscall ABI (v10)
+# Syscall ABI (v11)
 
-Own ABI, not POSIX. Numbers, errors and shared structs live in `crates/abi` (`abi::ABI_VERSION = 5`); user wrappers in `programs/nostd/lib/libsys` (`no_std`) and in the ported `std` (`std-port/sys/pal/rustos`, which compiles a verbatim copy of `crates/abi`).
+Own ABI, not POSIX. Numbers, errors and shared structs live in `crates/abi` (`abi::ABI_VERSION = 11`); user wrappers in `programs/nostd/lib/libsys` (`no_std`) and in the ported `std` (`std-port/sys/pal/rustos`, which compiles a verbatim copy of `crates/abi`).
 
 **Stability rules:** existing syscall numbers, argument order, struct layouts and errno values never change. New functionality gets new numbers (and new `StartInfo` fields are appended). `StartInfo.abi_version` tells a program which ABI the kernel speaks.
 
@@ -196,3 +196,28 @@ Terminal modes and sizes, real and effective ids, and permission checks for sign
 - `signal` (66) and `kill` (19) now need permission: root (effective), or a sender whose real or effective uid equals the target's real uid; otherwise `Perm`. For a group, only the permitted members are signalled (`Perm` if there are none).
 - Sticky directories (mode `0o1000`, e.g. `/tmp`, `/var/tmp`): `unlink` and `rename` of an entry need the caller to own the entry or the directory (or be root), else `Perm`.
 - `/sys/procs` has the columns `PID PPID UID STATE NAME`.
+
+## ABI v11 (sockets, ADR 0019)
+A socket is a handle: `read`, `write`, `close`, `dup`, `poll`, `fcntl` (`NONBLOCK`) and `fstat` (`FileKind::Socket` = 7) work on it. IPv4 only. `SockAddr { addr: [u8; 4], port: u16, family: u16 }`: address bytes in network order, port in host order, `family` = `AF_INET` (2). Constants are in `abi::sock`.
+
+| # | name | args | returns / notes |
+|---|---|---|---|
+| 90 | `socket` | type, flags | handle. Types `STREAM` (1, TCP), `DGRAM` (2, UDP), `PING` (3, ICMP echo); flags `open::NONBLOCK`, `sock::CLOEXEC` |
+| 91 | `bind` | handle, *const SockAddr | address 0 = any, port 0 = pick one. Ports below 1024 need root (`Acces`) |
+| 92 | `connect` | handle, *const SockAddr | TCP: connects (20 s limit), or `InProgress` when non-blocking (then `poll` for `OUT`/`ERR` and read `OPT_ERROR`). UDP/ping: default destination and receive filter |
+| 93 | `listen` | handle, backlog | backlog 1 to 8 |
+| 94 | `accept` | handle, *mut SockAddr or 0, flags | new handle |
+| 95 | `sendto` | handle, buf, len, *const SockAddr or 0, flags | bytes sent. `MsgSize` above 1472 bytes on UDP/ping; broadcast needs `OPT_BROADCAST` |
+| 96 | `recvfrom` | handle, buf, len, *mut SockAddr or 0, flags | bytes received; flags `MSG_PEEK`, `MSG_DONTWAIT`. The rest of a datagram that does not fit is dropped |
+| 97 | `shutdown` | handle, how | `SHUT_RD`/`WR`/`RDWR` |
+| 98 | `sockname` | handle, which, *mut SockAddr | `NAME_LOCAL` or `NAME_PEER` |
+| 99 | `setsockopt` | handle, option, value | `OPT_RCVTIMEO_MS`, `OPT_SNDTIMEO_MS` (0 = none; an expired wait returns `Again`), `OPT_TTL`, `OPT_NODELAY`, `OPT_BROADCAST` |
+| 100 | `getsockopt` | handle, option | value; `OPT_ERROR` returns and clears the pending error |
+| 101 | `netif_info` | *mut NetInfo | `present, link_mbps, mac, prefix, addr, gateway` of the wired interface |
+| 102 | `netif_config` | *const NetConfig | root only: set `addr/prefix` and the default `gateway`; address 0 removes them |
+
+A ping socket's `sendto` sends one echo request with the buffer as its data and the destination's `port` as the sequence number; `recvfrom` returns a reply's data, with its sequence number in `port`.
+
+New errors (Linux values): `NotSock`, `DestAddrReq`, `MsgSize`, `OpNotSupp`, `AddrInUse`, `AddrNotAvail`, `NetUnreach`, `ConnAborted`, `ConnReset`, `IsConn`, `NotConn`, `ConnRefused`, `HostUnreach`, `Already`, `InProgress`.
+
+No existing struct or call changed.

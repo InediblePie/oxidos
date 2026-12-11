@@ -6,6 +6,7 @@ pub mod dl;
 pub mod fs;
 pub mod io;
 pub mod mem;
+pub mod net;
 pub mod power;
 pub mod process;
 pub mod signal;

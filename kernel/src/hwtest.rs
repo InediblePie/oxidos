@@ -41,7 +41,7 @@ const TESTS: &[Test] = &[
     ("storage: disks and the root volume", storage_info),
     ("root disk: write, sync and read back", root_disk_roundtrip),
     ("net: ethernet controller and link", net_link),
-    ("net: DHCP lease and gateway ping", net_dhcp),
+    ("net: DHCP lease (dhcpcd) and gateway ping", net_dhcp),
     ("net: transmit diagnosis (only without a lease; about 40 s)", net_transmit),
     ("userland: /bin/stdtest (SSE, threads, faults, ...)", userland),
     ("userland: PIE/ASLR, interpreter, dlopen, TLS", dynamic_linking),
@@ -78,12 +78,22 @@ fn net_link() -> Outcome {
     }
 }
 
+/// Ask for a lease with the system's DHCP client.
+fn dhcp_lease() -> Result<crate::net::Address, String> {
+    let (status, text) = run_user("/bin/dhcpcd", &["dhcpcd", "--once", "--timeout", "20"])?;
+    match crate::net::status().and_then(|s| s.config) {
+        Some(lease) if status == Some(0) => Ok(lease),
+        _ => Err(format!("dhcpcd exit {status:?}: {}", tail(&text))),
+    }
+}
+
 fn net_dhcp() -> Outcome {
     if crate::net::status().and_then(|s| s.link).is_none() {
         return Skip("no link".into());
     }
-    let Some(lease) = net_wait(20, |s| s.lease) else {
-        return Fail(format!("link up but no DHCP lease after 20 s: {}", net_summary()));
+    let lease = match dhcp_lease() {
+        Ok(l) => l,
+        Err(e) => return Fail(format!("link up but no DHCP lease: {e}; {}", net_summary())),
     };
     // Some routers drop pings, so only the lease decides pass or fail.
     let ping = match lease.gateway {
@@ -99,13 +109,16 @@ fn net_dhcp() -> Outcome {
 fn net_transmit() -> Outcome {
     match crate::net::status() {
         None => return Skip("no controller".into()),
-        Some(s) if s.lease.is_some() => return Skip("the network works".into()),
+        Some(s) if s.config.is_some() => return Skip("the network works".into()),
         Some(_) => {}
     }
     let Some(text) = crate::net::diagnose() else { return Fail("no controller".into()) };
-    match net_wait(20, |s| s.lease) {
-        Some(lease) => Pass(format!("got {} after changing the setup\n{text}", lease.address)),
-        None => Info(format!("still no lease\n{text}")),
+    if net_wait(10, |s| s.link).is_none() {
+        return Info(format!("no link\n{text}"));
+    }
+    match dhcp_lease() {
+        Ok(lease) => Pass(format!("got {} after changing the setup\n{text}", lease.address)),
+        Err(e) => Info(format!("still no lease ({e})\n{text}")),
     }
 }
 

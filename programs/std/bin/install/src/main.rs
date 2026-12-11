@@ -49,10 +49,11 @@ const MIN_ROOT_MIB: u64 = 16;
 /// The directories that make up the system; copied whole (within the root filesystem).
 const SYSTEM: [&str; 5] = ["bin", "lib", "etc", "boot", "usr"];
 /// Created empty on the new root: (path, permission bits).
-const SKELETON: [(&str, u16); 11] = [
+const SKELETON: [(&str, u16); 12] = [
     ("dev", 0o755),
     ("sys", 0o755),
     ("tmp", 0o1777),
+    ("run", 0o755),
     ("mnt", 0o755),
     ("home", 0o755),
     ("root", 0o700),
@@ -331,6 +332,7 @@ fn configure(fs: &mut Rfs<Partition<DiskDev>>, setup: &Setup) {
     }
     let host = setup.hostname.clone().unwrap_or_else(utils::hostname);
     put_file(fs, "etc/hostname", format!("{host}\n").as_bytes(), 0o644, (0, 0));
+    put_file(fs, "etc/hosts", format!("127.0.0.1 localhost {host}\n").as_bytes(), 0o644, (0, 0));
     let mut users = utils::users();
     let mut groups = utils::groups();
     let mut shadow = accounts::parse_shadow(&fs::read_to_string(utils::SHADOW).unwrap_or_default());

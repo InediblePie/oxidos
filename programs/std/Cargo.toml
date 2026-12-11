@@ -18,12 +18,14 @@ utils = { path = "lib/utils" }
 accounts = { path = "../../crates/accounts" }
 acpitab = { path = "../../crates/acpitab" }
 blockcache = { path = "../../crates/blockcache" }
+dhcp = { path = "../../crates/dhcp" }
 fat32 = { path = "../../crates/fat32" }
 gpt = { path = "../../crates/gpt" }
 lineedit = { path = "../../crates/lineedit" }
 rfs = { path = "../../crates/rfs" }
 rld = { path = "../../crates/rld" }
 shlang = { path = "../../crates/shlang" }
+svc = { path = "../../crates/svc" }
 
 # Every program is its own executable with its own copy of std, so size matters: whole-program
 # optimisation and no symbols.

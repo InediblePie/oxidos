@@ -1,0 +1,6 @@
+[package]
+name = "dns"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

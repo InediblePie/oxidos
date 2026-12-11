@@ -79,6 +79,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dhcp"
+version = "0.1.0"
+
+[[package]]
+name = "dhcpcd"
+version = "0.1.0"
+dependencies = [
+ "dhcp",
+ "utils",
+]
+
+[[package]]
 name = "dirname"
 version = "0.1.0"
 dependencies = [
@@ -260,6 +272,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nc"
+version = "0.1.0"
+dependencies = [
+ "utils",
+]
+
+[[package]]
+name = "ping"
+version = "0.1.0"
+dependencies = [
+ "utils",
+]
+
+[[package]]
 name = "poweroff"
 version = "0.1.0"
 dependencies = [
@@ -365,6 +391,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "service"
+version = "0.1.0"
+dependencies = [
+ "svc",
+ "utils",
+]
+
+[[package]]
+name = "serviced"
+version = "0.1.0"
+dependencies = [
+ "svc",
+ "utils",
+]
+
+[[package]]
 name = "shlang"
 version = "0.1.0"
 
@@ -400,6 +442,10 @@ dependencies = [
  "accounts",
  "utils",
 ]
+
+[[package]]
+name = "svc"
+version = "0.1.0"
 
 [[package]]
 name = "sync"

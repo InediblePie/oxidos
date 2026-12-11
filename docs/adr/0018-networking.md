@@ -1,6 +1,6 @@
 # ADR 0018: Networking, first stage (Ethernet, smoltcp, DHCP)
 
-Date: 2026-12-10. Status: accepted; sockets still to be designed.
+Date: 2026-12-10. Status: accepted. Sockets, and the move of DHCP to userland, are in ADR 0019.
 
 ## Context
 M19 asks for a TCP/IP stack and real NICs. The real test machine is a Dell Latitude 7490, whose
@@ -38,5 +38,4 @@ by itself.
 - `nonet` on the kernel command line disables networking.
 
 ## Next
-Socket handles and their ABI (UDP and TCP, `poll` integration), `std::net` in the std port,
-`ping` and an `nc`-like tool, DNS; then interrupts.
+ADR 0019 (sockets, `std::net`, DNS, `ping`, `nc`). Interrupts are still to do.

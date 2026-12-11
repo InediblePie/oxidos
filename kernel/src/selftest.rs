@@ -33,16 +33,13 @@ const TESTS: &[Test] = &[
     ("base revision supported", || {
         assert!(crate::boot::BASE_REVISION.is_supported());
     }),
-    ("net: e1000e gets a DHCP lease and the gateway answers ping", || {
-        let end = crate::time::uptime_ms() + 20_000;
-        let lease = loop {
-            if let Some(l) = crate::net::status().expect("no ethernet controller").lease {
-                break l;
-            }
-            assert!(crate::time::uptime_ms() < end, "no DHCP lease: {}", crate::net::report());
-            crate::sched::sleep_ms(50);
-        };
+    ("net: dhcpcd gets a lease through the e1000e and the gateway answers ping", || {
+        // Frees the socket (and so port 68) when it returns, with the address left configured.
+        run_ok("/bin/dhcpcd", &["dhcpcd", "--once", "--timeout", "20"]);
+        let lease = crate::net::status().expect("no ethernet controller").config.expect("dhcpcd configured nothing");
         let gateway = lease.gateway.expect("lease without a gateway");
+        assert!(crate::net::report().contains("ipv4 10.0.2."), "{}", crate::net::report());
+        assert!(crate::vfs::read_file(abi::perm::Cred::ROOT, "/", "/etc/resolv.conf", abi::perm::R).is_ok_and(|c| c.starts_with(b"# written by dhcpcd\nnameserver ")), "no resolv.conf");
         // Enough round trips to wrap both descriptor rings (128 receive, 32 transmit).
         for i in 0..200 {
             assert!(crate::net::ping(gateway, 2000).is_some(), "ping {i} unanswered: {}", crate::net::report());
@@ -51,10 +48,11 @@ const TESTS: &[Test] = &[
         let text = crate::net::diagnose().expect("no ethernet controller");
         assert!(text.contains("sent 4"), "{text}");
         let end = crate::time::uptime_ms() + 20_000;
-        while crate::net::status().unwrap().lease.is_none() {
-            assert!(crate::time::uptime_ms() < end, "no lease after a restart: {}", crate::net::report());
+        while crate::net::status().unwrap().link.is_none() {
+            assert!(crate::time::uptime_ms() < end, "no link after a restart: {}", crate::net::report());
             crate::sched::sleep_ms(50);
         }
+        run_ok("/bin/dhcpcd", &["dhcpcd", "--once", "--timeout", "20"]);
         for i in 0..40 {
             assert!(crate::net::ping(gateway, 2000).is_some(), "ping {i} after a restart: {}", crate::net::report());
         }
@@ -1095,6 +1093,26 @@ const TESTS: &[Test] = &[
         f.write(alloc::format!("{}\n", n + 1).as_bytes()).unwrap();
     }),
 ];
+
+/// Run a program (stdout and stderr on a pipe) and require exit status 0.
+fn run_ok(path: &str, args: &[&str]) {
+    use alloc::string::String;
+    let image = crate::vfs::read_file(abi::perm::Cred::ROOT, "/", path, abi::perm::X).expect("program missing");
+    let (r, w) = crate::vfs::pipe::create();
+    let args: alloc::vec::Vec<String> = args.iter().map(|a| String::from(*a)).collect();
+    let p = crate::proc::spawn(
+        &image,
+        crate::proc::SpawnSpec { name: "selftest", args: &args, env: &[], ppid: 0, cwd: String::from("/"), cred: abi::perm::Cred::ROOT, handles: alloc::vec![(1, w.clone()), (2, w)] },
+    )
+    .expect("spawn failed");
+    let mut out = alloc::vec::Vec::new();
+    let mut buf = [0u8; 512];
+    while let Ok(n @ 1..) = r.read(&mut buf) {
+        out.extend_from_slice(&buf[..n]);
+    }
+    let status = p.wait_exit();
+    assert_eq!(status, Some(0), "{path}: {}", String::from_utf8_lossy(&out));
+}
 
 pub fn run_all() -> ! {
     crate::println!("running {} tests", TESTS.len());

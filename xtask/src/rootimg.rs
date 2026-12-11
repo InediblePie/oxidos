@@ -28,6 +28,7 @@ const SKELETON: &[(&str, u32)] = &[
     ("dev", 0o755),
     ("sys", 0o755),
     ("tmp", 0o1777),
+    ("run", 0o755),
     ("home", 0o755),
     ("root", 0o700),
     ("usr/bin", 0o755),
@@ -38,9 +39,9 @@ const SKELETON: &[(&str, u32)] = &[
     ("src", 0o755),
 ];
 
-/// Files of `rootfs/etc` that the machine changes itself (users, passwords, its name): a
+/// Files of `rootfs/etc` that the machine changes itself (users, passwords, its name, which services start): a
 /// refresh of the development disk does not overwrite them once they exist.
-const KEEP_ON_SYNC: &[&str] = &["etc/passwd", "etc/group", "etc/shadow", "etc/hostname", "etc/autologin"];
+const KEEP_ON_SYNC: &[&str] = &["etc/passwd", "etc/group", "etc/shadow", "etc/hostname", "etc/autologin", "etc/service.d/enabled"];
 
 /// Should this image carry the toolchain? `RUSTOS_TOOLCHAIN` decides (`0`/`no`/`off` = no,
 /// anything else = yes), otherwise `default`.

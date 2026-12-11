@@ -30,6 +30,17 @@ pub fn decode_error_kind(code: i32) -> ErrorKind {
         Some(Errno::NoSys) => Unsupported,
         Some(Errno::NotEmpty) => DirectoryNotEmpty,
         Some(Errno::TimedOut) => TimedOut,
+        Some(Errno::AddrInUse) => AddrInUse,
+        Some(Errno::AddrNotAvail) => AddrNotAvailable,
+        Some(Errno::NetUnreach) => NetworkUnreachable,
+        Some(Errno::HostUnreach) => HostUnreachable,
+        Some(Errno::ConnAborted) => ConnectionAborted,
+        Some(Errno::ConnReset) => ConnectionReset,
+        Some(Errno::ConnRefused) => ConnectionRefused,
+        Some(Errno::NotConn) => NotConnected,
+        Some(Errno::InProgress) => InProgress,
+        Some(Errno::MsgSize | Errno::DestAddrReq | Errno::NotSock | Errno::IsConn) => InvalidInput,
+        Some(Errno::OpNotSupp) => Unsupported,
         _ => Uncategorized,
     }
 }

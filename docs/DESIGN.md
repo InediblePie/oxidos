@@ -103,14 +103,16 @@ Limine hands off in 64-bit long mode with: higher-half direct map (HHDM), memory
 ### 4.6 Drivers
 Order: serial (UART 16550), PIT/LAPIC timer, PS/2 keyboard, framebuffer console, PCI enumeration, virtio-blk, virtio-net (later), RTC. A `Driver`/`Device` trait set with interrupt registration. Drivers are in-kernel modules (monolithic), compiled in.
 
-### 4.7 Networking (ADR 0018)
+### 4.7 Networking (ADR 0018, ADR 0019)
 DECIDED: an Intel `e1000e` driver (QEMU and the laptop's I219) plus `smoltcp` in the kernel, polled by a
-`net` task; DHCP and ping today, status in `/sys/net`. PROPOSED: sockets exposed as handles.
+`net` task, with loopback in the device layer; status in `/sys/net`. Sockets (TCP, UDP, ICMP echo)
+are handles. DHCP (`/bin/dhcpcd`) and DNS (`std`) are in userland.
 
 ## 5. Userland
 
 - **Rust `std` port:** add a target and `std::sys::<os>` platform layer (threads, fs, io, time, process, alloc, env, args). Needs a stable-enough ABI first, so milestone M9 follows the syscall design. Before that, userland is `no_std` + `libsys`.
-- **init:** PID 1; runs `login` on the console in a loop (`login -f USER` with `/etc/autologin`), reaps orphans. Filesystems are mounted by the kernel (ADR 0012). DECIDED (ADR 0014).
+- **init:** PID 1; starts the service manager, runs `login` on the console in a loop (`login -f USER` with `/etc/autologin`), reaps orphans. Filesystems are mounted by the kernel (ADR 0012). DECIDED (ADR 0014).
+- **Services:** `serviced` runs the programs described in `/etc/service.d`; `service` starts, stops, enables and disables them. DECIDED (ADR 0020).
 - **Shell:** a POSIX-subset `sh` with line editing, history, completion, `$PATH`, control flow, functions, `$(...)`, globbing (ADR 0014; `docs/USERGUIDE.md`). Pure logic in `crates/shlang` and `crates/lineedit`.
 - **Programs:** every program and program library is its own cargo package under `programs/` (`std/`, `nostd/`); the build discovers them and installs their binaries in `/bin` and shared libraries in `/lib` (ADR 0016, `programs/README.md`). DECIDED.
 - **Terminal UIs:** `ruit` (`programs/std/lib/ruit`) is the TUI library (layout, styles, a diffing cell buffer, widgets, a `Backend` trait); `rano` is the editor built on it, with a per-language highlighter (ADR 0017). DECIDED.

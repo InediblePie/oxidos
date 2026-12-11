@@ -1,0 +1,8 @@
+[package]
+name = "dhcpcd"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dhcp.workspace = true
+utils.workspace = true

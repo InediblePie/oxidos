@@ -87,6 +87,8 @@ name: `more` is `less`, `nano` is `edit`, `sudo` and `passwd` are `su`).
 | Text | `cat [-n]` `less`/`more` `head [-n N]` `tail [-n N] [-f]` `grep [-ivncrlqFE]` `sort [-rnufk -t]` `uniq [-cdu]` `cut -f/-c [-d]` `tr [-d]` `wc [-lwc]` `tee [-a]` `edit` (`nano`) `echo [-ne]` `printf` `seq` `yes` `xargs [-n]` |
 | System | `ps` `kill [-SIGNAL] PID` (`kill -l`) `free [-h]` `uptime` `uname [-a]` `hostname [NAME]` `date [+%s]` `sleep` `env` `which` `sync` `poweroff` `reboot` `clear` `reset` `stty` |
 | Users | `id` `whoami` `groups` `login` `su [-] [USER] [-c CMD]` `sudo [-u USER] CMD` (`-s`, `-i`, `-k`) `passwd [USER]` `useradd` `userdel [-r]` `usermod` `groupadd` `groupdel` |
+| Network | `ping` `nc` |
+| Services | `service` |
 | Development | `rustc`, `cargo` (installed systems and installer sticks), `rld` (the linker) |
 | Installer stick | `install` |
 
@@ -132,6 +134,44 @@ anything. `/tmp` and `/var/tmp` are sticky (you can only delete your own files t
 program file with the set-user-id bit (`chmod u+s`) runs as its owner; `su` is such a program.
 Not yet: supplementary groups for file access (only your primary group counts; `wheel` only
 matters to `sudo`), umask (new files are `rw-r--r--`).
+
+## Network and services
+
+With a cable in a supported Intel Ethernet port the address is set up at boot (DHCP). `cat
+/sys/net` shows the link and the address.
+
+```sh
+ping -c 4 example.com          # -c count, -i seconds between, -W wait, -s bytes, -t TTL
+nc example.com 80              # TCP: joins the terminal to the connection
+nc -l 5000                     # wait for one connection on port 5000
+nc -u -l 5000                  # the same with UDP; -w SECONDS stops after silence
+```
+
+Names are looked up in `/etc/hosts`, then at the servers in `/etc/resolv.conf` (written when
+the address arrives). IPv4 only. Only root may listen on ports below 1024, and there is no
+firewall: what listens can be reached from the network.
+
+Background programs such as the DHCP client are *services*:
+
+```sh
+service list                   # state, and whether each starts at boot
+service status dhcp            # with the end of its log
+sudo service restart dhcp      # also: start, stop
+sudo service disable dhcp      # from the next boot; enable turns it on again
+```
+
+To add one, write `/etc/service.d/NAME.service` and `sudo service start NAME` (and `enable` it
+to have it at boot):
+
+```
+description = My server
+exec = /usr/local/bin/myserver --port 8080
+restart = on-failure           # no (default), on-failure or always
+```
+
+The program must stay in the foreground. It runs as root; its output is in
+`/var/log/NAME.log`, and the manager's own messages are in `/var/log/serviced.log`. A service
+that keeps failing is retried a few times and then left alone.
 
 ## The terminal
 

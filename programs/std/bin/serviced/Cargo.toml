@@ -1,0 +1,8 @@
+[package]
+name = "serviced"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+svc.workspace = true
+utils.workspace = true

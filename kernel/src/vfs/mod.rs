@@ -252,6 +252,10 @@ pub trait FileOps: Send + Sync {
     fn set_winsize(&self, _w: &abi::WinSize) -> Result<()> {
         Err(Errno::NotTty)
     }
+    /// The socket behind this open file, for the socket calls.
+    fn socket(&self) -> Option<&crate::net::SocketFile> {
+        None
+    }
 }
 
 /// Woken whenever a pollable object (pipe, terminal) changes state; `poll` sleeps on it.
@@ -932,7 +936,8 @@ impl HandleTable {
 /// virtio disk counts too: the emulator's development disk). It is mounted at `/` and holds the
 /// whole system (`/bin`, `/lib`, `/etc`, `/boot`, `/usr`, `/home`, ...). `/dev`, `/sys` and a
 /// fresh tmpfs at `/tmp` are mounted on top. Every other disk is offered raw as `/dev/diskN`
-/// (root only), for the installer.
+/// (root only), for the installer. A second tmpfs at `/run` holds what is only true until the
+/// next boot (ADR 0020).
 ///
 /// Without a usable root volume (none found, no `/bin/init` on it, or the `root=ram` flag) the
 /// system runs from RAM: the root is a tmpfs filled from the initramfs, and a root volume that
@@ -1001,7 +1006,7 @@ pub fn init(disks: alloc::vec::Vec<crate::storage::AnyDisk>) {
         None => ram_root(),
     }
     let top = resolve_components(Cred::ROOT, &[]).expect("root");
-    let mut points: Vec<&str> = alloc::vec!["dev", "sys", "tmp"];
+    let mut points: Vec<&str> = alloc::vec!["dev", "sys", "tmp", "run"];
     if spare.is_some() {
         points.push("mnt");
     }
@@ -1017,14 +1022,15 @@ pub fn init(disks: alloc::vec::Vec<crate::storage::AnyDisk>) {
     let tmp = tmpfs::TmpFs::new();
     tmp.root().set_attr(Some(0o1777), None, None).unwrap(); // world-writable, sticky scratch space
     mount("/tmp", tmp).expect("mount /tmp");
+    mount("/run", tmpfs::TmpFs::new()).expect("mount /run"); // state of running services; root's
     mount("/dev", devfs::DevFs::new(raw_nodes)).expect("mount /dev");
     if let Some(fs) = spare {
         mount("/mnt", fs).expect("mount /mnt");
     }
     if on_disk {
-        info!("vfs: root filesystem on disk; /dev, /sys, /tmp mounted");
+        info!("vfs: root filesystem on disk; /dev, /sys, /tmp, /run mounted");
     } else {
-        info!("vfs: running from RAM (root tmpfs from the initramfs); /dev, /sys, /tmp mounted");
+        info!("vfs: running from RAM (root tmpfs from the initramfs); /dev, /sys, /tmp, /run mounted");
     }
 }
 

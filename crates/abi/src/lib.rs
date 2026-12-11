@@ -7,7 +7,9 @@
 /// v3 (M15) grew `Stat` again (timestamps), added `FileKind::Symlink`, `Errno::Loop` and the
 /// `SYMLINK`..`LSTAT` calls. Otherwise additions only add new syscall numbers; existing ones
 /// never change.
-pub const ABI_VERSION: u32 = 10;
+pub const ABI_VERSION: u32 = 11;
+// v11 (ADR 0019) added sockets (`SOCKET`..`GETSOCKOPT`), the network interface calls
+// (`NETIF_INFO`, `NETIF_CONFIG`), `FileKind::Socket` and the socket error numbers.
 // v10 (ADR 0014) added terminal modes and sizes (`TCGETATTR`..`TCSETWINSIZE`, `Termios`,
 // `WinSize`), real and effective ids (`GETEUID`, `GETEGID`; set-user-id programs), and
 // `/sys/procs` grew a UID column. Existing calls are unchanged except that `SIGNAL`/`KILL` now
@@ -194,7 +196,36 @@ pub mod sys {
     pub const GETEUID: u64 = 88;
     /// `getegid()`.
     pub const GETEGID: u64 = 89;
-    pub const COUNT: u64 = 90;
+    /// `socket(type, flags)`: a new handle; `abi::sock::{STREAM, DGRAM, PING}`, flags
+    /// `open::NONBLOCK` and `sock::CLOEXEC`. ABI v11.
+    pub const SOCKET: u64 = 90;
+    /// `bind(handle, *const SockAddr)`.
+    pub const BIND: u64 = 91;
+    /// `connect(handle, *const SockAddr)`: TCP connects (blocking, or `InProgress`); for UDP and
+    /// ping sockets it sets the default destination and filters what is received.
+    pub const CONNECT: u64 = 92;
+    /// `listen(handle, backlog)`.
+    pub const LISTEN: u64 = 93;
+    /// `accept(handle, *mut SockAddr or 0, flags)` -> a connected socket's handle.
+    pub const ACCEPT: u64 = 94;
+    /// `sendto(handle, buf, len, *const SockAddr or 0, flags)` -> bytes sent.
+    pub const SENDTO: u64 = 95;
+    /// `recvfrom(handle, buf, len, *mut SockAddr or 0, flags)` -> bytes received (`sock::MSG_*`).
+    pub const RECVFROM: u64 = 96;
+    /// `shutdown(handle, how)`: `sock::SHUT_*`.
+    pub const SHUTDOWN: u64 = 97;
+    /// `sockname(handle, which, *mut SockAddr)`: `sock::NAME_LOCAL` or `NAME_PEER`.
+    pub const SOCKNAME: u64 = 98;
+    /// `setsockopt(handle, option, value)` (`sock::OPT_*`).
+    pub const SETSOCKOPT: u64 = 99;
+    /// `getsockopt(handle, option)` -> value. `OPT_ERROR` returns and clears the pending error.
+    pub const GETSOCKOPT: u64 = 100;
+    /// `netif_info(*mut NetInfo)`: the wired interface.
+    pub const NETIF_INFO: u64 = 101;
+    /// `netif_config(*const NetConfig)`: set or remove the interface's address and default
+    /// route (root only; what the DHCP client does).
+    pub const NETIF_CONFIG: u64 = 102;
+    pub const COUNT: u64 = 103;
 }
 
 /// Error numbers. Syscalls return `-(errno as i64)` on failure.
@@ -231,6 +262,23 @@ pub enum Errno {
     NotTty = 25,
     NoExec = 8,
     TimedOut = 110,
+    /// The handle is not a socket.
+    NotSock = 88,
+    /// A datagram larger than the interface can send, or a destination is missing.
+    DestAddrReq = 89,
+    MsgSize = 90,
+    OpNotSupp = 95,
+    AddrInUse = 98,
+    AddrNotAvail = 99,
+    NetUnreach = 101,
+    ConnAborted = 103,
+    ConnReset = 104,
+    IsConn = 106,
+    NotConn = 107,
+    ConnRefused = 111,
+    HostUnreach = 113,
+    Already = 114,
+    InProgress = 115,
 }
 
 impl Errno {
@@ -268,6 +316,21 @@ impl Errno {
             40 => Loop,
             25 => NotTty,
             110 => TimedOut,
+            88 => NotSock,
+            89 => DestAddrReq,
+            90 => MsgSize,
+            95 => OpNotSupp,
+            98 => AddrInUse,
+            99 => AddrNotAvail,
+            101 => NetUnreach,
+            103 => ConnAborted,
+            104 => ConnReset,
+            106 => IsConn,
+            107 => NotConn,
+            111 => ConnRefused,
+            113 => HostUnreach,
+            114 => Already,
+            115 => InProgress,
             _ => return None,
         })
     }
@@ -302,6 +365,21 @@ impl Errno {
             Loop => "too many levels of symbolic links",
             NotTty => "not a terminal",
             TimedOut => "timed out",
+            NotSock => "not a socket",
+            DestAddrReq => "destination address required",
+            MsgSize => "message too long",
+            OpNotSupp => "operation not supported",
+            AddrInUse => "address in use",
+            AddrNotAvail => "address not available",
+            NetUnreach => "network is unreachable",
+            ConnAborted => "connection aborted",
+            ConnReset => "connection reset by peer",
+            IsConn => "already connected",
+            NotConn => "not connected",
+            ConnRefused => "connection refused",
+            HostUnreach => "no route to host",
+            Already => "operation already in progress",
+            InProgress => "operation in progress",
         }
     }
 }
@@ -619,6 +697,84 @@ pub mod spawn2 {
     pub const INHERIT: u32 = 4;
 }
 
+/// An IPv4 socket address.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SockAddr {
+    /// Address bytes in network order (`[127, 0, 0, 1]`); all zero = any address.
+    pub addr: [u8; 4],
+    /// Port in host order; 0 = pick one. Ping sockets use it for the echo sequence number.
+    pub port: u16,
+    /// `sock::AF_INET`.
+    pub family: u16,
+}
+
+/// Sockets (ADR 0019).
+pub mod sock {
+    pub const AF_INET: u16 = 2;
+    /// A TCP socket.
+    pub const STREAM: u64 = 1;
+    /// A UDP socket.
+    pub const DGRAM: u64 = 2;
+    /// An ICMP echo socket: `sendto` sends one echo request carrying the buffer as its data, with
+    /// the destination's `port` as the sequence number; `recvfrom` returns the data of a reply and
+    /// its sequence number.
+    pub const PING: u64 = 3;
+    /// `socket`/`accept` flag: the handle is closed in children and by `exec`.
+    pub const CLOEXEC: u32 = 1 << 31;
+    /// `recvfrom` flags.
+    pub const MSG_PEEK: u64 = 1;
+    /// `sendto`/`recvfrom`: fail with `Again` instead of waiting, for this call only.
+    pub const MSG_DONTWAIT: u64 = 2;
+    pub const SHUT_RD: u64 = 0;
+    pub const SHUT_WR: u64 = 1;
+    pub const SHUT_RDWR: u64 = 2;
+    pub const NAME_LOCAL: u64 = 0;
+    pub const NAME_PEER: u64 = 1;
+    /// Receive and send timeouts in milliseconds (0 = wait for ever).
+    pub const OPT_RCVTIMEO_MS: u64 = 1;
+    pub const OPT_SNDTIMEO_MS: u64 = 2;
+    /// IP time-to-live (1 to 255).
+    pub const OPT_TTL: u64 = 3;
+    /// TCP: send small segments at once (no Nagle).
+    pub const OPT_NODELAY: u64 = 4;
+    /// UDP: allow sending to the broadcast address.
+    pub const OPT_BROADCAST: u64 = 5;
+    /// Read only: the pending error of a socket (a failed non-blocking `connect`), as a positive
+    /// errno or 0.
+    pub const OPT_ERROR: u64 = 6;
+    /// Largest datagram payload `sendto` accepts on a UDP or ping socket (no fragmentation).
+    pub const MAX_DATAGRAM: usize = 1472;
+}
+
+/// The wired network interface (`netif_info`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetInfo {
+    /// 1 if the machine has a supported Ethernet controller.
+    pub present: u32,
+    /// Link speed in Mbit/s; 0 = no link.
+    pub link_mbps: u32,
+    pub mac: [u8; 6],
+    /// Prefix length of `addr`.
+    pub prefix: u8,
+    pub _pad: u8,
+    /// Configured IPv4 address and default gateway (all zero = none).
+    pub addr: [u8; 4],
+    pub gateway: [u8; 4],
+}
+
+/// `netif_config`: the whole configuration; an all-zero `addr` removes it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NetConfig {
+    pub addr: [u8; 4],
+    /// All zero = no default route.
+    pub gateway: [u8; 4],
+    pub prefix: u8,
+    pub _pad: [u8; 3],
+}
+
 /// `seek` origins.
 pub mod whence {
     pub const SET: u32 = 0;
@@ -654,6 +810,8 @@ pub enum FileKind {
     Tty = 5,
     /// A symbolic link (only reported when the final component is not followed: `lstat`, `readdir`).
     Symlink = 6,
+    /// A network socket.
+    Socket = 7,
 }
 
 impl FileKind {
@@ -665,6 +823,7 @@ impl FileKind {
             4 => FileKind::Pipe,
             5 => FileKind::Tty,
             6 => FileKind::Symlink,
+            7 => FileKind::Socket,
             _ => return None,
         })
     }

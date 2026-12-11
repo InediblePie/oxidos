@@ -1,0 +1,4 @@
+# The wired network's address, by DHCP (ADR 0020).
+description = DHCP client for the wired network
+exec = /bin/dhcpcd
+restart = on-failure

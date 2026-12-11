@@ -465,3 +465,26 @@ pub fn clip_line(s: &str, skip: usize, width: usize, tab: usize) -> String {
     }
     out
 }
+
+// ---- signals --------------------------------------------------------------------------------
+
+static SIGNALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn note_signal(_: i32, _: *const std::os::rustos::signal::SigInfo, _: *mut std::os::rustos::signal::SigContext) {
+    SIGNALLED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Note the signals instead of dying of them; [`signalled`] tells whether one has arrived. A
+/// blocking call they interrupt fails with `ErrorKind::Interrupted`.
+pub fn catch_signals(signals: &[u32]) {
+    use std::os::rustos::signal::{SigAction, sigaction};
+    let act = SigAction { handler: note_signal as *const () as u64, ..Default::default() };
+    for &s in signals {
+        // SAFETY: the handler only stores to an atomic.
+        let _ = unsafe { sigaction(s, Some(&act), None) };
+    }
+}
+
+pub fn signalled() -> bool {
+    SIGNALLED.load(std::sync::atomic::Ordering::SeqCst)
+}

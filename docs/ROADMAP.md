@@ -194,11 +194,16 @@ Plan and dependency survey: ADR 0009 (stages 18a-e). Suggested order: 18a on-tar
 - [x] `smoltcp` integration; DHCP and ICMP echo; status in `/sys/net`
 
 **Next up** (agreed 2026-12-11):
-- [ ] Sockets: UDP and TCP as handles over `smoltcp`, usable with `poll` (an ADR and new syscalls,
-  from number 90), DNS, and `std::net` in the std port. Changing `crates/abi` or `std-port` means
-  rerunning `tools/rustc/build.sh` and `build-cargo.sh` before a toolchain image can be built.
-- [ ] `ping` and a simple `nc`, then a `curl`-like tool (`programs/std/bin`; `net::ping` in the
-  kernel is only for the boot-time tests)
+- [x] Sockets: UDP, TCP and ICMP echo as handles over `smoltcp`, usable with `poll`; loopback;
+  DNS and `std::net` in the std port (ABI v11, calls 90-102, ADR 0019). rustc and cargo for
+  rust_os must be rebuilt before a toolchain image can be built.
+- [x] `ping` and a simple `nc`
+- [x] A service manager (`serviced`, `service start|stop|restart|enable|disable`, ADR 0020) with
+  DHCP as its first service (`/bin/dhcpcd`)
+- [x] DHCP service, DNS and `ping` (local machines and the internet) confirmed on the I219
+  (Latitude 7490); TCP has only run in QEMU
+- [ ] A `curl`-like tool (`programs/std/bin`)
+- [ ] Socket functions in the C library (`programs/runtime/rlibc`)
 - [ ] Gigabit on the I219: it links at 100 since the driver began resetting the PHY. Likely fix,
   untried: reapply the low-power-link-up and gigabit-disable bits afterwards (Linux
   `e1000_oem_bits_config_ich8lan`) and restart auto-negotiation. Only testable on the laptop.

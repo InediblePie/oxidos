@@ -102,6 +102,25 @@ impl AsRawHandle for crate::io::PipeWriter {
     }
 }
 
+#[stable(feature = "rustos_ext", since = "1.100.0")]
+impl AsRawHandle for crate::net::TcpStream {
+    fn as_raw_handle(&self) -> u32 {
+        self.as_inner().handle().raw()
+    }
+}
+#[stable(feature = "rustos_ext", since = "1.100.0")]
+impl AsRawHandle for crate::net::TcpListener {
+    fn as_raw_handle(&self) -> u32 {
+        self.as_inner().handle().raw()
+    }
+}
+#[stable(feature = "rustos_ext", since = "1.100.0")]
+impl AsRawHandle for crate::net::UdpSocket {
+    fn as_raw_handle(&self) -> u32 {
+        self.as_inner().handle().raw()
+    }
+}
+
 /// Wait until one of `fds` is ready (or `timeout_ms` passes; negative = forever, 0 = just look).
 /// Returns how many entries have non-zero `revents`.
 #[stable(feature = "rustos_ext", since = "1.100.0")]
@@ -114,7 +133,7 @@ fn fcntl(h: &impl AsRawHandle, cmd: u64, arg: u64) -> io::Result<u64> {
 }
 
 /// Make reads and writes on the handle fail with `WouldBlock` instead of waiting
-/// (pipes, terminals, pseudo-terminals).
+/// (pipes, terminals, pseudo-terminals, sockets).
 #[stable(feature = "rustos_ext", since = "1.100.0")]
 pub fn set_nonblocking(h: &impl AsRawHandle, on: bool) -> io::Result<()> {
     let flags = fcntl(h, abi::fcntl::GETFL, 0)? as u32;

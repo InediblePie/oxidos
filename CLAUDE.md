@@ -248,6 +248,15 @@ Use the background mode so a session can inspect the VM without blocking:
 - Determinism: `SOURCE_DATE_EPOCH` drives rfstool times and GPT GUIDs; `tools/repro/rustc-wrapper` (`RUSTC_WRAPPER`, `RUSTOS_REMAP_ROOT`) remaps paths; C/C++ builds use `-ffile-prefix-map`. Keep new writers clock- and path-free.
 
 ## Networking (ADR 0018)
-- `kernel/src/net/mod.rs`: `smoltcp` (Ethernet, IPv4, ICMP, DHCP), one `net` task polling every tick, `STACK` is a sleeping mutex, status in `/sys/net` (includes NIC registers); `nonet` on the command line disables it. No sockets for userland yet (next: handles, `std::net`).
+- `kernel/src/net/mod.rs`: `smoltcp` (Ethernet, IPv4, ICMP, DHCP), one `net` task polling every tick, `STACK` is a sleeping mutex, status in `/sys/net` (includes NIC registers); `nonet` on the command line leaves the controller alone (loopback still works).
 - `kernel/src/net/e1000e.rs`: polled Intel e1000e (QEMU 82574L) and PCH I217/I218/I219. PCH quirks follow Linux's `e1000e` (MAC+PHY reset, link-up workarounds; `nophyreset` skips the PHY reset). QEMU exercises none of the PCH paths; the I219 works on the Latitude 7490, so test changes to them there. On it, nothing was transmitted until TCTL kept its reset bits (MULR) and PBA was set to 26 (which of the two mattered was not isolated). Real-hardware path (I219) is untested until the Latitude 7490 confirms it.
 - xtask's QEMU has `-nic user,model=e1000e` (gateway 10.0.2.2); the selftest needs a DHCP lease and 200 pings, hwtest has two `net:` lines (skip without a cable).
+
+## Sockets and services (ADR 0019, 0020, ABI v11)
+- `kernel/src/net/{socket,syscalls}.rs`: a socket is a `FileOps` holding an id and readiness bits; protocol state is in `socket::Table` under `STACK`. `Drop` only queues the id (it may run under a spin lock). `poll` reads the atomic only. `phy.rs` adds loopback (`127.0.0.1` and the own address) to the one `smoltcp` interface.
+- Gotcha: `smoltcp`'s TCP timeout also aborts idle connections, so it is set only while connecting, half-open or with unacknowledged data (`refresh_sockets`).
+- Userland: `std::net` (`std-port/sys/net/connection/rustos.rs`, hunk in `patches/rust-std`), `std::os::rustos::net` (`PingSocket`, `interface`, `configure`). `crates/dns` is copied into std (keep its `mod tests` marker), `crates/dhcp` is the DHCP client's state machine.
+- The kernel has no DHCP client: `/bin/dhcpcd` sets the address (`netif_config`) and writes `/etc/resolv.conf`.
+- Services: `init` starts `/bin/serviced`; units in `/etc/service.d/*.service`, boot list `enabled` (kept by the dev-disk refresh), runtime state in `/run/service` (tmpfs `/run`). Logic in `crates/svc`.
+- Tests: `userstd/stdtest/src/net.rs` (TCP, UDP, names, ping, services; must run before the section that drops root), the `net:` selftest and hwtest lines run `dhcpcd --once`. Host: `cargo test -p dns -p dhcp -p svc`. By hand: `ping 10.0.2.2` in `cargo xtask run` (QEMU's gateway is also the host for `nc`).
+

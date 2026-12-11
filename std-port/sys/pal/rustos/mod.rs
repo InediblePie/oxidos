@@ -1,9 +1,11 @@
 //! Platform layer for rustos: raw syscalls, process entry, TLS setup.
-//! `abi.rs` is generated from `crates/abi/src/lib.rs` by `cargo xtask std-setup`.
+//! `abi.rs`, `dns.rs` and `dynlink.rs` are generated from the crates of the same name by
+//! `cargo xtask std-setup`.
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(dead_code)]
 
 pub mod abi;
+pub mod dns;
 pub mod dynlink;
 pub mod call;
 pub mod handle;
