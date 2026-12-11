@@ -190,12 +190,24 @@ Plan and dependency survey: ADR 0009 (stages 18a-e). Suggested order: 18a on-tar
 
 ## M19 - Networking (stretch, after self-hosting)
 - [x] Intel e1000e driver, QEMU's 82574L (ADR 0018; virtio-net dropped)
-- [x] The same driver confirmed on real hardware (I219, Latitude 7490; links at 100 Mbit/s, see HARDWARE.md)
+- [x] The same driver confirmed on real hardware (I219-LM, Latitude 7490)
+- [x] `smoltcp` integration; DHCP and ICMP echo; status in `/sys/net`
+
+**Next up** (agreed 2026-12-11):
+- [ ] Sockets: UDP and TCP as handles over `smoltcp`, usable with `poll` (an ADR and new syscalls,
+  from number 90), DNS, and `std::net` in the std port. Changing `crates/abi` or `std-port` means
+  rerunning `tools/rustc/build.sh` and `build-cargo.sh` before a toolchain image can be built.
+- [ ] `ping` and a simple `nc`, then a `curl`-like tool (`programs/std/bin`; `net::ping` in the
+  kernel is only for the boot-time tests)
+- [ ] Gigabit on the I219: it links at 100 since the driver began resetting the PHY. Likely fix,
+  untried: reapply the low-power-link-up and gigabit-disable bits afterwards (Linux
+  `e1000_oem_bits_config_ich8lan`) and restart auto-negotiation. Only testable on the laptop.
+  Afterwards, decide whether the transmit-diagnosis setups in `kernel/src/net/e1000e.rs` stay.
+
+Later:
 - [ ] Other NICs: USB CDC-ECM/ASIX/Realtek via xHCI, Realtek r8169; MSI instead of polling
-- [x] `smoltcp` integration; DHCP and ICMP echo
-- [ ] UDP, TCP, DNS
-- [ ] Socket handles, `std::net`, `ping`, simple `nc`/`curl`-like tools
 - [ ] TLS client (rustls) so `cargo` can fetch crates; then drop the vendored-deps requirement of M18
+  (restores the `RUSTOS-STUB` network crates, docs/SELFHOST.md 18e)
 - [ ] Wi-Fi is out of scope (firmware blobs); see `docs/HARDWARE.md`
 
 ## M20 - Polish and stretch ideas
