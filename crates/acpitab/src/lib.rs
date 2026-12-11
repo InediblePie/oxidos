@@ -174,7 +174,42 @@ fn bcd(v: u8) -> u8 {
     (v & 0x0F) + (v >> 4) * 10
 }
 
+fn to_bcd(v: u8) -> u8 {
+    (v / 10) << 4 | (v % 10)
+}
+
 impl RtcRaw {
+    /// The registers that hold Unix time `secs` (UTC), in the format `reg_b` says the chip uses
+    /// (binary or BCD, 24 or 12 hours). `has_century` is whether the FADT names a century
+    /// register. `None` for a year the chip cannot hold (before 1970 or after 2099 without one).
+    pub fn from_unix(secs: i64, reg_b: u8, has_century: bool) -> Option<RtcRaw> {
+        let (y, m, d) = civil_from_days(secs.div_euclid(86400));
+        if y < 1970 || (!has_century && y > 2099) || y > 9999 {
+            return None;
+        }
+        let t = secs.rem_euclid(86400);
+        let (hour, min, sec) = ((t / 3600) as u8, (t / 60 % 60) as u8, (t % 60) as u8);
+        let binary = reg_b & 4 != 0;
+        let enc = |v: u8| if binary { v } else { to_bcd(v) };
+        let (hour_reg, pm) = if reg_b & 2 != 0 {
+            (enc(hour), false)
+        } else {
+            // 12-hour clock: hours 1-12 and a PM flag in bit 7.
+            let h12 = if hour % 12 == 0 { 12 } else { hour % 12 };
+            (enc(h12), hour >= 12)
+        };
+        Some(RtcRaw {
+            sec: enc(sec),
+            min: enc(min),
+            hour: hour_reg | if pm { 0x80 } else { 0 },
+            day: enc(d as u8),
+            month: enc(m as u8),
+            year: enc((y % 100) as u8),
+            century: if has_century { enc((y / 100) as u8) } else { 0 },
+            reg_b,
+        })
+    }
+
     /// Unix time in seconds (the RTC is assumed to run in UTC), or `None` if the fields are
     /// out of range (e.g. a dead CMOS battery giving zeros).
     pub fn to_unix(&self) -> Option<i64> {
@@ -232,6 +267,35 @@ mod tests {
         // 12:00 AM is hour 0
         let r = RtcRaw { hour: 12, ..r };
         assert_eq!(r.to_unix(), Some(days_from_civil(2025, 1, 1) * 86400 + 0 * 3600 + 5 * 60 + 9));
+    }
+
+    #[test]
+    fn rtc_encode_roundtrips_in_every_format() {
+        for secs in [0, 86399, 951_782_400, 1_797_000_000, 1_735_689_599, 4_102_444_799] {
+            for reg_b in [2u8, 4 | 2, 0, 4] {
+                for century in [true, false] {
+                    let r = RtcRaw::from_unix(secs, reg_b, century);
+                    if !century && secs > 4_070_908_799 {
+                        assert!(r.is_none() || r.unwrap().to_unix().is_some());
+                        continue;
+                    }
+                    let r = r.unwrap();
+                    // Without a century register the decoder assumes 20xx.
+                    let want = if !century && secs < 946_684_800 { None } else { Some(secs) };
+                    if want.is_some() {
+                        assert_eq!(r.to_unix(), want, "secs {secs} reg_b {reg_b} century {century}");
+                    }
+                }
+            }
+        }
+        // BCD 24-hour layout, spelled out: 2024-06-15 12:34:56.
+        let r = RtcRaw::from_unix(days_from_civil(2024, 6, 15) * 86400 + 12 * 3600 + 34 * 60 + 56, 2, true).unwrap();
+        assert_eq!((r.sec, r.min, r.hour, r.day, r.month, r.year, r.century), (0x56, 0x34, 0x12, 0x15, 0x06, 0x24, 0x20));
+        // 12-hour layout: 00:05 is 12:05 AM, 12:00 is 12 PM, 23:05 is 11:05 PM (bit 7).
+        let at = |h: i64, m: i64| RtcRaw::from_unix(days_from_civil(2025, 1, 1) * 86400 + h * 3600 + m * 60, 4, false).unwrap().hour;
+        assert_eq!((at(0, 5), at(12, 0), at(23, 5), at(1, 0)), (12, 0x80 | 12, 0x80 | 11, 1));
+        assert!(RtcRaw::from_unix(-1, 2, true).is_none());
+        assert!(RtcRaw::from_unix(4_200_000_000, 2, false).is_none());
     }
 
     #[test]

@@ -24,6 +24,7 @@ mod net;
 mod pci;
 mod percpu;
 mod pmm;
+mod entropy;
 mod rtc;
 mod power;
 mod oom;
@@ -130,6 +131,7 @@ extern "C" fn _start() -> ! {
     cpuinfo::init();
     info!("cpu state: {}", cpustate::report());
     rtc::init();
+    entropy::init();
     sched::init();
     syscall::init();
     smp::init();

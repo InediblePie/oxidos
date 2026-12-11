@@ -278,7 +278,8 @@ fn curl() {
         let (code, _, err) = curl(args, path);
         assert_eq!(code, status, "curl {args:?} {path}: {err}");
     }
-    for (url, status) in [("https://localhost/", 1), ("http://localhost:1/", 7), ("http://a b/", 3)] {
+    // https is supported since ADR 0022 (a refused connection, not an unknown protocol); other schemes are not.
+    for (url, status) in [("ftp://localhost/", 1), ("https://localhost:1/", 7), ("http://localhost:1/", 7), ("http://a b/", 3)] {
         let (code, text) = run(&["/bin/curl", url]);
         assert_eq!(code, status, "curl {url}: {text}");
     }

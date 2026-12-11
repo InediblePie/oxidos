@@ -1,0 +1,5 @@
+# Remote logins over SSH (ADR 0022, docs/REMOTE.md): encrypted, host key in /etc/ssh. Password
+# logins only so far; accounts without a password are refused.
+description = SSH remote login
+exec = /bin/sshd
+restart = on-failure

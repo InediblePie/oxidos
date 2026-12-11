@@ -141,6 +141,29 @@ pub fn random_bytes(n: usize) -> Vec<u8> {
     b
 }
 
+/// Where the generator's seed is kept between boots (`init` loads it, ADR 0022). Mode 0600
+/// inside a 0700 directory: whoever reads it knows part of the next boot's seed.
+pub const RANDOM_SEED: &str = "/var/lib/random-seed";
+
+/// Write a fresh seed for the next boot (called before shutdown; `init` also writes one at every
+/// boot, so a crash never leaves a seed that was already used). Errors are ignored: a machine
+/// that cannot write it still starts, just without that source.
+pub fn save_random_seed() {
+    let _ = std::fs::create_dir_all("/var/lib");
+    let _ = std::os::rustos::fs::chmod("/var/lib", 0o700);
+    let tmp = format!("{RANDOM_SEED}.new");
+    let write = || -> io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(&random_bytes(64))?;
+        f.sync_all()?;
+        std::os::rustos::fs::chmod(&tmp, 0o600)?;
+        std::fs::rename(&tmp, RANDOM_SEED)
+    };
+    if write().is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
 /// A new shadow hash for `password`.
 pub fn new_hash(password: &str) -> String {
     accounts::hash_password(password, &random_bytes(16), accounts::DEFAULT_ITERATIONS)

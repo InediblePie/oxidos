@@ -126,6 +126,7 @@ pub fn init() -> Result<(), &'static str> {
     crate::idt::register(KEYBOARD_VECTOR, |_| {
         // SAFETY: PS/2 data port; reading acknowledges the byte.
         let code = unsafe { crate::arch::inb(0x60) };
+        crate::entropy::add_event(u64::from(code));
         handle_scancode(code);
     });
     crate::apic::flush_ps2();

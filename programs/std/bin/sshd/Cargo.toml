@@ -1,0 +1,9 @@
+[package]
+name = "sshd"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+accounts.workspace = true
+ssh.workspace = true
+utils.workspace = true

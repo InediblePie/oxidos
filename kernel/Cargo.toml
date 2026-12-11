@@ -11,6 +11,7 @@ bench = false
 [dependencies]
 abi = { version = "0.1.0", path = "../crates/abi" }
 blockcache = { version = "0.1.0", path = "../crates/blockcache" }
+csprng = { version = "0.1.0", path = "../crates/csprng" }
 elf = { version = "0.1.0", path = "../crates/elf" }
 gpt = { version = "0.1.0", path = "../crates/gpt" }
 font8x8 = { version = "0.3.1", default-features = false }

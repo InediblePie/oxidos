@@ -221,9 +221,49 @@ Plan and dependency survey: ADR 0009 (stages 18a-e). Suggested order: 18a on-tar
 
 Later:
 - [ ] Other NICs: USB CDC-ECM/ASIX/Realtek via xHCI, Realtek r8169; MSI instead of polling
-- [ ] TLS client (rustls) so `cargo` can fetch crates; then drop the vendored-deps requirement of M18
-  (restores the `RUSTOS-STUB` network crates, docs/SELFHOST.md 18e)
+- [ ] `cargo` fetching crates (needs the TLS stack below, ADR 0022 section 5); then drop the
+  vendored-deps requirement of M18 (restores the `RUSTOS-STUB` network crates, docs/SELFHOST.md 18e)
 - [ ] Wi-Fi is out of scope (firmware blobs); see `docs/HARDWARE.md`
+
+## M19b - Cryptography, TLS and SSH (ADR 0022)
+Why: everything on the network is plain text (HTTP, Telnet passwords), and the only random source
+is not secure. Order matters: each step needs the one before.
+
+1. **Secure randomness**
+   - [x] `kernel/src/entropy.rs`: ChaCha20 CSPRNG with fast key erasure, seeded from `RDSEED` /
+     `RDRAND`, TSC jitter, the RTC and a saved seed; reseeded from interrupt/IO timing
+   - [x] `/dev/random` = `/dev/urandom` (never blocks, seeded before user mode); write = mix in
+     (root); `/sys/random` (sources used, bytes served, reseeds); boot log names the sources
+   - [x] Seed file `/var/lib/random-seed` (0600) loaded by `init`, rewritten at boot and by `poweroff`
+   - [x] Kernel self-test (distinct, non-zero, mixed output; the statistics are only a smoke
+     test) and host tests for the generator (`crates/csprng`, known-answer ChaCha20 vectors)
+   - [x] ASLR, TCP ports and smoltcp use the generator too
+2. **Network time**
+   - [x] `/dev/clock` (root; no ABI change): `rtc.rs` keeps an offset; `/sys/clock` shows the source
+   - [x] `crates/sntp` (packet, offset/delay, sanity checks; host tests) and `/bin/sntp [-s] [-f] [SERVER]`
+   - [x] `sntp.service` (enabled): once after DHCP, then hourly
+   - [ ] Investigate the unexplained RTC hwtest failure on the Latitude (`grep -E 'rtc|clock'
+     /var/log/hwtest-report.txt` when it recurs)
+3. **TLS client**
+   - [x] rustls + `rustls-rustcrypto` + `webpki-roots` vendored; `third_party/` patches
+     (`rustls-webpki`, `getrandom`)
+   - [x] `programs/std/lib/tls`: client over any `Read + Write`, CA roots (compiled-in +
+     `/etc/ssl/certs/*.pem`), clear errors for a wrong clock
+   - [x] `curl https://` (`-k`, `--cacert`, `-v` shows protocol and cipher)
+   - [x] QEMU test (`cargo xtask tls-test`): a TLS server on the host (generated CA and certificate), reached through
+     `10.0.2.2`; checks a good chain, a wrong host name, an expired certificate, an untrusted CA
+   - [ ] On the laptop: a real HTTPS site (chain to a Mozilla root)
+   - [ ] Not done on purpose: revocation (OCSP/CRL), client certificates, session resumption tuning
+4. **SSH**
+   - [x] `programs/std/lib/ssh` (sans-IO server): packets, `curve25519-sha256`, `ssh-ed25519`, `chacha20-poly1305@openssh.com`,
+     password auth; host tests with fixed vectors and a loopback client/server test
+   - [x] `sshd` (service `ssh`, host key generated on first start) in front of `login -f`; `cargo xtask ssh-test` with host OpenSSH (commands, pty, exit status, 1 MB both ways, wrong passwords)
+   - [ ] `ssh` client; `tools/telnet/rtel.py` gets an SSH transport; telnet stays off by default
+   - [ ] Public-key auth (`~/.ssh/authorized_keys`), `scp`-style push
+5. **Cargo and the C libraries**
+   - [ ] Choose route (libcurl over `rustls-ffi`, or a Rust HTTP client in cargo), see ADR 0022
+   - [ ] `cargo fetch`/`cargo build` of a crate with a registry dependency on the machine
+   - [ ] Remove the `RUSTOS-STUB` network crates and `tools/rustc/netstubs.c`
 
 ## M20 - Polish and stretch ideas
 - [x] Framebuffer terminal emulator (ANSI escapes, colours, cursor), termios and window sizes (ADR 0014)

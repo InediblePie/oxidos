@@ -100,6 +100,10 @@ pub fn mkdir(path: &str) -> Result<()> {
     raw(sys::MKDIR, [path.as_ptr() as u64, path.len() as u64, 0, 0, 0, 0]).map(|_| ())
 }
 
+pub fn chmod(path: &str, mode: u32) -> Result<()> {
+    raw(sys::CHMOD, [path.as_ptr() as u64, path.len() as u64, mode as u64, 0, 0, 0]).map(|_| ())
+}
+
 pub fn unlink(path: &str) -> Result<()> {
     raw(sys::UNLINK, [path.as_ptr() as u64, path.len() as u64, 0, 0, 0, 0]).map(|_| ())
 }

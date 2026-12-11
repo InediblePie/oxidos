@@ -1,0 +1,13 @@
+[package]
+name = "ssh"
+description = "SSH-2 server protocol (transport, authentication, session channel) as a sans-IO state machine (ADR 0022)"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+accounts.workspace = true
+csprng = { path = "../../../../crates/csprng" }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+x25519-dalek = { version = "3", default-features = false }
+poly1305 = { version = "0.9", default-features = false }
+subtle = { version = "2", default-features = false }

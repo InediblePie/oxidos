@@ -1,5 +1,5 @@
-//! `curl [options] URL`: fetch a URL over HTTP/1.1 (no TLS). The options and exit statuses are
-//! the usual `curl` ones, as far as they go:
+//! `curl [options] URL`: fetch a URL over HTTP/1.1, with TLS for `https://` (ADR 0022). The options
+//! and exit statuses are the usual `curl` ones, as far as they go:
 //!
 //! ```text
 //! -o FILE       write the body to FILE        -i   include the response headers
@@ -9,14 +9,17 @@
 //! -X METHOD     use another method            -A AGENT   the User-Agent
 //! -m SECONDS    give up after this long       -s   no error messages (-sS: errors only)
 //! -v            show the connection and both heads on standard error
+//! -k            do not check the server's certificate (the connection is encrypted, not
+//!               authenticated)         --cacert FILE   trust only the certificates in FILE
 //! ```
 use http::{Chunked, Framing, Head, Url, UrlError};
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: curl [-iILsSv] [-o FILE] [-H HEADER] [-d DATA] [-X METHOD] [-A AGENT] [-m SECONDS] URL";
+const USAGE: &str = "usage: curl [-iIkLsSv] [-o FILE] [-H HEADER] [-d DATA] [-X METHOD] [-A AGENT] [-m SECONDS] [--cacert FILE] URL";
 const MAX_REDIRECTS: u32 = 50;
 
 /// A message and the exit status that goes with it.
@@ -52,9 +55,82 @@ impl Output {
     }
 }
 
+/// The connection: plain TCP, or TLS over it.
+enum Stream {
+    Plain(TcpStream),
+    Tls(Box<tls::TlsStream<TcpStream>>),
+}
+
+impl Stream {
+    fn tcp(&self) -> &TcpStream {
+        match self {
+            Stream::Plain(s) => s,
+            Stream::Tls(s) => s.get_ref(),
+        }
+    }
+}
+
+impl Read for Stream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Stream::Plain(s) => s.read(buf),
+            Stream::Tls(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for Stream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Stream::Plain(s) => s.write(buf),
+            Stream::Tls(s) => s.write(buf),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Stream::Plain(s) => s.flush(),
+            Stream::Tls(s) => s.flush(),
+        }
+    }
+}
+
 struct Connection {
-    stream: TcpStream,
+    stream: Stream,
     deadline: Option<Instant>,
+}
+
+/// How the server is verified; set once from the command line.
+static TLS_OPTIONS: OnceLock<tls::Options> = OnceLock::new();
+
+/// One client configuration for all the connections of a run (parsing the roots takes a moment).
+fn tls_config() -> Result<Arc<tls::ClientConfig>> {
+    static CONFIG: OnceLock<Arc<tls::ClientConfig>> = OnceLock::new();
+    if let Some(c) = CONFIG.get() {
+        return Ok(c.clone());
+    }
+    let default = tls::Options::default();
+    let config = tls::client_config(TLS_OPTIONS.get().unwrap_or(&default)).map_err(|e| Failure(77, format!("problem with the CA certificates: {}", utils::msg(&e))))?;
+    Ok(CONFIG.get_or_init(|| config).clone())
+}
+
+/// The failure for a TLS handshake that went wrong: 60 for a certificate the client cannot
+/// accept, 28 for a timeout, 35 for the rest.
+fn tls_failure(host: &str, e: &std::io::Error) -> Failure {
+    if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) {
+        return timed_out();
+    }
+    let mut text = format!("SSL connect error to {host}: {}", tls::explain(e));
+    let kind = tls::classify(e);
+    if kind == tls::Failure::Time {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        text.push_str(&format!(" [this machine's clock reads {}]", utils::format_time(now)));
+    }
+    if matches!(kind, tls::Failure::Time | tls::Failure::Untrusted | tls::Failure::WrongName | tls::Failure::Certificate) {
+        text.push_str("; use -k to go on without checking");
+        Failure(60, text)
+    } else {
+        Failure(35, text)
+    }
 }
 
 fn timed_out() -> Failure {
@@ -87,7 +163,18 @@ impl Connection {
                     if verbose {
                         eprintln!("* Connected to {} ({}) port {}", url.host, address.ip(), url.port);
                     }
-                    return Ok(Connection { stream, deadline });
+                    let _ = stream.set_nodelay(true);
+                    if !url.tls {
+                        return Ok(Connection { stream: Stream::Plain(stream), deadline });
+                    }
+                    // The handshake runs under the same deadline as everything else.
+                    let _ = stream.set_read_timeout(left(deadline)?);
+                    let _ = stream.set_write_timeout(left(deadline)?);
+                    let secure = tls::connect(&url.host, stream, &tls_config()?).map_err(|e| tls_failure(&url.host, &e))?;
+                    if verbose {
+                        eprintln!("* SSL connection using {} / {}", secure.protocol(), secure.cipher());
+                    }
+                    return Ok(Connection { stream: Stream::Tls(Box::new(secure)), deadline });
                 }
                 Err(e) => {
                     let code = if e.kind() == ErrorKind::TimedOut { 28 } else { 7 };
@@ -99,7 +186,7 @@ impl Connection {
     }
 
     fn send(&mut self, data: &[u8]) -> Result<()> {
-        let _ = self.stream.set_write_timeout(left(self.deadline)?);
+        let _ = self.stream.tcp().set_write_timeout(left(self.deadline)?);
         self.stream.write_all(data).map_err(|e| match e.kind() {
             ErrorKind::WouldBlock | ErrorKind::TimedOut => timed_out(),
             _ => Failure(55, format!("send failed: {}", utils::msg(&e))),
@@ -109,7 +196,7 @@ impl Connection {
     /// Some bytes of the answer; 0 = the server has closed.
     fn receive(&mut self, buf: &mut [u8]) -> Result<usize> {
         loop {
-            let _ = self.stream.set_read_timeout(left(self.deadline)?);
+            let _ = self.stream.tcp().set_read_timeout(left(self.deadline)?);
             match self.stream.read(buf) {
                 Ok(n) => return Ok(n),
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
@@ -272,7 +359,7 @@ fn fetch(mut r: Request, s: &Settings, out: &mut Output) -> Result<()> {
         };
         let next = r.url.join(location).map_err(url_failure)?;
         if s.verbose {
-            eprintln!("* Following redirect to http://{}{}", next.authority(), next.path);
+            eprintln!("* Following redirect to {}://{}{}", next.scheme(), next.authority(), next.path);
         }
         // After 301-303 a POST turns into a GET, as browsers do it.
         if head.status == 303 || (head.status < 303 && r.method == "POST") {
@@ -281,7 +368,7 @@ fn fetch(mut r: Request, s: &Settings, out: &mut Output) -> Result<()> {
                 r.method = "GET".into();
             }
         }
-        if (&next.host, next.port) != (&r.url.host, r.url.port) {
+        if (&next.host, next.port, next.tls) != (&r.url.host, r.url.port, r.url.tls) {
             // Credentials were meant for the first host only.
             r.headers.retain(|h| !["authorization", "cookie", "host"].iter().any(|n| h.to_ascii_lowercase().starts_with(&format!("{n}:"))));
         }
@@ -305,8 +392,8 @@ fn data_argument(option: &str, value: &str) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-const FLAGS: &[&str] = &["i", "I", "L", "s", "S", "v", "--include", "--head", "--location", "--silent", "--show-error", "--verbose"];
-const VALUES: &[&str] = &["o", "H", "d", "X", "A", "m", "--output", "--header", "--data", "--data-raw", "--data-binary", "--request", "--user-agent", "--max-time", "--url"];
+const FLAGS: &[&str] = &["i", "I", "k", "L", "s", "S", "v", "--include", "--head", "--insecure", "--location", "--silent", "--show-error", "--verbose"];
+const VALUES: &[&str] = &["o", "H", "d", "X", "A", "m", "--output", "--header", "--data", "--data-raw", "--data-binary", "--request", "--user-agent", "--max-time", "--url", "--cacert"];
 
 fn run(opts: &utils::Opts) -> Result<()> {
     let urls: Vec<&str> = opts.rest.iter().map(String::as_str).chain(opts.value(&["--url"])).collect();
@@ -335,6 +422,8 @@ fn run(opts: &utils::Opts) -> Result<()> {
             _ => {}
         }
     }
+    let ca_files: Vec<String> = opts.values.iter().filter(|(n, _)| n == "--cacert").map(|(_, v)| v.clone()).collect();
+    let _ = TLS_OPTIONS.set(tls::Options { insecure: opts.has(&["k", "--insecure"]), ca_files, no_system_dir: false });
     let head_only = opts.has(&["I", "--head"]);
     let forced = opts.value(&["X", "--request"]);
     let method = forced.unwrap_or(if head_only { "HEAD" } else if body.is_some() { "POST" } else { "GET" });

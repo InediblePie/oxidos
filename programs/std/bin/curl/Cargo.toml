@@ -5,4 +5,5 @@ edition.workspace = true
 
 [dependencies]
 http.workspace = true
+tls.workspace = true
 utils.workspace = true

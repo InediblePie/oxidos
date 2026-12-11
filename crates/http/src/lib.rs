@@ -12,6 +12,8 @@ const MAX_LINE: usize = 8 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Url {
+    /// `https`: the connection is TLS (default port 443).
+    pub tls: bool,
     /// Host name or IPv4 address.
     pub host: String,
     pub port: u16,
@@ -21,7 +23,7 @@ pub struct Url {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UrlError {
-    /// A scheme other than `http`.
+    /// A scheme other than `http` or `https`.
     Scheme(String),
     Malformed(&'static str),
 }
@@ -29,7 +31,7 @@ pub enum UrlError {
 impl core::fmt::Display for UrlError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            UrlError::Scheme(s) => write!(f, "protocol \"{s}\" is not supported (only http)"),
+            UrlError::Scheme(s) => write!(f, "protocol \"{s}\" is not supported (only http and https)"),
             UrlError::Malformed(why) => write!(f, "malformed URL: {why}"),
         }
     }
@@ -48,13 +50,15 @@ fn plain(s: &str) -> bool {
 }
 
 impl Url {
-    /// `[http://]host[:port][/path][?query]`; a fragment is dropped.
+    /// `[http[s]://]host[:port][/path][?query]`; a fragment is dropped.
     pub fn parse(text: &str) -> Result<Url, UrlError> {
-        let rest = match scheme(text) {
-            Some((s, rest)) if s.eq_ignore_ascii_case("http") => rest,
+        let (tls, rest) = match scheme(text) {
+            Some((s, rest)) if s.eq_ignore_ascii_case("http") => (false, rest),
+            Some((s, rest)) if s.eq_ignore_ascii_case("https") => (true, rest),
             Some((s, _)) => return Err(UrlError::Scheme(s.into())),
-            None => text,
+            None => (false, text),
         };
+        let default_port = if tls { 443 } else { 80 };
         let rest = rest.split('#').next().unwrap_or("");
         let end = rest.find(['/', '?']).unwrap_or(rest.len());
         let (authority, path) = rest.split_at(end);
@@ -65,9 +69,9 @@ impl Url {
             return Err(UrlError::Malformed("IPv6 addresses are not supported"));
         }
         let (host, port) = match authority.rsplit_once(':') {
-            Some((h, "")) => (h, 80),
+            Some((h, "")) => (h, default_port),
             Some((h, p)) => (h, p.parse().ok().filter(|&p| p != 0 && p != u16::MAX).ok_or(UrlError::Malformed("bad port number"))?),
-            None => (authority, 80),
+            None => (authority, default_port),
         };
         if host.is_empty() {
             return Err(UrlError::Malformed("no host name"));
@@ -76,12 +80,17 @@ impl Url {
         if !plain(host) || host.contains(':') || !plain(&path) {
             return Err(UrlError::Malformed("spaces or control characters"));
         }
-        Ok(Url { host: host.into(), port, path })
+        Ok(Url { tls, host: host.into(), port, path })
+    }
+
+    /// The scheme's name.
+    pub fn scheme(&self) -> &'static str {
+        if self.tls { "https" } else { "http" }
     }
 
     /// The value of the `Host` header: the port only when it is not the usual one.
     pub fn authority(&self) -> String {
-        if self.port == 80 { self.host.clone() } else { format!("{}:{}", self.host, self.port) }
+        if self.port == if self.tls { 443 } else { 80 } { self.host.clone() } else { format!("{}:{}", self.host, self.port) }
     }
 
     /// Where a `Location` header of an answer to this URL points.
@@ -90,7 +99,8 @@ impl Url {
             return Url::parse(location);
         }
         if let Some(rest) = location.strip_prefix("//") {
-            return Url::parse(rest);
+            // Same scheme as the page that sent us here.
+            return Url::parse(&format!("{}://{rest}", self.scheme()));
         }
         let location = location.split('#').next().unwrap_or("");
         let base = self.path.split('?').next().unwrap_or("/");
@@ -106,7 +116,7 @@ impl Url {
         if !plain(&path) {
             return Err(UrlError::Malformed("spaces or control characters"));
         }
-        Ok(Url { host: self.host.clone(), port: self.port, path })
+        Ok(Url { tls: self.tls, host: self.host.clone(), port: self.port, path })
     }
 }
 
@@ -286,7 +296,11 @@ mod tests {
     use super::*;
 
     fn url(host: &str, port: u16, path: &str) -> Url {
-        Url { host: host.into(), port, path: path.into() }
+        Url { tls: false, host: host.into(), port, path: path.into() }
+    }
+
+    fn secure(host: &str, port: u16, path: &str) -> Url {
+        Url { tls: true, ..url(host, port, path) }
     }
 
     #[test]
@@ -296,12 +310,19 @@ mod tests {
         assert_eq!(Url::parse("host?q=1"), Ok(url("host", 80, "/?q=1")));
         assert_eq!(Url::parse("host:/x"), Ok(url("host", 80, "/x")));
         assert_eq!(Url::parse("host/redirect?to=http://other/"), Ok(url("host", 80, "/redirect?to=http://other/")));
-        assert_eq!(Url::parse("https://example.com"), Err(UrlError::Scheme("https".into())));
+        assert_eq!(Url::parse("https://example.com"), Ok(secure("example.com", 443, "/")));
+        assert_eq!(Url::parse("HTTPS://h:8443/x?y#z"), Ok(secure("h", 8443, "/x?y")));
+        assert_eq!(Url::parse("https://h:/"), Ok(secure("h", 443, "/")));
+        assert_eq!(Url::parse("ftp://example.com"), Err(UrlError::Scheme("ftp".into())));
         for bad in ["", "http://", "http:///x", "a:0", "a:70000", "a:b", "u@host", "[::1]/", "a b", "a/b c", "a/\r\nX: y"] {
             assert!(matches!(Url::parse(bad), Err(UrlError::Malformed(_))), "{bad:?}");
         }
         assert_eq!(url("h", 80, "/").authority(), "h");
         assert_eq!(url("h", 8080, "/").authority(), "h:8080");
+        // The port is left out only when it is the scheme's own.
+        assert_eq!(secure("h", 443, "/").authority(), "h");
+        assert_eq!(secure("h", 80, "/").authority(), "h:80");
+        assert_eq!(url("h", 443, "/").authority(), "h:443");
     }
 
     #[test]
@@ -323,7 +344,13 @@ mod tests {
         }
         assert_eq!(base.join("http://other/z"), Ok(url("other", 80, "/z")));
         assert_eq!(base.join("//other:81/z"), Ok(url("other", 81, "/z")));
-        assert_eq!(base.join("https://other/"), Err(UrlError::Scheme("https".into())));
+        assert_eq!(base.join("https://other/"), Ok(secure("other", 443, "/")));
+        assert_eq!(base.join("ftp://other/"), Err(UrlError::Scheme("ftp".into())));
+        // Relative references and `//host` keep the scheme of the page.
+        let secure_base = secure("h", 8443, "/a/b");
+        assert_eq!(secure_base.join("c"), Ok(secure("h", 8443, "/a/c")));
+        assert_eq!(secure_base.join("//other/z"), Ok(secure("other", 443, "/z")));
+        assert_eq!(base.join("//other/z"), Ok(url("other", 80, "/z")));
         assert!(base.join("/a b").is_err());
     }
 

@@ -230,8 +230,7 @@ impl Stack {
     fn ephemeral(&mut self, tcp: bool) -> Result<u16> {
         let span = u16::MAX - FIRST_EPHEMERAL;
         if self.table.next_port == 0 {
-            // SAFETY: RDTSC exists on every x86-64 CPU and only reads a counter.
-            self.table.next_port = (unsafe { core::arch::x86_64::_rdtsc() } % span as u64) as u16;
+            self.table.next_port = (crate::entropy::u64() % span as u64) as u16;
         }
         for _ in 0..span {
             self.table.next_port = (self.table.next_port + 1) % span;

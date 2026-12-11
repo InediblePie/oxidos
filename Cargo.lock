@@ -59,6 +59,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "413d67b29ef1021b4d60f4aa1e925ca031751e213832b4b1d588fae623c05c60"
 
 [[package]]
+name = "csprng"
+version = "0.1.0"
+dependencies = [
+ "accounts",
+]
+
+[[package]]
 name = "defmt"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -170,6 +177,7 @@ dependencies = [
  "abi",
  "acpitab",
  "blockcache",
+ "csprng",
  "elf",
  "font8x8",
  "gpt",
@@ -375,6 +383,10 @@ dependencies = [
  "heapless",
  "managed",
 ]
+
+[[package]]
+name = "sntp"
+version = "0.1.0"
 
 [[package]]
 name = "spin"

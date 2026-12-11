@@ -16,7 +16,11 @@
 //!                              development root disk target/root.img (its system is refreshed
 //!                              from the build on every run, your files stay; rootimg.rs)
 //!
+//!   sntp-test                  sntp against a fake NTP server on the host: steps, refusals, forged answers
+//!   tls-test                   boot and fetch https:// pages from test servers on the host
+//!                              (throw-away CA; good chains and the failures that must fail)
 //!   telnet-test                boot with the telnet service on and log in from the host
+//!   ssh-test                   the same over SSH, with the host's OpenSSH client
 //!                              (tools/telnet/rtel.py): commands, pushing a program, poweroff
 //!   test [--release]           boot with the `selftest` feature twice from a fresh root disk (to
 //!                              check persistence); pass/fail via exit code
@@ -54,6 +58,9 @@ mod programs;
 mod remote;
 mod sources;
 mod stdport;
+mod sntptest;
+mod sshtest;
+mod tlstest;
 mod toolchain;
 
 mod usb;
@@ -1054,6 +1061,9 @@ fn main() {
         Some("usb-fsck") => usb::fsck(),
         Some("usb-test") => usb::test(),
         Some("telnet-test") => remote::test(),
+        Some("tls-test") => tlstest::test(),
+        Some("sntp-test") => sntptest::test(),
+        Some("ssh-test") => sshtest::test(),
         Some("start") => start(release, flag("--gdb")),
         Some("stop") => stop(),
         Some("monitor") => {
@@ -1071,7 +1081,7 @@ fn main() {
             println!("{}", out.display());
         }
         _ => {
-            eprintln!("usage: cargo xtask <build|fetch|patch|limine|ovmf|unwind|image|run|test|stress|fsck|std-setup|std-build|start|stop|monitor|serial|screenshot|usb|usb-run|usb-fsck|usb-test|installer|hwtest-installer|hwtest-installer-run|hwtest-installer-test|hwtest-report|telnet-test> [--release] [--gdb] [--headless]");
+            eprintln!("usage: cargo xtask <build|fetch|patch|limine|ovmf|unwind|image|run|test|stress|fsck|std-setup|std-build|start|stop|monitor|serial|screenshot|usb|usb-run|usb-fsck|usb-test|installer|hwtest-installer|hwtest-installer-run|hwtest-installer-test|hwtest-report|telnet-test|tls-test|sntp-test|ssh-test> [--release] [--gdb] [--headless]");
             exit(2);
         }
     }

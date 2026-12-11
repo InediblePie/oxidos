@@ -5,7 +5,7 @@
 //! /etc                 rootfs/etc
 //! /boot                BOOTX64.EFI limine.conf kernel initramfs.tar (what the ESP is made from)
 //! /usr/lib/rustos      the toolchain, with /usr/bin/{rustc,cargo} links (when included)
-//! /home /root /var/log /var/tmp /opt /src     empty
+//! /home /root /var/lib /var/log /var/tmp /opt /src     empty
 //! /dev /sys /tmp       mount points
 //! ```
 //!
@@ -33,6 +33,7 @@ const SKELETON: &[(&str, u32)] = &[
     ("root", 0o700),
     ("usr/bin", 0o755),
     ("usr/lib", 0o755),
+    ("var/lib", 0o700),
     ("var/log", 0o755),
     ("var/tmp", 0o1777),
     ("opt", 0o755),

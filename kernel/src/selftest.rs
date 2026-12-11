@@ -30,6 +30,60 @@ const TESTS: &[Test] = &[
         assert!(m.cpu_count >= 1);
         assert!(m.ioapics[0].is_some());
     }),
+    ("random: the generator is seeded, never repeats, and /dev/urandom reads and accepts writes", || {
+        assert!(crate::entropy::seeded());
+        let (mut a, mut b) = ([0u8; 64], [0u8; 64]);
+        crate::entropy::fill(&mut a);
+        crate::entropy::fill(&mut b);
+        assert_ne!(a, b);
+        assert!(a.iter().any(|&x| x != 0) && b.iter().any(|&x| x != 0));
+        // 64 KiB: about half of the bits are set, every byte value turns up.
+        let mut big = alloc::vec![0u8; 65536];
+        crate::entropy::fill(&mut big);
+        let ones: u32 = big.iter().map(|x| x.count_ones()).sum();
+        assert!(ones.abs_diff(65536 * 4) < 2000, "{ones} bits set of {}", 65536 * 8);
+        let mut seen = [false; 256];
+        big.iter().for_each(|&x| seen[x as usize] = true);
+        assert!(seen.iter().all(|&s| s));
+        // The device nodes: both give random bytes (different from each other).
+        let mut x = [0u8; 32];
+        let mut y = [0u8; 32];
+        for (node, buf) in [("/dev/random", &mut x), ("/dev/urandom", &mut y)] {
+            let inode = crate::vfs::resolve(abi::perm::Cred::ROOT, "/", node).unwrap_or_else(|e| panic!("{node}: {e:?}"));
+            assert_eq!(inode.read_at(0, buf).unwrap(), 32);
+        }
+        assert_ne!(x, y);
+        let report = crate::entropy::report();
+        assert!(report.contains("seeded yes") && report.contains("jitter yes"), "{report}");
+        // Mixing in bytes is counted and changes the stream.
+        let before = crate::entropy::u64();
+        crate::entropy::mix_in(b"selftest");
+        assert!(crate::entropy::report().contains("written_bytes 8"));
+        assert_ne!(before, crate::entropy::u64());
+    }),
+    ("clock: /dev/clock sets the wall clock (root only) and /sys/clock says where it came from", || {
+        use abi::perm::Cred;
+        let user = Cred { uid: 1000, gid: 1000 };
+        assert!(crate::vfs::open_path(user, "/", "/dev/clock", abi::open::WRITE).is_err(), "a user opened /dev/clock for writing");
+        let clock = crate::vfs::resolve(Cred::ROOT, "/", "/dev/clock").unwrap();
+        let before = crate::rtc::unix_ns();
+        // Garbage is refused, dates before 1971 too.
+        assert!(clock.write_at(0, b"set banana").is_err() && clock.write_at(0, b"nonsense").is_err() && clock.write_at(0, b"set 1000").is_err());
+        let wanted: u64 = 1_900_000_000 * 1_000_000_000;
+        clock.write_at(0, alloc::format!("set {wanted}").as_bytes()).unwrap();
+        let now = crate::rtc::unix_ns().unwrap();
+        assert!(now >= wanted && now < wanted + 5_000_000_000, "{now}");
+        let mut buf = [0u8; 32];
+        let n = clock.read_at(0, &mut buf).unwrap();
+        let read: u64 = core::str::from_utf8(&buf[..n]).unwrap().trim().parse().unwrap();
+        assert!(read >= wanted && read < wanted + 5_000_000_000);
+        let report = crate::rtc::describe();
+        assert!(report.contains("wall_source set") && report.contains("wall_sets 1"), "{report}");
+        // Put the real time back for the tests that follow.
+        if let Some(b) = before {
+            clock.write_at(0, alloc::format!("set {b}").as_bytes()).unwrap();
+        }
+    }),
     ("base revision supported", || {
         assert!(crate::boot::BASE_REVISION.is_supported());
     }),

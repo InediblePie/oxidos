@@ -1,0 +1,13 @@
+[package]
+name = "sntp-client"
+version.workspace = true
+edition.workspace = true
+description = "sntp: ask a time server for the time and, with -s, set the clock (ADR 0022)"
+
+[[bin]]
+name = "sntp"
+path = "src/main.rs"
+
+[dependencies]
+sntp.workspace = true
+utils.workspace = true

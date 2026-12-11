@@ -150,21 +150,32 @@ curl -L -o page.html URL       # follow redirects, save to a file
 curl -d name=x -H 'X-Key: 1' URL    # POST; -d @FILE reads the data, -X picks the method
 ```
 
-`curl` speaks plain HTTP only: there is no TLS yet, so `https://` addresses do not work.
+`curl` also speaks HTTPS (TLS 1.2 and 1.3; the certificate is checked against the Mozilla roots and
+the PEM files in `/etc/ssl/certs`; `-k` skips the check, `--cacert FILE` adds a CA, `-v` shows the
+protocol and cipher). A certificate that is "not yet valid" or "expired" usually means the clock
+is wrong: `sudo sntp -s` sets it from the network (`sntp` also runs by itself, hourly, as a
+service). Revocation is not checked.
 
 Names are looked up in `/etc/hosts`, then at the servers in `/etc/resolv.conf` (written when
 the address arrives). IPv4 only. Only root may listen on ports below 1024, and there is no
 firewall: what listens can be reached from the network.
 
-Logging in from another machine is done with Telnet, which is off until you turn it on:
+Logging in from another machine is done with SSH, which is off until you turn it on:
 
 ```sh
-sudo service enable telnet     # from every boot on
-sudo service start telnet      # now; cat /sys/net shows the address to connect to
+sudo service enable ssh        # from every boot on
+sudo service start ssh         # now; cat /sys/net shows the address to connect to
+sudo sshd -k                   # the host key, to compare with what your ssh client shows
 ```
 
-Telnet sends everything, your password included, as plain text: use it only on a network you
-trust. The account needs a password (accounts without one are refused).
+`ssh USER@ADDRESS` then gives a shell; `ssh USER@ADDRESS COMMAND` runs one command. Everything is
+encrypted; passwords only for now (accounts without one are refused). Telnet (`telnet` service)
+still exists for old clients, but it sends everything, your password included, as plain text:
+use it only on a network you trust.
+
+The random generator (`/dev/urandom`, the same as `/dev/random`) is seeded from the CPU's
+hardware generator when there is one, from timing noise, and from `/var/lib/random-seed`, which
+is renewed at every boot and shutdown. `cat /sys/random` shows what it used.
 
 Background programs such as the DHCP client are *services*:
 

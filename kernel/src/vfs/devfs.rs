@@ -1,7 +1,6 @@
-//! Device filesystem: `/dev/console`, `null`, `zero`, `random`, `netctl`.
+//! Device filesystem: `/dev/console`, `null`, `zero`, `random`, `urandom`, `clock`, `netctl`.
 
 use super::*;
-use core::sync::atomic::{AtomicU64, Ordering};
 
 pub struct DevFs {
     root: Arc<DevRoot>,
@@ -14,15 +13,20 @@ enum Dev {
     Zero,
     Random,
     Ptmx,
+    /// The wall clock (root only): read the Unix time in nanoseconds; write `set NS` or
+    /// `set NS rtc` (also write the hardware clock) to set it (`sntp`, ADR 0022).
+    Clock,
     /// Network controller experiments (`net::control`): write a command, read the log.
     NetCtl,
 }
 
-const DEVICES: [(&str, Dev); 6] = [
+const DEVICES: [(&str, Dev); 8] = [
     ("console", Dev::Console),
     ("null", Dev::Null),
     ("zero", Dev::Zero),
     ("random", Dev::Random),
+    ("urandom", Dev::Random),
+    ("clock", Dev::Clock),
     ("ptmx", Dev::Ptmx),
     ("netctl", Dev::NetCtl),
 ];
@@ -81,19 +85,6 @@ impl Inode for DevRoot {
     }
 }
 
-static RNG: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
-
-pub(crate) fn random_u64() -> u64 {
-    // SAFETY: rdtsc has no side effects.
-    let tsc = unsafe { core::arch::x86_64::_rdtsc() };
-    let mut x = RNG.load(Ordering::Relaxed) ^ tsc;
-    x ^= x >> 12;
-    x ^= x << 25;
-    x ^= x >> 27;
-    RNG.store(x, Ordering::Relaxed);
-    x.wrapping_mul(0x2545_F491_4F6C_DD1D)
-}
-
 impl Inode for CharDev {
     fn id(&self) -> u64 {
         self.id
@@ -102,7 +93,7 @@ impl Inode for CharDev {
         FileKind::Char
     }
     fn mode(&self) -> u32 {
-        if self.dev == Dev::NetCtl { 0o600 } else { 0o666 }
+        if matches!(self.dev, Dev::NetCtl | Dev::Clock) { 0o600 } else { 0o666 }
     }
     fn read_at(&self, off: u64, buf: &mut [u8]) -> Result<usize> {
         match self.dev {
@@ -112,13 +103,21 @@ impl Inode for CharDev {
                 Ok(buf.len())
             }
             Dev::Random => {
-                for chunk in buf.chunks_mut(8) {
-                    let r = random_u64().to_le_bytes();
-                    chunk.copy_from_slice(&r[..chunk.len()]);
-                }
+                // `/dev/random` and `/dev/urandom` are the same: the generator is seeded at boot (ADR 0022).
+                crate::entropy::fill(buf);
                 Ok(buf.len())
             }
             Dev::Console | Dev::Ptmx => Err(Errno::Inval), // reached only via open_special
+            Dev::Clock => {
+                let text = match crate::rtc::unix_ns() {
+                    Some(ns) => alloc::format!("{ns}\n"),
+                    None => String::from("unset\n"),
+                };
+                let from = (off as usize).min(text.len());
+                let n = buf.len().min(text.len() - from);
+                buf[..n].copy_from_slice(&text.as_bytes()[from..from + n]);
+                Ok(n)
+            }
             Dev::NetCtl => {
                 let log = crate::net::log();
                 let from = (off as usize).min(log.len());
@@ -130,8 +129,28 @@ impl Inode for CharDev {
     }
     fn write_at(&self, _off: u64, buf: &[u8]) -> Result<usize> {
         match self.dev {
-            Dev::Null | Dev::Zero | Dev::Random => Ok(buf.len()),
+            Dev::Null | Dev::Zero => Ok(buf.len()),
+            // Anyone may add to the pool: the key becomes a hash of the old key and the input, so
+            // this can only help.
+            Dev::Random => {
+                crate::entropy::mix_in(buf);
+                Ok(buf.len())
+            }
             Dev::Console | Dev::Ptmx => Err(Errno::Inval),
+            Dev::Clock => {
+                let text = core::str::from_utf8(buf).map_err(|_| Errno::Inval)?;
+                let mut words = text.split_whitespace();
+                let (Some("set"), Some(ns)) = (words.next(), words.next()) else { return Err(Errno::Inval) };
+                let write_hw = match words.next() {
+                    None => false,
+                    Some("rtc") => true,
+                    Some(_) => return Err(Errno::Inval),
+                };
+                let ns: u64 = ns.parse().map_err(|_| Errno::Inval)?;
+                crate::rtc::set_unix_ns(ns, write_hw).map_err(|_| Errno::Inval)?;
+                crate::info!("clock: set by a program ({text})");
+                Ok(buf.len())
+            }
             Dev::NetCtl => {
                 crate::net::control(core::str::from_utf8(buf).map_err(|_| Errno::Inval)?)?;
                 Ok(buf.len())

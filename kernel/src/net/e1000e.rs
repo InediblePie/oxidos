@@ -951,6 +951,8 @@ impl Nic for E1000e {
         }
         fence(Ordering::SeqCst);
         let i = self.rx_next;
+        // A packet's arrival time is a little noise for the random generator (ADR 0022).
+        crate::entropy::add_event(i as u64);
         let len = self.rx_ring.read::<u16>(i * 16 + 8) as usize;
         let status = self.rx_ring.read::<u8>(i * 16 + 12);
         let errors = self.rx_ring.read::<u8>(i * 16 + 13);

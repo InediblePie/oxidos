@@ -222,7 +222,7 @@ fn pick_base(span: u64, vmas: &crate::umem::Vmas) -> Result<u64, Errno> {
         return Err(Errno::NoMem);
     }
     for _ in 0..16 {
-        let base = lo + (crate::vfs::devfs::random_u64() % pages) * 4096;
+        let base = lo + (crate::entropy::u64() % pages) * 4096;
         if vmas.is_free(base, span) {
             return Ok(base);
         }

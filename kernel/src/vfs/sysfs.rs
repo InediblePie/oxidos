@@ -10,11 +10,12 @@ pub struct SysFs {
 
 type Gen = fn() -> String;
 
-const FILES: [(&str, Gen); 10] = [
-    ("clock", crate::time::describe),
+const FILES: [(&str, Gen); 11] = [
+    ("clock", || crate::time::describe() + &crate::rtc::describe()),
     ("disks", crate::storage::report),
     ("net", crate::net::report),
     ("cpu", crate::cpuinfo::report),
+    ("random", crate::entropy::report),
     ("uptime", || format!("{}.{:03}\n", crate::time::uptime_ms() / 1000, crate::time::uptime_ms() % 1000)),
     ("version", || String::from("rustos 0.1 (x86_64)\n")),
     ("mem", || {

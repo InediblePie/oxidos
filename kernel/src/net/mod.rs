@@ -156,9 +156,8 @@ pub fn init(devs: &[pci::Device]) {
     let mut phy = Phy::new(nic);
     let mac = phy.mac;
     let mut config = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
-    // Seeds TCP sequence numbers and the like; not a security-grade source.
-    // SAFETY: RDTSC exists on every x86-64 CPU and only reads a counter.
-    config.random_seed = unsafe { core::arch::x86_64::_rdtsc() } ^ u64::from_le_bytes([mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], 0, 0]);
+    // Seeds TCP sequence numbers, ports and the like: from the CSPRNG (ADR 0022).
+    config.random_seed = crate::entropy::u64();
     let iface = Interface::new(config, &mut phy, now());
     let mut stack = Stack {
         phy,

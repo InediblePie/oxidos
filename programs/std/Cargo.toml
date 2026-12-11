@@ -13,6 +13,8 @@ edition = "2024"
 [workspace.dependencies]
 # libraries of this workspace
 ruit = { path = "lib/ruit" }
+ssh = { path = "lib/ssh" }
+tls = { path = "lib/tls" }
 utils = { path = "lib/utils" }
 # libraries shared with the kernel and the host tools (pure logic, host-tested)
 accounts = { path = "../../crates/accounts" }
@@ -26,6 +28,7 @@ lineedit = { path = "../../crates/lineedit" }
 rfs = { path = "../../crates/rfs" }
 rld = { path = "../../crates/rld" }
 shlang = { path = "../../crates/shlang" }
+sntp = { path = "../../crates/sntp" }
 svc = { path = "../../crates/svc" }
 telnet = { path = "../../crates/telnet" }
 
@@ -41,3 +44,10 @@ strip = true
 # See the root Cargo.toml: one codegen unit per compiler_builtins intrinsic, as std's workspace does.
 [profile.release.package.compiler_builtins]
 codegen-units = 10000
+
+# rustls-webpki with the weak `ring?/alloc` feature reference removed, so the lock file does not
+# list `ring` and the Windows crates behind it (third_party/README.md, ADR 0022).
+[patch.crates-io]
+rustls-webpki = { path = "../../third_party/rustls-webpki" }
+# getrandom with a rust_os backend (reads /dev/urandom; third_party/README.md).
+getrandom = { path = "../../third_party/getrandom" }

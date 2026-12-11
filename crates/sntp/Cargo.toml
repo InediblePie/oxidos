@@ -1,0 +1,5 @@
+[package]
+name = "sntp"
+version.workspace = true
+edition.workspace = true
+description = "SNTP client logic (RFC 4330/5905): request and reply packets, offset and delay, what to do with the answer (pure logic, host-tested; ADR 0022)"

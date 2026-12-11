@@ -1,0 +1,8 @@
+[package]
+name = "csprng"
+version.workspace = true
+edition.workspace = true
+description = "ChaCha20 random generator with fast key erasure and an entropy accumulator (pure logic, host-tested; ADR 0022)"
+
+[dependencies]
+accounts = { path = "../accounts" }

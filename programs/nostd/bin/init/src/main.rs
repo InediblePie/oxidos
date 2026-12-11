@@ -25,6 +25,34 @@ fn read_trimmed(path: &str) -> Option<String> {
     Some(s).filter(|s: &String| !s.is_empty())
 }
 
+/// The generator's seed file (ADR 0022): feed last boot's seed to the kernel's generator, then
+/// replace it with a new one at once, so no seed is ever used twice even if the machine is
+/// switched off without a clean shutdown. The kernel is already seeded from the CPU and timing;
+/// this adds to that and is the only source on CPUs without `rdseed`/`rdrand`.
+fn random_seed() {
+    const SEED: &str = "/var/lib/random-seed";
+    const NEW: &str = "/var/lib/random-seed.new";
+    if io::mkdir("/var/lib").is_ok() {
+        let _ = io::chmod("/var/lib", 0o700);
+    }
+    let Ok(rng) = io::open("/dev/random", io::open::READ | io::open::WRITE) else { return };
+    if let Ok(old) = io::read_file(SEED) {
+        let _ = io::write_all(rng, &old);
+    }
+    let mut fresh = [0u8; 64];
+    if io::read(rng, &mut fresh).is_ok() {
+        if let Ok(f) = io::open(NEW, io::open::WRITE | io::open::CREATE | io::open::TRUNC) {
+            let _ = io::chmod(NEW, 0o600);
+            let ok = io::write_all(f, &fresh).is_ok();
+            let _ = io::close(f);
+            if ok {
+                let _ = io::rename(NEW, SEED);
+            }
+        }
+    }
+    let _ = io::close(rng);
+}
+
 /// The service manager, kept running.
 struct Manager {
     pid: Option<u64>,
@@ -92,6 +120,7 @@ fn session(manager: &mut Manager) -> bool {
 }
 
 fn main(_args: Args) -> i32 {
+    random_seed();
     let mut manager = Manager { pid: None, starts: 0 };
     manager.start();
     loop {

@@ -1,5 +1,32 @@
 # Working on a rust_os machine from the development machine
 
+## SSH (encrypted; preferred)
+
+`sshd` (ADR 0022) takes password logins from any OpenSSH client:
+
+```sh
+service enable ssh             # on the rust_os machine, as root: from every boot on
+service start ssh              # now
+cat /sys/net                   # the address
+sshd -k                        # the host key, in known_hosts form (a new one is made on first start)
+```
+
+```sh
+ssh alice@192.168.1.50                 # a shell on a terminal
+ssh alice@192.168.1.50 'ls /bin'       # one command; its exit status is ssh's
+ssh root@192.168.1.50 'cat > /root/x' < file     # data goes both ways
+```
+
+Compare the fingerprint ssh shows the first time with `ssh-keygen -lf <(sshd -k output)`. The key
+is `/etc/ssh/ssh_host_ed25519_key` (root only); delete it to make a new one. Accounts without a
+password are refused, a wrong password costs two seconds, and four failures end the connection.
+Not there yet: public keys, port forwarding, `sftp`/`scp`, and an SSH client on rust_os. A
+program that must see end of input from a terminal session still needs Ctrl-D; commands run
+without a terminal see it when the client closes its input. `cargo xtask ssh-test` is the
+end-to-end test.
+
+## Telnet and `rtel.py` (plain text)
+
 Telnet logins and copying programs over, without reflashing (ADR 0021). Telnet is plain text and
 rust_os has no firewall: do this on a network you trust.
 

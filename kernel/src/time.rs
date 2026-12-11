@@ -197,6 +197,8 @@ pub fn init() {
     }
 
     crate::idt::register(TIMER_VECTOR, |_| {
+        // The TSC at each tick of each CPU is a source of timing noise (ADR 0022).
+        crate::entropy::add_event(0);
         // Only the BSP keeps the global clock and wakes sleepers; every CPU preempts on its own tick.
         // Before the scheduler exists (early boot) there is no per-CPU data yet; only the BSP runs then.
         if !crate::sched::is_ready() {

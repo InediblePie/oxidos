@@ -1,4 +1,4 @@
-//! `login [-f USER | -r]`: ask for a user name and password on the terminal and start that
+//! `login [-f USER [-c COMMAND] | -r]`: ask for a user name and password on the terminal and start that
 //! user's shell (a login shell: `/etc/profile`, `~/.profile`). Run as root by `init` on the
 //! console. `-f USER` logs USER in without asking (automatic login, configured by
 //! `/etc/autologin`). `-r` is a login over the network (`telnetd`): a password is always asked
@@ -13,7 +13,7 @@ use utils::{User, find_user, shadow_hash};
 const REMOTE_TRIES: u32 = 3;
 const REMOTE_TIME: Duration = Duration::from_secs(60);
 
-fn start_session(u: &User) -> ! {
+fn start_session(u: &User, command: Option<&str>) -> ! {
     // Group first: after setuid we may no longer change it.
     if let Err(e) = setgid(u.gid).and_then(|_| setuid(u.uid)) {
         utils::fail("login", &format!("cannot switch to {}: {}", u.name, utils::msg(&e)));
@@ -22,14 +22,21 @@ fn start_session(u: &User) -> ! {
     if std::env::set_current_dir(&home).is_err() {
         let _ = std::env::set_current_dir("/");
     }
-    if let Ok(motd) = std::fs::read("/etc/motd") {
+    if command.is_none()
+        && let Ok(motd) = std::fs::read("/etc/motd")
+    {
         utils::out(&motd);
     }
     let shell = if u.shell.is_empty() { "/bin/sh" } else { &u.shell };
     let base = shell.rsplit('/').next().unwrap_or("sh");
     let term = std::env::var("TERM").unwrap_or_else(|_| "vt100".into());
-    let e = std::process::Command::new(shell)
-        .arg0(format!("-{base}"))
+    let mut cmd = std::process::Command::new(shell);
+    // A command (`sshd`'s exec request) runs in a plain shell, a session in a login shell.
+    match command {
+        Some(c) => cmd.arg0(base).arg("-c").arg(c),
+        None => cmd.arg0(format!("-{base}")),
+    };
+    let e = cmd
         .env_clear()
         .env("HOME", &home)
         .env("USER", &u.name)
@@ -101,7 +108,7 @@ fn remote() -> ! {
         let stored = user.as_ref().and_then(|u| shadow_hash(&u.name)).filter(|h| accounts::needs_password(h));
         let stored = stored.unwrap_or_else(|| accounts::LOCKED.to_string());
         match user {
-            Some(u) if accounts::check_password(&password, &stored) == accounts::Check::Ok => start_session(&u),
+            Some(u) if accounts::check_password(&password, &stored) == accounts::Check::Ok => start_session(&u, None),
             _ => {
                 failures += 1;
                 std::thread::sleep(Duration::from_secs(2));
@@ -120,12 +127,16 @@ fn main() {
     if args == ["-r"] {
         remote();
     }
-    if let [flag, name] = &args[..] {
-        if flag == "-f" {
-            match find_user(name) {
-                Some(u) if utils::users().iter().any(|x| x.name == u.name) => start_session(&u),
-                _ => utils::fail("login", &format!("no user '{name}'")),
-            }
+    // `-f USER` (and `-c COMMAND`, from `sshd`: run it instead of a shell).
+    let forced = match &args[..] {
+        [f, name] if f == "-f" => Some((name, None)),
+        [f, name, c, cmd] if f == "-f" && c == "-c" => Some((name, Some(cmd.as_str()))),
+        _ => None,
+    };
+    if let Some((name, command)) = forced {
+        match find_user(name) {
+            Some(u) if utils::users().iter().any(|x| x.name == u.name) => start_session(&u, command),
+            _ => utils::fail("login", &format!("no user '{name}'")),
         }
     }
     let host = utils::hostname();
@@ -146,7 +157,7 @@ fn main() {
             accounts::Check::NoPassword
         };
         match (user, check) {
-            (Some(u), accounts::Check::Ok | accounts::Check::NoPassword) => start_session(&u),
+            (Some(u), accounts::Check::Ok | accounts::Check::NoPassword) => start_session(&u, None),
             _ => {
                 failures += 1;
                 std::thread::sleep(Duration::from_secs(2));
