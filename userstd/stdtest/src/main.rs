@@ -433,7 +433,8 @@ fn main() {
     let err = String::from_utf8_lossy(&st.stderr);
     assert!(err.contains("boom") && err.contains("thread boom"), "child stderr: {err}");
     let st = std::process::Command::new("/bin/stdtest").arg("abort").output().unwrap();
-    assert_eq!(st.status.code(), Some(134), "abort exit status");
+    // The child runs the suite up to this point first, so a failure there ends up here.
+    assert_eq!(st.status.code(), Some(134), "abort exit status; child stderr: {}", String::from_utf8_lossy(&st.stderr));
     ok("panic-exit-codes");
 
     // --- users and permissions: drop root, then check what a plain user may and may not do

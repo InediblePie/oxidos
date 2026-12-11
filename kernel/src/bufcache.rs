@@ -89,7 +89,16 @@ pub fn shrink_all(want: usize) -> usize {
 /// after a workload (the caches and tmpfs may grow or shrink behind their back).
 #[cfg(any(feature = "selftest", feature = "hwtest"))]
 pub fn free_or_held() -> usize {
-    crate::pmm::free_frames() + crate::kstack::frames_held() + usage().0 + crate::vfs::tmpfs::frames()
+    // `usage` leaves out a cache that is busy (say, being flushed right now), which would make
+    // all of its frames look lost. Wait until every one of them answers.
+    let list: Vec<Arc<dyn Shrink>> = SHRINKERS.lock().iter().filter_map(Weak::upgrade).collect();
+    let cached = loop {
+        if let Some(n) = list.iter().try_fold(0, |n, s| s.usage().map(|u| n + u.0)) {
+            break n;
+        }
+        crate::sched::yield_now();
+    };
+    crate::pmm::free_frames() + crate::kstack::frames_held() + cached + crate::vfs::tmpfs::frames()
 }
 
 /// Total (cached, dirty) blocks over all volumes.

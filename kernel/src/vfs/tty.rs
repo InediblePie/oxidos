@@ -55,11 +55,13 @@ fn pump() {
     }
 }
 
-/// Wait up to `timeout_ns` for a key press and swallow it; false if none came. The pump is held
-/// off meanwhile: it would otherwise take the key first, to echo it and queue it for a reader.
+/// Show `prompt`, wait up to `timeout_ns` for a key press and swallow it; false if none came. The
+/// pump is held off meanwhile: it would otherwise take the key first, to echo it and queue it for
+/// a reader. It is held from before the prompt appears, so that no answer can be too quick.
 #[cfg(feature = "hwtest")]
-pub fn wait_key(timeout_ns: u64) -> bool {
+pub fn wait_key(prompt: &str, timeout_ns: u64) -> bool {
     let _g = PUMP.lock();
+    crate::println!("{prompt}");
     let t0 = crate::time::monotonic_ns();
     while crate::keyboard::pop_is_empty() {
         if crate::time::monotonic_ns() - t0 >= timeout_ns {

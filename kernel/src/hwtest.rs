@@ -590,8 +590,7 @@ pub fn run() {
         crate::proc::set_next_pid(1);
         return;
     }
-    println!("Press any key to continue to the shell (it starts by itself after 60 s)...");
-    if !crate::vfs::tty::wait_key(60_000_000_000) {
+    if !crate::vfs::tty::wait_key("Press any key to continue to the shell (it starts by itself after 60 s)...", 60_000_000_000) {
         println!("no key pressed; continuing");
     }
     crate::proc::set_next_pid(1);

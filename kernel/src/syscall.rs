@@ -618,7 +618,6 @@ fn sys_spawn_common(me: &Proc, sa: abi::SpawnArgs, extra: Option<(u64, u64)>, fl
         group,
         real,
     )?;
-    child.mem_limit.store(me.mem_limit.load(Ordering::Relaxed), Ordering::Relaxed);
     if flags & abi::spawn2::FOREGROUND != 0 {
         if let Some(f) = stdin {
             let _ = f.tcsetpgrp(child.pgid.load(Ordering::Relaxed));

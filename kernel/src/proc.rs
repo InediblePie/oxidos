@@ -508,7 +508,8 @@ pub fn spawn_as<I: ImageSource + ?Sized>(image: &I, spec: SpawnSpec, pgid: Optio
         exiting: AtomicBool::new(false),
         vmas: crate::sync::Mutex::new(vmas),
         rss: AtomicU64::new(0),
-        mem_limit: AtomicU64::new(abi::MEM_UNLIMITED),
+        // Inherited here, not after `make_ready`: the child may run at once on another CPU.
+        mem_limit: AtomicU64::new(parent.as_ref().map_or(abi::MEM_UNLIMITED, |p| p.mem_limit.load(Ordering::Relaxed))),
         start: Mutex::new(info),
         exe: Mutex::new(String::from(image.path())),
     });
