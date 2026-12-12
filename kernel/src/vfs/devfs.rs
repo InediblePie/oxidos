@@ -1,4 +1,5 @@
-//! Device filesystem: `/dev/console`, `null`, `zero`, `random`, `urandom`, `clock`, `netctl`.
+//! Device filesystem: `/dev/console`, `null`, `zero`, `random`, `urandom`, `clock`, `netctl`,
+//! `wlan`, `gpu`, `gpubuf`, `input`.
 
 use super::*;
 
@@ -20,9 +21,15 @@ enum Dev {
     NetCtl,
     /// The wireless card (`wlan::open`): commands and the log, or the daemon's messages.
     Wlan,
+    /// The display and drawing (`gpu`, ADR 0024): root only.
+    Gpu,
+    /// Maps a surface for whoever knows its key.
+    GpuBuf,
+    /// Keyboard and pointer (`input`): root only.
+    Input,
 }
 
-const DEVICES: [(&str, Dev); 9] = [
+const DEVICES: [(&str, Dev); 12] = [
     ("console", Dev::Console),
     ("null", Dev::Null),
     ("zero", Dev::Zero),
@@ -32,6 +39,9 @@ const DEVICES: [(&str, Dev); 9] = [
     ("ptmx", Dev::Ptmx),
     ("netctl", Dev::NetCtl),
     ("wlan", Dev::Wlan),
+    ("gpu", Dev::Gpu),
+    ("gpubuf", Dev::GpuBuf),
+    ("input", Dev::Input),
 ];
 
 struct DevRoot {
@@ -96,7 +106,7 @@ impl Inode for CharDev {
         FileKind::Char
     }
     fn mode(&self) -> u32 {
-        if matches!(self.dev, Dev::NetCtl | Dev::Clock | Dev::Wlan) { 0o600 } else { 0o666 }
+        if matches!(self.dev, Dev::NetCtl | Dev::Clock | Dev::Wlan | Dev::Gpu | Dev::Input) { 0o600 } else { 0o666 }
     }
     fn read_at(&self, off: u64, buf: &mut [u8]) -> Result<usize> {
         match self.dev {
@@ -110,7 +120,7 @@ impl Inode for CharDev {
                 crate::entropy::fill(buf);
                 Ok(buf.len())
             }
-            Dev::Console | Dev::Ptmx | Dev::Wlan => Err(Errno::Inval), // reached only via open_special
+            Dev::Console | Dev::Ptmx | Dev::Wlan | Dev::Gpu | Dev::GpuBuf | Dev::Input => Err(Errno::Inval), // reached only via open_special
             Dev::Clock => {
                 let text = match crate::rtc::unix_ns() {
                     Some(ns) => alloc::format!("{ns}\n"),
@@ -139,7 +149,7 @@ impl Inode for CharDev {
                 crate::entropy::mix_in(buf);
                 Ok(buf.len())
             }
-            Dev::Console | Dev::Ptmx | Dev::Wlan => Err(Errno::Inval),
+            Dev::Console | Dev::Ptmx | Dev::Wlan | Dev::Gpu | Dev::GpuBuf | Dev::Input => Err(Errno::Inval),
             Dev::Clock => {
                 let text = core::str::from_utf8(buf).map_err(|_| Errno::Inval)?;
                 let mut words = text.split_whitespace();
@@ -165,6 +175,9 @@ impl Inode for CharDev {
             Dev::Console => Some(Arc::new(tty::Console::new())),
             Dev::Ptmx => Some(pty::open_master()),
             Dev::Wlan => Some(crate::wlan::open()),
+            Dev::Gpu => Some(crate::gpu::open()),
+            Dev::GpuBuf => Some(crate::gpu::open_buf()),
+            Dev::Input => Some(crate::input::open()),
             _ => None,
         }
     }

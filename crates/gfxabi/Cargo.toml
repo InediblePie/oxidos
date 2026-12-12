@@ -1,0 +1,6 @@
+[package]
+name = "gfxabi"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

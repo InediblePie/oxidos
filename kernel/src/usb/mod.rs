@@ -55,6 +55,11 @@ pub fn init(devs: &[pci::Device]) -> Vec<UsbDisk> {
                     Ok(()) => info!("{}: port {}: USB keyboard ready", ctrl.name, e.port),
                     Err(err) => warn!("{}: port {}: keyboard setup failed: {err:?}", ctrl.name, e.port),
                 }
+            } else if let Some(i) = e.config.find(CLASS_HID, Some(1), Some(2)) {
+                match start_mouse(&ctrl, &e, i) {
+                    Ok(()) => info!("{}: port {}: USB mouse ready", ctrl.name, e.port),
+                    Err(err) => warn!("{}: port {}: mouse setup failed: {err:?}", ctrl.name, e.port),
+                }
             } else if let Some(i) = e.config.find(CLASS_MASS_STORAGE, Some(msc::SUBCLASS_SCSI), Some(msc::PROTOCOL_BBB)) {
                 match UsbDisk::new(&ctrl, &e, i) {
                     Ok(disk) => {
@@ -78,12 +83,16 @@ fn start_keyboard(ctrl: &Arc<Controller>, e: &xhci::Enumerated, i: &usb::descrip
         e.config.value,
         &[EpSpec { dci: ep.dci(), ep_type: 7, mps: ep.max_packet & 0x7FF, interval: xhci::interval_exponent(e.speed, ep.interval), max_burst: ep.max_burst }],
     )?;
-    // Boot protocol (0) and "report only on change" (idle 0); keyboards may legitimately STALL these.
-    let _ = ctrl.control_nodata(e.slot, 0x21, 0x0B, 0, i.number as u16);
-    let _ = ctrl.control_nodata(e.slot, 0x21, 0x0A, 0, i.number as u16);
+    hid_boot_protocol(ctrl, e.slot, i.number);
     let (ctrl, slot, dci) = (ctrl.clone(), e.slot, ep.dci());
     crate::sched::spawn("usb-kbd", move || keyboard_task(ctrl, slot, dci));
     Ok(())
+}
+
+/// Boot protocol (0) and "report only on change" (idle 0); devices may legitimately STALL these.
+fn hid_boot_protocol(ctrl: &Controller, slot: u8, interface: u8) {
+    let _ = ctrl.control_nodata(slot, 0x21, 0x0B, 0, u16::from(interface));
+    let _ = ctrl.control_nodata(slot, 0x21, 0x0A, 0, u16::from(interface));
 }
 
 fn keyboard_task(ctrl: Arc<Controller>, slot: u8, dci: u8) {
@@ -100,8 +109,14 @@ fn keyboard_task(ctrl: Arc<Controller>, slot: u8, dci: u8) {
         if let Some(c) = ctrl.take_result(pending) {
             if c.ok() {
                 errors = 0;
-                for b in kb.update(&buf.bytes(0, 8), now) {
-                    crate::keyboard::push(b);
+                let report = buf.bytes(0, 8);
+                let bytes = kb.update(&report, now);
+                if usb::hid::emergency_chord(&report) && crate::keyboard::emergency() {
+                    kb.stop_repeat();
+                } else {
+                    for b in bytes {
+                        crate::keyboard::push(b);
+                    }
                 }
             } else {
                 errors += 1;
@@ -123,6 +138,50 @@ fn keyboard_task(ctrl: Arc<Controller>, slot: u8, dci: u8) {
                 crate::keyboard::push(b);
             }
         }
+    }
+}
+
+// ---- mouse --------------------------------------------------------------------------------------
+
+/// Bytes asked for per report: a boot mouse sends three or four.
+const MOUSE_REPORT: u32 = 8;
+
+fn start_mouse(ctrl: &Arc<Controller>, e: &xhci::Enumerated, i: &usb::descriptors::Interface) -> Result<(), UsbError> {
+    let ep = i.endpoints.iter().find(|ep| ep.is_in() && ep.is_interrupt()).ok_or(UsbError::Protocol)?;
+    ctrl.configure(
+        e.slot,
+        e.config.value,
+        &[EpSpec { dci: ep.dci(), ep_type: 7, mps: ep.max_packet & 0x7FF, interval: xhci::interval_exponent(e.speed, ep.interval), max_burst: ep.max_burst }],
+    )?;
+    hid_boot_protocol(ctrl, e.slot, i.number);
+    let (ctrl, slot, dci) = (ctrl.clone(), e.slot, ep.dci());
+    crate::sched::spawn("usb-mouse", move || mouse_task(ctrl, slot, dci));
+    Ok(())
+}
+
+fn mouse_task(ctrl: Arc<Controller>, slot: u8, dci: u8) {
+    let Some(buf) = DmaBuf::new(1) else { return };
+    let mut errors = 0;
+    let Ok(mut pending) = ctrl.queue(slot, dci, buf.phys(), MOUSE_REPORT, true) else { return };
+    loop {
+        crate::sched::sleep_ticks(1);
+        let Some(c) = ctrl.take_result(pending) else { continue };
+        if c.ok() {
+            errors = 0;
+            if let Some(report) = gfxabi::input::usb_mouse(&buf.bytes(0, 4)) {
+                crate::input::pointer(report);
+            }
+        } else {
+            errors += 1;
+            if errors > 20 || ctrl.recover_endpoint(slot, dci).is_err() {
+                return;
+            }
+        }
+        buf.zero();
+        pending = match ctrl.queue(slot, dci, buf.phys(), MOUSE_REPORT, true) {
+            Ok(p) => p,
+            Err(_) => return,
+        };
     }
 }
 

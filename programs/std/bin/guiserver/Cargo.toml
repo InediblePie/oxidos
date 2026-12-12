@@ -1,0 +1,15 @@
+[package]
+name = "guiserver"
+description = "The display server: windows, a panel and a session, started with startgui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gui.workspace = true
+gfxabi.workspace = true
+
+[package.metadata.rustos]
+links = ["startgui"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("rustos"))'] }

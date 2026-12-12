@@ -299,6 +299,15 @@ is not secure. Order matters: each step needs the one before.
 - [ ] Hardware stretch goals (I2C-HID touchpad, USB hubs/hotplug, interrupts/MSI, IOMMU, GPU): see `docs/HARDWARE.md`
 - [ ] aarch64 / riscv64 port via HAL
 
+## M21 - Graphical session (ADR 0024)
+- [x] Graphics layer (`/dev/gpu`, surfaces, software backend), `/dev/input`, PS/2 and USB mouse
+- [x] Intel Gen9 backend: blitter fills and copies, page flips, hardware cursor
+- [x] GUI toolkit, display server (`startgui`), terminal, widget demo, system monitor
+- [ ] GPU and vblank interrupts instead of polling
+- [ ] A session for a normal user (who may take the screen)
+- [ ] Clipboard, keyboard layouts, touchpad gestures and scrolling
+- [ ] Mode setting, external displays, backlight
+
 ## Standing tasks
 - [ ] Keep `docs/DESIGN.md` and `docs/ABI.md` in sync with code
 - [ ] Record significant decisions as ADRs in `docs/adr/`

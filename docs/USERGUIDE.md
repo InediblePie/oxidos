@@ -225,6 +225,12 @@ keyboard sends what a VT100 does (arrows, Home/End, PgUp/PgDn, Delete, Ctrl and 
 layout. `stty` shows the modes; `stty rows 50 cols 132` tells the system the size of a serial
 terminal (it cannot find out by itself); `reset` repairs a terminal a program left in raw mode.
 
+## The graphical session
+`startgui` (`sudo startgui` if you are not root) opens windows: a terminal, a widget
+demonstration and a system monitor. Alt+Enter opens another terminal, Alt+Q closes a window,
+Ctrl+Alt+Q returns to the console, and Ctrl+Alt+Esc forces the way back if the screen stops
+reacting. More in `docs/GUI.md` of the source tree.
+
 ## Installing on a disk
 
 Boot the installer stick (UEFI, Secure Boot off). It logs root in and shows what to do:

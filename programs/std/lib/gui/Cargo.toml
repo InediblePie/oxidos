@@ -1,0 +1,12 @@
+[package]
+name = "gui"
+description = "The GUI framework: devices, drawing, the window protocol and widgets"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gfxabi.workspace = true
+ttf-parser.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("rustos"))'] }

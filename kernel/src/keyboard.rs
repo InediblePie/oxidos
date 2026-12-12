@@ -26,7 +26,15 @@ const MAP_SHIFT: [u8; 58] = *b"\0\x1b!@#$%^&*()_+\x08\tQWERTYUIOP{}\n\0ASDFGHJKL
 /// Producers: PS/2 and serial IRQ handlers (BSP) and the USB keyboard task (any CPU).
 static PUSH_LOCK: crate::sync::IrqLock<()> = crate::sync::IrqLock::new(());
 
+/// A byte typed on a keyboard: to whoever holds `/dev/input`, else to the console.
 pub fn push(c: u8) {
+    if !crate::input::key(c) {
+        push_console(c);
+    }
+}
+
+/// A byte for the console (the serial line's always are).
+pub fn push_console(c: u8) {
     let _g = PUSH_LOCK.lock();
     let head = HEAD.load(Ordering::Relaxed);
     let next = (head + 1) % QUEUE_SIZE;
@@ -75,13 +83,28 @@ fn extended_key(code: u8) -> &'static [u8] {
 /// The keypad without the 0xE0 prefix (scancodes 0x47..=0x53): digits and operators.
 const KEYPAD: [u8; 13] = *b"789-456+1230.";
 
-fn handle_scancode(code: u8) {
+/// Ctrl-Alt-Esc: take the screen and keyboard back from a program that holds them. False if
+/// none does.
+pub fn emergency() -> bool {
+    if !crate::input::grabbed() {
+        return false;
+    }
+    crate::input::release();
+    crate::gpu::force_release();
+    true
+}
+
+/// One byte from the PS/2 keyboard.
+pub fn scancode(code: u8) {
     if code == 0xE0 {
         EXTENDED.store(true, Ordering::Relaxed);
         return;
     }
     let extended = EXTENDED.swap(false, Ordering::Relaxed);
     let (release, key) = (code & 0x80 != 0, code & 0x7F);
+    if key == 0x01 && !release && CTRL.load(Ordering::Relaxed) && ALT.load(Ordering::Relaxed) && emergency() {
+        return;
+    }
     match key {
         // Extended 0x2A/0x36 are "fake shifts" some keyboards wrap around navigation keys.
         0x2A | 0x36 if !extended => SHIFT.store(!release, Ordering::Relaxed),
@@ -122,13 +145,16 @@ fn handle_scancode(code: u8) {
     }
 }
 
+/// The CPU the controller's interrupts go to.
+static IRQ_CPU: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+pub fn irq_cpu() -> u32 {
+    IRQ_CPU.load(Ordering::Relaxed)
+}
+
 pub fn init() -> Result<(), &'static str> {
-    crate::idt::register(KEYBOARD_VECTOR, |_| {
-        // SAFETY: PS/2 data port; reading acknowledges the byte.
-        let code = unsafe { crate::arch::inb(0x60) };
-        crate::entropy::add_event(u64::from(code));
-        handle_scancode(code);
-    });
+    crate::idt::register(KEYBOARD_VECTOR, |_| crate::mouse::service_controller());
     crate::apic::flush_ps2();
-    crate::apic::route_isa_irq(1, KEYBOARD_VECTOR, crate::apic::lapic_id())
+    IRQ_CPU.store(crate::apic::lapic_id(), Ordering::Relaxed);
+    crate::apic::route_isa_irq(1, KEYBOARD_VECTOR, irq_cpu())
 }

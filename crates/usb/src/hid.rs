@@ -96,6 +96,11 @@ fn translate(usage: u8, mods: u8, caps: bool) -> Seq {
     if mods & (LALT | RALT) != 0 { Seq::from(&[0x1b, c]) } else { Seq::from(&[c]) }
 }
 
+/// Whether a report holds Ctrl, Alt and Escape: the chord the kernel keeps for itself.
+pub fn emergency_chord(report: &[u8]) -> bool {
+    report.len() >= 8 && report[0] & (LCTRL | RCTRL) != 0 && report[0] & (LALT | RALT) != 0 && report[2..8].contains(&0x29)
+}
+
 #[derive(Default)]
 pub struct Keyboard {
     prev: [u8; 6],
@@ -108,6 +113,11 @@ pub struct Keyboard {
 impl Keyboard {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The key held down does not repeat: it has done what it was for.
+    pub fn stop_repeat(&mut self) {
+        self.held = None;
     }
 
     /// Process a report at time `now_ms`; returns the bytes for keys pressed since the last one.
@@ -230,5 +240,13 @@ mod tests {
     #[test]
     fn short_reports_are_ignored() {
         assert!(Keyboard::new().update(&[0; 4], 0).is_empty());
+    }
+
+    #[test]
+    fn the_emergency_chord() {
+        assert!(emergency_chord(&[LCTRL | LALT, 0, 0x29, 0, 0, 0, 0, 0]));
+        assert!(emergency_chord(&[RCTRL | RALT, 0, 0, 0x29, 0, 0, 0, 0]));
+        assert!(!emergency_chord(&[LCTRL, 0, 0x29, 0, 0, 0, 0, 0]));
+        assert!(!emergency_chord(&[LCTRL | LALT, 0, 0x04, 0, 0, 0, 0, 0]));
     }
 }

@@ -1,0 +1,12 @@
+[package]
+name = "guictl"
+description = "Control a running GUI: screenshots, input, quit"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gui.workspace = true
+gfxabi.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("rustos"))'] }

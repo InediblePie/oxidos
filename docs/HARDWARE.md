@@ -22,7 +22,9 @@ The production `cargo xtask installer` image contains none of this.
 |---|---|---|---|
 | Boot | Limine 9.x, UEFI only | HW (E2-9000e) | Secure Boot off. No legacy BIOS. |
 | CPU / SMP | LAPIC/IO-APIC, AP bring-up, 100 Hz timer | HW (single laptop) | xAPIC, and x2APIC when the firmware enables it (QEMU-tested). |
-| Display | Limine framebuffer text console | HW | No GPU driver; RAM character grid, never reads VRAM. |
+| Display | Limine framebuffer text console | HW | RAM character grid, never reads VRAM. |
+| Graphics | `kernel/src/gpu` (ADR 0024) | HW (Intel UHD 620 `8086:5917`), QEMU (software) | Intel Gen9: blitter, page flips, cursor, firmware mode only. Other ids of the generation are untested. Elsewhere the CPU draws. |
+| Pointer (PS/2 port) | `kernel/src/mouse.rs` | HW (Latitude 7490 touchpad), QEMU | Mouse protocol; a laptop touchpad answers as one. No gestures or scrolling from the touchpad. |
 | Keyboard (PS/2) | i8042 via IO-APIC | HW | Laptop keyboards are almost always PS/2 behind the EC. Absence of an i8042 is tolerated. |
 | Keyboard (USB) | xHCI + HID boot protocol (`kernel/src/usb`) | QEMU | Root-port devices present at boot only. |
 | USB storage | xHCI + bulk-only SCSI (`usb/mod.rs`) | QEMU | Same limits. Mounted as the root only with a `rustos-root` partition. |

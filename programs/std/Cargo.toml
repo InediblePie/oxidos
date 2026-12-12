@@ -11,7 +11,10 @@ edition = "2024"
 
 # What programs may depend on: `name.workspace = true` in their Cargo.toml.
 [workspace.dependencies]
+# from crates.io (vendored)
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 # libraries of this workspace
+gui = { path = "lib/gui" }
 ruit = { path = "lib/ruit" }
 scpproto = { path = "lib/scpproto" }
 ssh = { path = "lib/ssh" }
@@ -23,6 +26,7 @@ acpitab = { path = "../../crates/acpitab" }
 blockcache = { path = "../../crates/blockcache" }
 dhcp = { path = "../../crates/dhcp" }
 fat32 = { path = "../../crates/fat32" }
+gfxabi = { path = "../../crates/gfxabi" }
 gpt = { path = "../../crates/gpt" }
 http = { path = "../../crates/http" }
 lineedit = { path = "../../crates/lineedit" }

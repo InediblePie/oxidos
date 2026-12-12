@@ -15,11 +15,14 @@ mod cpustate;
 mod kstack;
 mod futex;
 mod gdt;
+mod gpu;
 mod idt;
 mod initramfs;
+mod input;
 mod heap;
 mod keyboard;
 mod mem;
+mod mouse;
 mod net;
 mod pci;
 mod percpu;
@@ -140,6 +143,7 @@ extern "C" fn _start() -> ! {
     let disks = storage::probe(&pci_devices);
     vfs::init(disks);
     wlan::init(&pci_devices);
+    gpu::init(&pci_devices);
     net::init(&pci_devices);
     if let Err(e) = serial::init_rx() {
         warn!("serial input unavailable: {e}");
@@ -220,6 +224,9 @@ fn panic(info: &PanicInfo) -> ! {
         serial::force_unlock();
         console::force_unlock();
     }
+    // Put the console back on screen if a program had it.
+    gpu::panic_restore();
+    console::resume();
     println!("\n*** KERNEL PANIC ***\n{info}");
     #[cfg(feature = "selftest")]
     qemu::exit(qemu::ExitCode::Failed);

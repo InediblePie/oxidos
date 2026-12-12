@@ -36,6 +36,11 @@ vendor/<crate>/, and in each pinned source (docs/BUILD-INPUTS.md).
   license: BSD-2-Clause-Patent; submodules under their own licenses (OpenSSL: Apache-2.0, MbedTLS: Apache-2.0 OR GPL-2.0-or-later, Brotli: MIT, Oniguruma: BSD-2-Clause, ...)
   text:    dist/firmware/License.txt and dist/firmware/licenses/
 
+* DejaVu Sans and Sans Mono fonts (/usr/share/fonts/dejavu, unmodified)
+  version: 2.37
+  license: Bitstream Vera Fonts license; DejaVu changes are in the public domain
+  text:    /usr/share/fonts/dejavu/LICENSE on the system
+
 * Intel 8265 Wi-Fi firmware (/lib/firmware; a binary by Intel, not built here)
   version: 36 (linux-firmware 20261124)
   license: Intel's redistribution license: binary form, unmodified, no reverse engineering
@@ -169,6 +174,7 @@ syn | 2.0.119 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
 syn | 3.0.10 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
 thiserror | 2.0.21 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
+ttf-parser | 0.25.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
 typenum | 1.20.1 | MIT OR Apache-2.0 | LICENSE, LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
 unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | LICENSE-APACHE, LICENSE-MIT, LICENSE-UNICODE | kernel/no_std userland/host tools; std userland
 universal-hash | 0.6.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland

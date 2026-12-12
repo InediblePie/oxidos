@@ -112,6 +112,12 @@ Wi-Fi (ADR 0023), DECIDED: an Intel 8265 driver in the kernel, WPA2-Personal joi
 service (`/bin/wlan`) through `/dev/wlan`. The one interface is the cable while it has a link,
 otherwise Wi-Fi.
 
+### 4.8 Graphics and input (ADR 0024)
+`/dev/gpu` gives surfaces, fills, copies, present and a cursor; a `Backend` does them (software on
+any framebuffer, Intel Gen9 on the hardware). `/dev/input` hands the keyboard and pointer to one
+program. The display server, `startgui`, is an ordinary program; windows talk to it over loopback
+TCP and share surfaces with it. See `docs/GUI.md`.
+
 ## 5. Userland
 
 - **Rust `std` port:** add a target and `std::sys::<os>` platform layer (threads, fs, io, time, process, alloc, env, args). Needs a stable-enough ABI first, so milestone M9 follows the syscall design. Before that, userland is `no_std` + `libsys`.

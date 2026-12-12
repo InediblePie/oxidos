@@ -1,0 +1,8 @@
+[package]
+name = "gpubench"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gui.workspace = true
+gfxabi.workspace = true

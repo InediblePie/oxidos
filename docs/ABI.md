@@ -221,3 +221,12 @@ A ping socket's `sendto` sends one echo request with the buffer as its data and 
 New errors (Linux values): `NotSock`, `DestAddrReq`, `MsgSize`, `OpNotSupp`, `AddrInUse`, `AddrNotAvail`, `NetUnreach`, `ConnAborted`, `ConnReset`, `IsConn`, `NotConn`, `ConnRefused`, `HostUnreach`, `Already`, `InProgress`.
 
 No existing struct or call changed.
+
+## Graphics and input devices (ADR 0024)
+No system calls; the formats are in `crates/gfxabi`.
+- `/dev/gpu` (root): each write is one request (`gfxabi::proto::Request`); a read returns the reply
+  of the last one. `Acquire` fails with `Again` while another handle owns the screen; closing the
+  owner gives the screen back to the console.
+- `/dev/gpubuf`: write a surface's 8-byte key, then `mmap` the handle (shared).
+- `/dev/input` (root): the first opener holds the input until it closes; a read returns whole
+  16-byte events (`gfxabi::input::Event`). `poll` and non-blocking mode work.

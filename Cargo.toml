@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["kernel", "xtask", "crates/mm", "crates/slab", "crates/abi", "crates/elf", "crates/rld", "crates/dynlink", "crates/cfloat", "crates/ustar", "crates/vfspath", "crates/acpitab", "crates/blockcache", "crates/rfs", "crates/gpt", "crates/usb", "crates/fat32", "crates/shlang", "crates/lineedit", "crates/accounts", "crates/csprng", "crates/sntp", "crates/dns", "crates/dhcp", "crates/svc", "crates/telnet", "crates/http", "crates/linkguard", "crates/wlan", "crates/iwl", "tools/rfstool", "programs/nostd/bin/*", "programs/nostd/lib/*", "user/hello", "user/pie", "programs/runtime/ld", "user/plug", "user/plug2", "user/dyntest", "programs/runtime/rlibc", "programs/runtime/rlibc/panic"]
+members = ["kernel", "xtask", "crates/mm", "crates/slab", "crates/abi", "crates/elf", "crates/rld", "crates/dynlink", "crates/cfloat", "crates/ustar", "crates/vfspath", "crates/acpitab", "crates/blockcache", "crates/rfs", "crates/gpt", "crates/usb", "crates/fat32", "crates/shlang", "crates/lineedit", "crates/accounts", "crates/csprng", "crates/sntp", "crates/dns", "crates/dhcp", "crates/svc", "crates/telnet", "crates/http", "crates/linkguard", "crates/wlan", "crates/iwl", "crates/gfxabi", "crates/igpu", "tools/rfstool", "programs/nostd/bin/*", "programs/nostd/lib/*", "user/hello", "user/pie", "programs/runtime/ld", "user/plug", "user/plug2", "user/dyntest", "programs/runtime/rlibc", "programs/runtime/rlibc/panic"]
 
 # Dependencies of the `no_std` programs (programs/nostd), so their manifests need no relative paths.
 [workspace.dependencies]

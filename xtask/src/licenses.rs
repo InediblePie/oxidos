@@ -149,6 +149,12 @@ pub fn notice_text() -> String {
             "dist/firmware/License.txt and dist/firmware/licenses/".into(),
         ),
         (
+            "DejaVu Sans and Sans Mono fonts (/usr/share/fonts/dejavu, unmodified)".into(),
+            ver("dejavu-fonts"),
+            "Bitstream Vera Fonts license; DejaVu changes are in the public domain".into(),
+            "/usr/share/fonts/dejavu/LICENSE on the system".into(),
+        ),
+        (
             "Intel 8265 Wi-Fi firmware (/lib/firmware; a binary by Intel, not built here)".into(),
             ver("iwlwifi-8265"),
             "Intel's redistribution license: binary form, unmodified, no reverse engineering".into(),

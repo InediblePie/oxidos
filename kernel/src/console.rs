@@ -88,6 +88,8 @@ struct Console {
     private: bool,
     saved: (usize, usize),
     cursor_on: bool,
+    /// A program owns the screen (`gpu`): keep the text, draw nothing.
+    suspended: bool,
     /// Cell the cursor block is currently drawn over.
     cursor_at: Option<(usize, usize)>,
 }
@@ -118,6 +120,9 @@ impl Console {
     }
 
     fn draw_glyph(&self, col: usize, row: usize, cell: Cell, invert: bool) {
+        if self.suspended {
+            return;
+        }
         let glyph = BASIC_LEGACY[(cell & 0x7F) as usize];
         let attr = (cell >> 8) as usize;
         let (mut fg, mut bg) = (self.pack(PALETTE[attr & 15]), self.pack(PALETTE[attr >> 4]));
@@ -475,6 +480,7 @@ pub fn init(fb: &Framebuffer) -> bool {
         private: false,
         saved: (0, 0),
         cursor_on: true,
+        suspended: false,
         cursor_at: None,
     };
     if console.cols < 2 || console.rows < 2 {
@@ -491,6 +497,30 @@ pub fn write_str(s: &str) {
         for ch in s.chars() {
             c.put_char(ch);
         }
+        c.show_cursor();
+    }
+}
+
+/// Stop drawing: a program is taking the screen.
+pub fn suspend() {
+    if let Some(c) = CONSOLE.lock().as_mut() {
+        c.suspended = true;
+    }
+}
+
+/// Draw everything again.
+pub fn resume() {
+    if let Some(c) = CONSOLE.lock().as_mut() {
+        if !core::mem::replace(&mut c.suspended, false) {
+            return;
+        }
+        c.fill_rows(0, c.height, c.pack(PALETTE[0]));
+        for i in 0..c.cols * c.rows {
+            // SAFETY: inside the grid; we hold the console lock.
+            unsafe { *c.shown.add(i) = STALE };
+        }
+        c.sync_rows(0, c.rows);
+        c.cursor_at = None;
         c.show_cursor();
     }
 }

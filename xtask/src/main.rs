@@ -385,6 +385,21 @@ const TEST_ONLY: &[&str] = &[
 /// `/bin`, shared libraries in `/lib` (programs.rs).
 ///
 /// `tests` adds the test programs (`stdtest`); production images leave them out.
+/// The GUI's fonts, unmodified from the pinned DejaVu release, with their license (ADR 0024).
+fn install_fonts(stage: &Path) {
+    let archive = sources::fetch("dejavu-fonts");
+    let unpacked = root().join("target/fonts");
+    let _ = fs::remove_dir_all(&unpacked);
+    fs::create_dir_all(&unpacked).unwrap();
+    run(Command::new("tar").arg("-xjf").arg(&archive).arg("--strip-components=1").arg("-C").arg(&unpacked));
+    let fonts = stage.join("usr/share/fonts/dejavu");
+    fs::create_dir_all(&fonts).unwrap();
+    for name in ["DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf"] {
+        fs::copy(unpacked.join("ttf").join(name), fonts.join(name)).unwrap_or_else(|e| die(&format!("{name}: {e}")));
+    }
+    fs::copy(unpacked.join("LICENSE"), fonts.join("LICENSE")).unwrap();
+}
+
 fn initramfs(tests: bool) -> PathBuf {
     let dynout = build_dynamic();
     let dynlib = dynout.join("lib");
@@ -413,6 +428,7 @@ fn initramfs(tests: bool) -> PathBuf {
     let doc = stage.join("usr/share/doc/rustos");
     fs::create_dir_all(&doc).unwrap();
     fs::copy(root().join("docs/USERGUIDE.md"), doc.join("USERGUIDE.md")).unwrap();
+    install_fonts(&stage);
     // The project's license and the third-party notices (the full texts are on the root
     // filesystem, /usr/share/doc/rustos/licenses: rootimg::stage, ADR 0015).
     fs::copy(root().join("LICENSE"), doc.join("LICENSE")).unwrap();

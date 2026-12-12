@@ -480,6 +480,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gdemo"
+version = "0.1.0"
+dependencies = [
+ "gui",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.4.4"
 dependencies = [
@@ -488,6 +495,10 @@ dependencies = [
  "r-efi",
  "rand_core",
 ]
+
+[[package]]
+name = "gfxabi"
+version = "0.1.0"
 
 [[package]]
 name = "ghash"
@@ -499,8 +510,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "gmon"
+version = "0.1.0"
+dependencies = [
+ "gui",
+]
+
+[[package]]
 name = "gpt"
 version = "0.1.0"
+
+[[package]]
+name = "gpubench"
+version = "0.1.0"
+dependencies = [
+ "gfxabi",
+ "gui",
+]
 
 [[package]]
 name = "grep"
@@ -540,6 +566,37 @@ name = "groups"
 version = "0.1.0"
 dependencies = [
  "utils",
+]
+
+[[package]]
+name = "gterm"
+version = "0.1.0"
+dependencies = [
+ "gui",
+]
+
+[[package]]
+name = "gui"
+version = "0.1.0"
+dependencies = [
+ "gfxabi",
+ "ttf-parser",
+]
+
+[[package]]
+name = "guictl"
+version = "0.1.0"
+dependencies = [
+ "gfxabi",
+ "gui",
+]
+
+[[package]]
+name = "guiserver"
+version = "0.1.0"
+dependencies = [
+ "gfxabi",
+ "gui",
 ]
 
 [[package]]
@@ -1366,6 +1423,12 @@ dependencies = [
 [[package]]
 name = "true"
 version = "0.1.0"
+
+[[package]]
+name = "ttf-parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "typenum"

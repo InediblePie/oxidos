@@ -135,3 +135,12 @@ url = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261124/LICENSES
 sha256 = "16d5040c7cf851fc693b7542e20870935b99802533ea1bfd231c377a2305e5c5"
 version = "linux-firmware 20261124"
 license = "LicenseRef-LICENCE.iwlwifi_firmware"
+
+# ---- Fonts: data copied into the images unmodified (ADR 0024) ------------------------------------
+
+[dejavu-fonts]
+url = "https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.tar.bz2"
+sha256 = "fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7"
+version = "2.37"
+license = "Bitstream-Vera AND public domain (DejaVu changes)"
+note = "DejaVu Sans and Sans Mono for the GUI, installed in /usr/share/fonts"

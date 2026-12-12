@@ -1,0 +1,295 @@
+//! A program's side of a window: connect, draw when something happens, commit.
+
+use crate::Ui;
+use crate::proto::{ANYWHERE, ToClient, ToServer};
+use std::time::Duration;
+
+/// What a window should be.
+#[derive(Clone, Debug)]
+pub struct Window {
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+    pub resizable: bool,
+    /// Where its content goes; `None` leaves it to the server.
+    pub position: Option<(i32, i32)>,
+}
+
+impl Window {
+    pub fn new(title: &str, width: u32, height: u32) -> Window {
+        Window { title: title.to_string(), width, height, resizable: true, position: None }
+    }
+
+    #[cfg_attr(not(target_os = "rustos"), allow(dead_code))]
+    fn create_message(&self) -> ToServer {
+        // `startgui` can say where a program's first window goes: GUI_POSITION=x,y,width,height.
+        let placed = std::env::var("GUI_POSITION").ok().and_then(|p| {
+            let n: Vec<i32> = p.split(',').filter_map(|v| v.parse().ok()).collect();
+            (n.len() == 4).then(|| (n[0], n[1], n[2], n[3]))
+        });
+        let (x, y, width, height) = match placed {
+            Some((x, y, w, h)) => (x, y, w as u32, h as u32),
+            None => {
+                let (x, y) = self.position.unwrap_or((ANYWHERE, ANYWHERE));
+                (x, y, self.width, self.height)
+            }
+        };
+        ToServer::Create { width, height, resizable: self.resizable, x, y, title: self.title.clone() }
+    }
+}
+
+/// Wakes a program's window loop from another thread.
+#[derive(Clone)]
+pub struct Waker(std::sync::mpsc::Sender<Event>);
+
+impl Waker {
+    /// False once the window is gone.
+    pub fn wake(&self) -> bool {
+        self.0.send(Event::Woken).is_ok()
+    }
+}
+
+#[cfg_attr(not(target_os = "rustos"), allow(dead_code))]
+enum Event {
+    Server(ToClient),
+    Gone,
+    Woken,
+}
+
+/// A program with a window.
+pub trait App {
+    /// Draw the window and react to `ui.input`.
+    fn ui(&mut self, ui: &mut Ui);
+    /// Called before the window appears.
+    fn started(&mut self, _waker: Waker) {}
+    /// Another thread woke the loop; true to draw again.
+    fn woken(&mut self) -> bool {
+        true
+    }
+    /// Draw frame after frame, as fast as the screen shows them.
+    fn animating(&self) -> bool {
+        false
+    }
+    /// Draw again after this long even if nothing happens.
+    fn refresh(&self) -> Option<Duration> {
+        None
+    }
+    /// A new title, when it changed.
+    fn title(&mut self) -> Option<String> {
+        None
+    }
+    /// False ends [`run`].
+    fn running(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(target_os = "rustos")]
+mod imp {
+    use super::*;
+    use crate::device::Mapping;
+    use crate::proto::{receive, send};
+    use crate::ui::{Input, Memory};
+    use crate::{Canvas, Fonts};
+    use std::io;
+    use std::net::TcpStream;
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+    use std::time::Instant;
+
+    /// Open a connection to the display server and say hello.
+    pub fn connect() -> io::Result<TcpStream> {
+        let (address, cookie) = match (std::env::var("GUI_DISPLAY"), std::env::var("GUI_COOKIE")) {
+            (Ok(a), Ok(c)) => (a, c),
+            // Not started by the server (a login over the network): root may still read where
+            // it is.
+            _ => {
+                let text = std::fs::read_to_string("/run/gui.display").map_err(|_| io::Error::other("no GUI is running (start one with startgui)"))?;
+                let mut words = text.split_whitespace();
+                (words.next().unwrap_or_default().to_string(), words.next().unwrap_or_default().to_string())
+            }
+        };
+        let mut stream = TcpStream::connect(&address)?;
+        send(&mut stream, &ToServer::Hello { cookie }.encode())?;
+        Ok(stream)
+    }
+
+    struct Surfaces {
+        serial: u32,
+        maps: [Mapping; 2],
+        /// The surface committed last.
+        front: usize,
+        /// Its frame is not on the screen yet: the other surface may still be read.
+        waiting: bool,
+    }
+
+    struct Frames<'f> {
+        fonts: &'f Fonts,
+        /// The frame is drawn here first, whether or not a surface is free.
+        back: Vec<u32>,
+        width: i32,
+        height: i32,
+        memory: Memory,
+        dirty: bool,
+    }
+
+    impl Frames<'_> {
+        fn draw(&mut self, app: &mut impl App, input: &mut Input) {
+            // A widget may change what was drawn before it: then draw once more.
+            for _ in 0..3 {
+                let canvas = Canvas::new(&mut self.back, self.width, self.height, self.width as usize);
+                let mut ui = Ui::new(canvas, self.fonts, input, &mut self.memory);
+                app.ui(&mut ui);
+                let again = ui.repaint;
+                input.pressed = false;
+                input.released = false;
+                input.scroll = 0;
+                input.keys.clear();
+                self.dirty = true;
+                if !again {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn events(stream: TcpStream) -> io::Result<(Waker, Receiver<Event>)> {
+        let (tx, rx) = channel();
+        let waker = Waker(tx.clone());
+        let mut stream = stream;
+        std::thread::spawn(move || {
+            while let Ok(Some(body)) = receive(&mut stream) {
+                let Some(m) = ToClient::decode(&body) else { break };
+                if tx.send(Event::Server(m)).is_err() {
+                    return;
+                }
+            }
+            let _ = tx.send(Event::Gone);
+        });
+        Ok((waker, rx))
+    }
+
+    /// Show `window` and run `app` until it ends or the user closes the window.
+    pub fn run(window: Window, mut app: impl App) -> io::Result<()> {
+        let fonts = Fonts::load()?;
+        let mut stream = connect()?;
+        send(&mut stream, &window.create_message().encode())?;
+        let (waker, rx) = events(stream.try_clone()?)?;
+        app.started(waker);
+
+        let mut surfaces: Option<Surfaces> = None;
+        let mut frames = Frames { fonts: &fonts, back: Vec::new(), width: 0, height: 0, memory: Memory::default(), dirty: false };
+        let mut input = Input::default();
+        let mut last_drawn = Instant::now();
+        let mut left_over = None;
+        while app.running() {
+            // Sleep until something happens or a timed redraw is due.
+            let busy = app.animating() && surfaces.as_ref().is_some_and(|s| !s.waiting);
+            let wait = if busy {
+                Duration::ZERO
+            } else {
+                app.refresh().map_or(Duration::from_secs(3600), |r| r.saturating_sub(last_drawn.elapsed()))
+            };
+            let first = match left_over.take().map_or_else(|| rx.recv_timeout(wait), Ok) {
+                Ok(e) => Some(e),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
+            let mut redraw = first.is_none() && surfaces.is_some();
+            let mut next = first;
+            // A flood of events (a program's output) must not put off drawing for ever.
+            for _ in 0..256 {
+                let Some(event) = next else { break };
+                match event {
+                    Event::Gone => return Ok(()),
+                    Event::Woken => redraw |= app.woken(),
+                    Event::Server(ToClient::Configure { serial, width, height, stride, keys }) => {
+                        let maps = [Mapping::open(keys[0], width, height, stride)?, Mapping::open(keys[1], width, height, stride)?];
+                        surfaces = Some(Surfaces { serial, maps, front: 1, waiting: false });
+                        (frames.width, frames.height) = (width as i32, height as i32);
+                        frames.back = vec![0; (width * height) as usize];
+                        redraw = true;
+                    }
+                    Event::Server(ToClient::Presented { serial }) => {
+                        if let Some(s) = surfaces.as_mut().filter(|s| s.serial == serial) {
+                            s.waiting = false;
+                        }
+                    }
+                    Event::Server(ToClient::Motion { x, y }) => {
+                        (input.x, input.y, input.inside) = (x, y, true);
+                        redraw = true;
+                    }
+                    Event::Server(ToClient::Button { button, down, x, y }) => {
+                        // Keys typed before the click act on what had the focus then.
+                        if !input.keys.is_empty() && surfaces.is_some() {
+                            frames.draw(&mut app, &mut input);
+                        }
+                        (input.x, input.y, input.inside) = (x, y, true);
+                        if button == gfxabi::input::button::LEFT {
+                            input.down = down;
+                            input.pressed |= down;
+                            input.released |= !down;
+                            // Each press and release gets a frame of its own.
+                            if surfaces.is_some() {
+                                frames.draw(&mut app, &mut input);
+                            }
+                        }
+                    }
+                    Event::Server(ToClient::Scroll { dy }) => {
+                        input.scroll += dy;
+                        redraw = true;
+                    }
+                    Event::Server(ToClient::Leave) => {
+                        input.inside = false;
+                        redraw = true;
+                    }
+                    Event::Server(ToClient::Key(bytes)) => {
+                        input.keys.extend_from_slice(&bytes);
+                        redraw = true;
+                    }
+                    Event::Server(ToClient::Focus(on)) => {
+                        input.focused = on;
+                        redraw = true;
+                    }
+                    Event::Server(ToClient::Close) => return Ok(()),
+                    Event::Server(ToClient::Done { .. }) => {}
+                }
+                next = rx.try_recv().ok();
+            }
+            if next.is_some() {
+                // Only reached through the limit above: draw, then go on with this one.
+                left_over = next;
+                redraw = true;
+            }
+            let Some(s) = surfaces.as_mut() else { continue };
+            let due = app.refresh().is_some_and(|r| last_drawn.elapsed() >= r);
+            if redraw || due || (app.animating() && !s.waiting) {
+                frames.draw(&mut app, &mut input);
+                last_drawn = Instant::now();
+            }
+            if frames.dirty && !s.waiting {
+                let buffer = 1 - s.front;
+                let map = &mut s.maps[buffer];
+                let (stride, width) = (map.stride, frames.width as usize);
+                for (to, from) in map.pixels_mut().chunks_mut(stride).zip(frames.back.chunks(width)) {
+                    to[..width].copy_from_slice(from);
+                }
+                send(&mut stream, &ToServer::Commit { serial: s.serial, buffer: buffer as u32 }.encode())?;
+                (s.front, s.waiting) = (buffer, true);
+                frames.dirty = false;
+            }
+            if let Some(title) = app.title() {
+                send(&mut stream, &ToServer::Title(title).encode())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "rustos")]
+pub use imp::{connect, run};
+
+/// Windows exist only on rust_os.
+#[cfg(not(target_os = "rustos"))]
+pub fn run(_window: Window, _app: impl App) -> std::io::Result<()> {
+    Err(std::io::Error::other("windows need rust_os"))
+}

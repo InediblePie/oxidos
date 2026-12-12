@@ -80,7 +80,7 @@ pub fn init_rx() -> Result<(), &'static str> {
         unsafe {
             while inb(COM1 + 5) & 1 != 0 {
                 let b = inb(COM1);
-                crate::keyboard::push(b); // the line discipline maps CR to NL (ICRNL)
+                crate::keyboard::push_console(b); // the line discipline maps CR to NL (ICRNL)
             }
         }
     });
