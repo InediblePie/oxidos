@@ -949,8 +949,8 @@ pub fn init(disks: alloc::vec::Vec<crate::storage::AnyDisk>) {
         name: String,
         dev: crate::storage::AnyDisk,
         range: Option<(u64, u64)>,
-        /// This disk holds the partition the kernel was booted from.
-        booted: bool,
+        /// Where on this disk the partition the kernel was booted from is.
+        boot_part: Option<(u64, u64)>,
     }
     let boot_guid = crate::boot::boot_partition_guid();
     let mut cands: Vec<Cand> = disks
@@ -958,12 +958,12 @@ pub fn init(disks: alloc::vec::Vec<crate::storage::AnyDisk>) {
         .enumerate()
         .map(|(i, mut dev)| {
             let range = root_partition(&mut dev);
-            let booted = boot_guid.is_some_and(|g| disk_has_partition(&mut dev, &g));
-            Cand { name: alloc::format!("disk{i}"), dev, range, booted }
+            let boot_part = boot_guid.and_then(|g| find_partition(&mut dev, &g));
+            Cand { name: alloc::format!("disk{i}"), dev, range, boot_part }
         })
         .collect();
-    let chosen = cands.iter().position(|c| c.booted && c.range.is_some()).or_else(|| cands.iter().position(|c| c.range.is_some()));
-    for c in cands.iter().filter(|c| c.booted) {
+    let chosen = cands.iter().position(|c| c.boot_part.is_some() && c.range.is_some()).or_else(|| cands.iter().position(|c| c.range.is_some()));
+    for c in cands.iter().filter(|c| c.boot_part.is_some()) {
         info!("vfs: booted from {} ({})", c.name, c.dev.kind());
     }
     let ram_wanted = crate::boot::has_flag("root=ram");
@@ -971,11 +971,17 @@ pub fn init(disks: alloc::vec::Vec<crate::storage::AnyDisk>) {
     let mut root_fs: Option<Arc<rfsfs::RfsFs>> = None;
     let mut spare: Option<Arc<rfsfs::RfsFs>> = None;
     let mut raw_nodes: Vec<(String, Arc<dyn Inode>)> = Vec::new();
-    for (idx, Cand { name, dev, range, .. }) in cands.drain(..).enumerate() {
+    for (idx, Cand { name, dev, range, boot_part }) in cands.drain(..).enumerate() {
         let (bus, model, bytes) = (dev.kind(), dev.describe(), dev.block_count() * 4096);
         let row = |reserved| crate::storage::DiskInfo { name: name.clone(), bus, model: model.clone(), bytes, reserved };
         if chosen == Some(idx) {
             let (start, len) = range.unwrap();
+            let dev = crate::storage::SharedDisk::new(dev);
+            if let Some(esp) = boot_part.and_then(|(first, count)| blockcache::Partition::new(dev.clone(), first, count)) {
+                let node = rawdisk::RawDisk::new(esp);
+                rawdisk::register(&node);
+                raw_nodes.push(("esp".into(), node));
+            }
             match rfsfs::RfsFs::mount(blockcache::Partition::new(dev, start, len).expect("range checked")) {
                 Ok(fs) => {
                     let has_init = fs.root().lookup("bin").and_then(|b| b.lookup("init")).is_ok();
@@ -1083,19 +1089,20 @@ fn ram_root() {
     }
 }
 
-/// Does the GPT of `dev` contain a partition with this unique GUID?
-fn disk_has_partition(dev: &mut crate::storage::AnyDisk, guid: &[u8; 16]) -> bool {
+/// `(first block, block count)` of the partition with this unique GUID, if it is on `dev` and
+/// 4 KiB aligned.
+fn find_partition(dev: &mut crate::storage::AnyDisk, guid: &[u8; 16]) -> Option<(u64, u64)> {
     use blockcache::{BLOCK_SIZE, BlockDevice};
     let blocks = (gpt::PRIMARY_SECTORS * gpt::SECTOR).div_ceil(BLOCK_SIZE);
     let mut raw = alloc::vec![0u8; blocks * BLOCK_SIZE];
     for i in 0..blocks {
         let mut b = [0u8; BLOCK_SIZE];
-        if dev.read_block(i as u64, &mut b).is_err() {
-            return false;
-        }
+        dev.read_block(i as u64, &mut b).ok()?;
         raw[i * BLOCK_SIZE..(i + 1) * BLOCK_SIZE].copy_from_slice(&b);
     }
-    gpt::parse(&raw).is_ok_and(|e| e.iter().any(|p| &p.unique_guid == guid))
+    let p = gpt::parse(&raw).ok()?.into_iter().find(|p| &p.unique_guid == guid)?;
+    let per_block = (BLOCK_SIZE / gpt::SECTOR) as u64;
+    (p.first_lba % per_block == 0 && p.sectors() % per_block == 0).then(|| (p.first_lba / per_block, p.sectors() / per_block))
 }
 
 /// Find the root volume of `dev`: `(first block, block count)`. A disk with a GPT must have a

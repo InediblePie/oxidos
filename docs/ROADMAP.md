@@ -230,7 +230,13 @@ Later:
 - [ ] Other NICs: USB CDC-ECM/ASIX/Realtek via xHCI, Realtek r8169
 - [ ] `cargo` fetching crates (needs the TLS stack below, ADR 0022 section 5); then drop the
   vendored-deps requirement of M18 (restores the `RUSTOS-STUB` network crates, docs/SELFHOST.md 18e)
-- [ ] Wi-Fi is out of scope (firmware blobs); see `docs/HARDWARE.md`
+- [ ] Wi-Fi on the Latitude 7490, WPA2-Personal (ADR 0023)
+  - [x] `crates/wlan`: frames, WPA2 handshakes, join state machine (host tests only)
+  - [x] The card is an Intel 8265 (`8086:24fd`)
+  - [x] Replace the kernel on the running laptop without reflashing: `kupdate`
+  - [x] Driver: the firmware loads and reports alive (`echo start > /dev/wlan`, `/sys/wlan`)
+  - [ ] Driver: command queue, NVM, calibration, runtime image, scan
+  - [ ] Join a network (`/dev/wlan`, `wland`), then data and DHCP
 
 ## M19b - Cryptography, TLS and SSH (ADR 0022)
 Why: everything on the network is plain text (HTTP, Telnet passwords), and the only random source

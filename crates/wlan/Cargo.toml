@@ -1,0 +1,8 @@
+[package]
+name = "wlan"
+version.workspace = true
+edition.workspace = true
+description = "802.11 station: frames, WPA2-Personal and the join state machine (pure logic, host-tested; ADR 0023)"
+
+[dependencies]
+aes = "0.9"

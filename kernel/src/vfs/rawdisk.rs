@@ -1,19 +1,21 @@
-//! Raw block devices: `/dev/diskN` (root only, regular-file semantics: size, read/write at any
-//! byte offset). Only disks the kernel is not using (the disk holding the root volume is not offered).
+//! Raw block devices (root only, regular-file semantics: size, read/write at any byte offset):
+//! `/dev/diskN`, the disks the kernel is not using, and `/dev/esp`, the partition it was booted
+//! from on the disk that holds the root volume (`kupdate`). The root volume is never offered.
 
 use super::*;
-use crate::{storage::AnyDisk, sync::Mutex};
+use crate::sync::Mutex;
+use alloc::boxed::Box;
 use blockcache::{BLOCK_SIZE, BlockDevice};
 
 pub struct RawDisk {
     id: u64,
     bytes: u64,
-    dev: Mutex<AnyDisk>,
+    dev: Mutex<Box<dyn BlockDevice + Send>>,
 }
 
 impl RawDisk {
-    pub fn new(dev: AnyDisk) -> Arc<RawDisk> {
-        Arc::new(RawDisk { id: next_inode_id(), bytes: dev.block_count() * BLOCK_SIZE as u64, dev: Mutex::new(dev) })
+    pub fn new(dev: impl BlockDevice + Send + 'static) -> Arc<RawDisk> {
+        Arc::new(RawDisk { id: next_inode_id(), bytes: dev.block_count() * BLOCK_SIZE as u64, dev: Mutex::new(Box::new(dev)) })
     }
 }
 

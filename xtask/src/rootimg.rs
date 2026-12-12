@@ -110,6 +110,13 @@ pub fn stage(esp: &Path, toolchain: bool) -> PathBuf {
     }
     // The license texts of everything on the disk (ADR 0015).
     crate::licenses::install(&st.join("usr/share/doc/rustos/licenses"), toolchain);
+    // Device firmware, unmodified and with its license next to the others (ADR 0023).
+    for (source, dir) in [("iwlwifi-8265", "lib/firmware"), ("iwlwifi-license", "usr/share/doc/rustos/licenses")] {
+        let from = crate::sources::fetch(source);
+        let to = st.join(dir);
+        fs::create_dir_all(&to).unwrap();
+        fs::copy(&from, to.join(from.file_name().unwrap())).unwrap_or_else(|e| die(&format!("{}: {e}", from.display())));
+    }
     // Live and development systems log root in on the console without a password. `install`
     // leaves this file out: an installed system asks who you are.
     fs::write(st.join("etc/autologin"), "root\n").unwrap();

@@ -1,7 +1,7 @@
 //! Block-device discovery: virtio-blk (QEMU), NVMe and USB mass storage behind one enum.
 
-use crate::{ahci::Ahci, nvme::Nvme, pci, usb::UsbDisk, virtio_blk::VirtioBlk};
-use alloc::vec::Vec;
+use crate::{ahci::Ahci, nvme::Nvme, pci, sync::Mutex, usb::UsbDisk, virtio_blk::VirtioBlk};
+use alloc::{sync::Arc, vec::Vec};
 use blockcache::{Block, BlockDevice, IoError};
 
 pub enum AnyDisk {
@@ -45,6 +45,32 @@ impl BlockDevice for AnyDisk {
     }
     fn flush(&mut self) -> Result<(), IoError> {
         each!(self, d => d.flush())
+    }
+}
+
+/// The disk that holds the root volume, shared with `/dev/esp`: the boot partition lives on the
+/// same controller. The lock is held for one request at a time.
+#[derive(Clone)]
+pub struct SharedDisk(Arc<Mutex<AnyDisk>>);
+
+impl SharedDisk {
+    pub fn new(disk: AnyDisk) -> SharedDisk {
+        SharedDisk(Arc::new(Mutex::new(disk)))
+    }
+}
+
+impl BlockDevice for SharedDisk {
+    fn block_count(&self) -> u64 {
+        self.0.lock().block_count()
+    }
+    fn read_block(&mut self, n: u64, buf: &mut Block) -> Result<(), IoError> {
+        self.0.lock().read_block(n, buf)
+    }
+    fn write_block(&mut self, n: u64, buf: &Block) -> Result<(), IoError> {
+        self.0.lock().write_block(n, buf)
+    }
+    fn flush(&mut self) -> Result<(), IoError> {
+        self.0.lock().flush()
     }
 }
 

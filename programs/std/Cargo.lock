@@ -626,6 +626,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kupdate"
+version = "0.1.0"
+dependencies = [
+ "blockcache",
+ "fat32",
+ "gpt",
+ "rfs",
+ "utils",
+]
+
+[[package]]
 name = "less"
 version = "0.1.0"
 dependencies = [

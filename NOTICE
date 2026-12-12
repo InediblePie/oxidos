@@ -36,6 +36,11 @@ vendor/<crate>/, and in each pinned source (docs/BUILD-INPUTS.md).
   license: BSD-2-Clause-Patent; submodules under their own licenses (OpenSSL: Apache-2.0, MbedTLS: Apache-2.0 OR GPL-2.0-or-later, Brotli: MIT, Oniguruma: BSD-2-Clause, ...)
   text:    dist/firmware/License.txt and dist/firmware/licenses/
 
+* Intel 8265 Wi-Fi firmware (/lib/firmware; a binary by Intel, not built here)
+  version: 36 (linux-firmware 20261124)
+  license: Intel's redistribution license: binary form, unmodified, no reverse engineering
+  text:    licenses/LICENCE.iwlwifi_firmware
+
 Build tools that are not shipped: the Debian 13 packages of the build container (gcc,
 binutils, make, cmake, ninja, nasm, acpica-tools, python3, ...; docs/BUILD-INPUTS.md), the
 prebuilt Rust 1.100.0 toolchain used as stage0, and the host clang/lld built from the LLVM
@@ -47,7 +52,7 @@ crate | version | license (Cargo.toml) | license files in vendor/<crate>-<versio
 addr2line | 0.27.1 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | LICENSE-0BSD, LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 aead | 0.6.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
-aes | 0.9.4 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
+aes | 0.9.4 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
 aes-gcm | 0.11.1 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | std userland
 autocfg | 1.5.1 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | std userland
 base16ct | 1.0.0 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | std userland
@@ -62,14 +67,14 @@ cfg-if | 1.0.4 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust stan
 cfg-if | 1.0.5 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
 chacha20 | 0.10.2 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
 chacha20poly1305 | 0.11.0 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | std userland
-cipher | 0.5.2 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
+cipher | 0.5.2 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
 cmov | 0.5.4 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | std userland
 const-oid | 0.10.3 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | std userland
 const_fn | 0.4.12 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
-cpubits | 0.1.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
-cpufeatures | 0.3.2 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
+cpubits | 0.1.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
+cpufeatures | 0.3.2 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
 crypto-bigint | 0.7.12 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | std userland
-crypto-common | 0.2.2 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
+crypto-common | 0.2.2 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
 crypto-primes | 0.7.2 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | std userland
 ctr | 0.10.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
 ctutils | 0.4.9 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | std userland
@@ -101,10 +106,10 @@ heapless | 0.9.4 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_s
 hermit-abi | 0.5.3 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 hkdf | 0.13.0 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
 hmac | 0.13.0 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
-hybrid-array | 0.4.16 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
-inout | 0.2.6 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
+hybrid-array | 0.4.16 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
+inout | 0.2.6 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
 libc | 0.2.189 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
-libc | 0.2.191 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
+libc | 0.2.191 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
 libm | 0.2.16 | MIT | LICENSE.txt | kernel/no_std userland/host tools
 limine | 0.5.0 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 linked_list_allocator | 0.10.6 | Apache-2.0/MIT | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
@@ -164,7 +169,7 @@ syn | 2.0.119 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
 syn | 3.0.10 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
 thiserror | 2.0.21 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
-typenum | 1.20.1 | MIT OR Apache-2.0 | LICENSE, LICENSE-APACHE, LICENSE-MIT | std userland
+typenum | 1.20.1 | MIT OR Apache-2.0 | LICENSE, LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
 unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | LICENSE-APACHE, LICENSE-MIT, LICENSE-UNICODE | kernel/no_std userland/host tools; std userland
 universal-hash | 0.6.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
 untrusted | 0.9.0 | ISC | LICENSE.txt | std userland

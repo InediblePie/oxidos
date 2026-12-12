@@ -82,6 +82,22 @@ impl Device {
         self.addr.write32(0x04, cmd | 0x2 | 0x4);
     }
 
+    /// The bridges between the root and this function, nearest first. Its DMA passes through
+    /// them, so each needs bus mastering too; the firmware only sets that up for devices it
+    /// boots from.
+    pub fn bridges(&self) -> Vec<Device> {
+        const BRIDGE: u8 = 1;
+        let all = enumerate();
+        let mut bus = self.addr.bus;
+        let mut out = Vec::new();
+        while bus != 0 && out.len() < 8 {
+            let Some(b) = all.iter().find(|b| b.header_type == BRIDGE && b.addr.read8(0x19) == bus) else { break };
+            out.push(*b);
+            bus = b.addr.bus;
+        }
+        out
+    }
+
     /// Send the function's interrupt as a message (MSI, edge triggered) to `vector` on the CPU
     /// with local APIC id `dest`, and switch the legacy interrupt line off. False without the
     /// capability, or for an APIC id that a message cannot name without interrupt remapping.

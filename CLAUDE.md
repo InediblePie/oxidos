@@ -269,6 +269,15 @@ Use the background mode so a session can inspect the VM without blocking:
 - QEMU: `cargo xtask telnet-test` (end to end), `RUSTOS_HOSTFWD="2323:23 9000:9000"` for any run. The `telnet` self-test is in `userstd/stdtest/src/net.rs`.
 - Self-tests have no `init`, so orphans stay zombies; a panic in `stdtest` while a service it started still runs shows up only as a self-test timeout (the service holds the output pipe).
 
+## Kernel updates on a running machine
+- `/bin/kupdate` writes a new kernel to `/dev/esp` (the boot partition of the root disk, root only) with a second Limine entry for the last good one (`docs/REMOTE.md`). `/sys/cmdline` has `previous` when that entry booted. Test: `cargo xtask kupdate-test`.
+- The root disk is a `storage::SharedDisk` for this: the root volume and `/dev/esp` share the driver.
+
+## Wi-Fi (ADR 0023)
+- Intel 8265 on the Latitude 7490; WPA2-Personal only. `crates/wlan` (`cargo test -p wlan`) has the frames, handshakes and join state machine. `crates/iwl` parses the firmware file (pinned in `tools/sources.toml`, installed in `/lib/firmware`).
+- `kernel/src/wlan/`: the driver gets the firmware to "alive", nothing more yet. It touches the card only on a write to `/dev/wlan` (`start [runtime]`, `stop`, `dump`, `csr OFF`, `prph ADDR`); state and log in `/sys/wlan`. QEMU has no such card: test on the laptop via `scp` + `kupdate`.
+- Reference for registers and sequences: OpenBSD `sys/dev/pci/if_iwm.c` (ISC). DMA behind a PCIe bridge needs bus mastering on the bridge (`pci::Device::bridges`).
+
 ## Cryptography, TLS, time, SSH (ADR 0022)
 - Randomness: `crates/csprng` (ChaCha20, fast key erasure, `Pool`; host tests with RFC 8439 vectors) behind `kernel/src/entropy.rs` (RDSEED/RDRAND/TSC jitter/RTC at boot; timer, key and packet events folded in later). `/dev/random` = `/dev/urandom` = the CSPRNG, writes mix in (world-writable like Linux); `/sys/random`. `entropy::u64()` for ASLR, TCP ports, smoltcp. The seed file `/var/lib/random-seed` (0600) is loaded and rewritten by `init`, and by `poweroff`/`reboot` (`utils::save_random_seed`).
 - Time: the wall clock is set through root-only `/dev/clock` (`set NS [rtc]`; no syscall, so no ABI bump and no rustc/cargo rebuild), `/sys/clock` shows `wall_source`. `crates/sntp` + `/bin/sntp` (service `sntp`, enabled; `-s` step, `-w` write the RTC, `-f` force a big step, `-d` daemon, whose first step is unlimited). Test: `cargo xtask sntp-test` (fake NTP server `tools/ntp/testserver.py`).

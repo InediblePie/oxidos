@@ -148,6 +148,12 @@ pub fn notice_text() -> String {
             "BSD-2-Clause-Patent; submodules under their own licenses (OpenSSL: Apache-2.0, MbedTLS: Apache-2.0 OR GPL-2.0-or-later, Brotli: MIT, Oniguruma: BSD-2-Clause, ...)".into(),
             "dist/firmware/License.txt and dist/firmware/licenses/".into(),
         ),
+        (
+            "Intel 8265 Wi-Fi firmware (/lib/firmware; a binary by Intel, not built here)".into(),
+            ver("iwlwifi-8265"),
+            "Intel's redistribution license: binary form, unmodified, no reverse engineering".into(),
+            "licenses/LICENCE.iwlwifi_firmware".into(),
+        ),
     ];
     for (what, v, lic, at) in rows {
         s.push_str(&format!("* {what}\n  version: {v}\n  license: {lic}\n  text:    {at}\n\n"));

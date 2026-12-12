@@ -41,6 +41,26 @@ a changed key is refused). Private keys must be without passphrase, so guard the
 `cargo xtask ssh-client-test` runs the client against the system's own `sshd`; it has also been
 used by hand from the laptop to log in to another Linux machine.
 
+## Replacing the kernel without reflashing
+
+`scp` the new kernel over (`cargo xtask build --release` makes `target/x86_64-unknown-none/release/kernel`), then as root:
+
+```sh
+kupdate /root/kernel     # boot it from the next reboot on
+reboot
+kupdate --good           # it works: make it the fallback
+```
+
+`kupdate` rewrites the boot partition (`/dev/esp`). The boot menu then waits three seconds and
+offers `rustos (previous kernel)`: the last one marked good, or before any was, the one in `/boot`
+at the first update. If the new kernel does not come back, turn the machine off and on and pick
+that entry. A power cut while `kupdate` writes (under a second) can leave the disk unbootable.
+
+A system installed before `kupdate` existed has no `/dev/esp`. Boot a current stick on it and run
+`kupdate --disk disk0` (the name is in `/sys/disks`): the disk gets the stick's kernel, keeps its
+own as the fallback entry, and keeps its files. `cargo xtask kupdate-test` covers all of this in
+QEMU.
+
 ## Telnet and `rtel.py` (plain text)
 
 Telnet logins and copying programs over, without reflashing (ADR 0021). Telnet is plain text and

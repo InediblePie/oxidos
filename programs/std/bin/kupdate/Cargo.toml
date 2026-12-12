@@ -1,0 +1,17 @@
+[package]
+name = "kupdate"
+description = "Replace the kernel of a running system, keeping a known-good one in the boot menu"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+fat32.workspace = true
+
+[target.'cfg(target_os = "rustos")'.dependencies]
+blockcache.workspace = true
+gpt.workspace = true
+rfs.workspace = true
+utils.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("rustos"))'] }

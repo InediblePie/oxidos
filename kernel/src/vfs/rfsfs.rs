@@ -13,14 +13,14 @@
 
 use super::*;
 use crate::bufcache::{self, FrameStore, Shrink};
-use crate::storage::AnyDisk;
+use crate::storage::SharedDisk;
 use crate::sync::Mutex as BlockingMutex;
 use alloc::collections::{BTreeMap, BTreeSet};
 use blockcache::{BlockCache, Partition};
 use core::sync::atomic::{AtomicU64, Ordering};
 use rfs::{Ino, Kind, Rfs};
 
-type Disk = BlockCache<Partition<AnyDisk>, FrameStore>;
+type Disk = BlockCache<Partition<SharedDisk>, FrameStore>;
 
 static NEXT_VOLUME: AtomicU64 = AtomicU64::new(2); // 1 is tmpfs
 
@@ -96,7 +96,7 @@ pub struct RfsFs {
 }
 
 impl RfsFs {
-    pub fn mount(dev: Partition<AnyDisk>) -> core::result::Result<Arc<RfsFs>, rfs::Error> {
+    pub fn mount(dev: Partition<SharedDisk>) -> core::result::Result<Arc<RfsFs>, rfs::Error> {
         let cache = BlockCache::with_store(dev, bufcache::capacity(), FrameStore);
         let mut fs = Rfs::mount(cache)?;
         fs.set_clock(clock);

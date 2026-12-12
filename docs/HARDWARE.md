@@ -128,8 +128,10 @@ failed": its initramfs carried a second system inside the 32 MiB kernel heap); f
 9. **Graphics.** Native modesetting (AMD amdgpu is huge; Intel Gen9 is more tractable) and fast
    framebuffer via PAT write-combining. GOP resolution selection for hi-DPI panels.
 10. **Networking, more devices.** Intel PCI Ethernet is done (above). Next candidates: USB Ethernet
-    (CDC-ECM/ASIX/Realtek, for machines without a port) and Realtek r8169. Wi-Fi (MT7922, Intel
-    8265/9560) needs firmware blobs and is a huge task.
+    (CDC-ECM/ASIX/Realtek, for machines without a port) and Realtek r8169. Wi-Fi needs firmware
+    blobs and is a huge task: started for the Latitude 7490 (ADR 0023; its 8265 runs the firmware,
+    no networking yet); MT7922 and
+    Intel 9560 are not planned.
 11. **Audio** (Intel HDA, AMD ACP/Ryzen audio), **Bluetooth** (USB btusb), **webcam** (UVC),
     **SD card reader** (Realtek USB/PCI), **fingerprint reader**: low priority.
 12. **Security / robustness.** SMEP/SMAP, guard pages on kernel stacks, Secure Boot signing

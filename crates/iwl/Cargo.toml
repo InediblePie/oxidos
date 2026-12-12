@@ -1,0 +1,7 @@
+[package]
+name = "iwl"
+version.workspace = true
+edition.workspace = true
+description = "Intel 8265 Wi-Fi: the firmware file and message formats (pure logic, host-tested; ADR 0023)"
+
+[dependencies]

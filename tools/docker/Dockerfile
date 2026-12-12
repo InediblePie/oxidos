@@ -63,9 +63,10 @@ COPY . /build/rust_os
 # before use, and copied out into the layer for the next stages.
 RUN --mount=type=cache,id=rustos-sources,target=/cache/sources \
     cargo build -q --locked --offline -p xtask \
- && RUSTOS_SOURCES=/cache/sources cargo xtask fetch rustc-src limine edk2 \
+ && RUSTOS_SOURCES=/cache/sources cargo xtask fetch rustc-src limine edk2 iwlwifi-8265 iwlwifi-license \
  && mkdir -p /sources \
- && cp /cache/sources/rustc-1.100.0-src.tar.xz /cache/sources/limine-9.6.7.tar.xz /sources/ \
+ && cp /cache/sources/rustc-1.100.0-src.tar.xz /cache/sources/limine-9.6.7.tar.xz \
+      /cache/sources/iwlwifi-8265-36.ucode /cache/sources/LICENCE.iwlwifi_firmware /sources/ \
  && cp -a /cache/sources/edk2 /sources/edk2 \
  && rm -rf /build/rust_os/target
 
@@ -139,7 +140,8 @@ COPY --from=cxxrt /build/rust_os/target/llvm/cxxrt target/llvm/cxxrt
 COPY --from=llvm-cross /build/rust_os/target/llvm/cross target/llvm/cross
 COPY --from=limine /build/rust_os/target/limine-uefi target/limine-uefi
 COPY --from=ovmf /build/rust_os/target/ovmf target/ovmf
-COPY --from=fetch /sources/rustc-1.100.0-src.tar.xz target/sources/
+COPY --from=fetch /sources/rustc-1.100.0-src.tar.xz /sources/iwlwifi-8265-36.ucode /sources/LICENCE.iwlwifi_firmware \
+     target/sources/
 COPY . /build/rust_os
 RUN --network=none cargo xtask notice --check
 # rustc and cargo for rust_os (they need rld, libc.a and ld-rustos.so, which `cargo xtask toolchain`

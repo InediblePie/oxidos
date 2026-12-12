@@ -231,6 +231,22 @@ pub fn boot_answering(cmd: Command, answers: &[(&str, &str)], commands: &[&str])
     boot_session(cmd, answers, commands)
 }
 
+/// `text` without terminal control sequences (`ESC [ ...`), which the boot menu puts between
+/// every two characters.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' && chars.clone().next() == Some('[') {
+            chars.next();
+            chars.by_ref().find(|c| ('@'..='~').contains(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn boot_session(mut cmd: Command, answers: &[(&str, &str)], commands: &[&str]) -> String {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -267,7 +283,7 @@ fn boot_session(mut cmd: Command, answers: &[(&str, &str)], commands: &[&str]) -
     let limit: u64 = env::var("RUSTOS_BOOT_TIMEOUT").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
     let start = Instant::now();
     for &(wait, answer) in answers {
-        while !text().contains(wait) {
+        while !plain(&text()).contains(wait) {
             if start.elapsed() > Duration::from_secs(limit) || child.try_wait().unwrap().is_some() {
                 fail(&mut child, &format!("no {wait:?} prompt"), text());
             }
@@ -315,4 +331,53 @@ pub fn test() {
     }
     fsck();
     println!("xtask: usb-test PASSED (booted from the GPT image's root partition, files persisted across power cycles)");
+}
+
+/// `kupdate` on a disk-booted system, in QEMU: replace the kernel, boot the new one, boot the
+/// fallback entry, and give a second installed disk this kernel.
+pub fn kupdate_test() {
+    let img = build_image(None);
+    let other = root().join("target/kupdate-other.img");
+    fs::copy(&img, &other).unwrap();
+    let expect = |log: &str, needle: &str, boot: &str| {
+        if !plain(log).contains(needle) {
+            die(&format!("{boot}: missing {needle:?} in console output:\n{log}"));
+        }
+    };
+
+    println!("xtask: boot 1 (update the kernel)");
+    let log = boot_script(&img, &["kupdate /bin/sh", "cp /boot/kernel /root/new", "kupdate /root/new", "kupdate --good", "poweroff"]);
+    expect(&log, "/bin/sh is not a kernel", "boot 1");
+    expect(&log, "Done. `reboot` starts the new kernel", "boot 1");
+    expect(&log, "reboot into it first", "boot 1");
+    fsck();
+
+    println!("xtask: boot 2 (the new kernel, default entry)");
+    let log = boot_script(&img, &["echo cmdline=[$(cat /sys/cmdline)]", "kupdate --good", "poweroff"]);
+    expect(&log, "previous kernel", "boot 2 (boot menu)");
+    expect(&log, "cmdline=[]", "boot 2");
+    expect(&log, "The running kernel is now the fallback", "boot 2");
+
+    println!("xtask: boot 3 (the fallback entry, chosen in the menu)");
+    let cmd = qemu_cmd(&img, "ovmf_vars_usb.fd");
+    let log = boot_answering(cmd, &[("previous kernel", "\x1b[B")], &["echo cmdline=[$(cat /sys/cmdline)]", "kupdate --good", "poweroff"]);
+    expect(&log, "cmdline=[previous]", "boot 3");
+    expect(&log, "this is the previous kernel", "boot 3");
+    fsck();
+
+    println!("xtask: boot 4 (from one disk, update another)");
+    let bus = |b: &str| b.to_string();
+    let cmd = qemu_cmd_disks(&[(&img, bus("virtio")), (&other, bus("nvme"))], "ovmf_vars_usb.fd");
+    let log = boot_script_with(cmd, &["kupdate --disk disk1", "poweroff"]);
+    expect(&log, "disk1 now boots this kernel", "boot 4");
+    if !rfstool(&["fsck", "--part", other.to_str().unwrap()]) {
+        die("boot 4 left the other disk's root volume damaged");
+    }
+
+    println!("xtask: boot 5 (the updated disk alone)");
+    let cmd = qemu_cmd_disks(&[(&other, bus("nvme"))], "ovmf_vars_usb.fd");
+    let log = boot_script_with(cmd, &["ls /boot", "poweroff"]);
+    expect(&log, "previous kernel", "boot 5 (boot menu)");
+    expect(&log, "kernel.good", "boot 5");
+    println!("xtask: kupdate-test PASSED");
 }

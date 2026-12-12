@@ -1064,6 +1064,7 @@ fn main() {
         Some("usb-run") => usb::run(flag("--headless")),
         Some("usb-fsck") => usb::fsck(),
         Some("usb-test") => usb::test(),
+        Some("kupdate-test") => usb::kupdate_test(),
         Some("telnet-test") => remote::test(),
         Some("tls-test") => tlstest::test(),
         Some("cargo-fetch-test") => cargofetchtest::test(),

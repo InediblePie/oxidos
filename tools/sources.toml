@@ -120,3 +120,18 @@ license = "BSD-2-Clause-Patent"
 "UnitTestFrameworkPkg/Library/CmockaLib/cmocka" = "1cc9cde3448cdd2e000886a26acf1caac2db7cf1"
 "UnitTestFrameworkPkg/Library/GoogleTestLib/googletest" = "86add13493e5c881d7e4ba77fb91c1f57752b3a4"
 "UnitTestFrameworkPkg/Library/SubhookLib/subhook" = "83d4e1ebef3588fae48b69a7352cc21801cb70bc"
+
+# ---- Device firmware: binaries that are copied into the images unmodified (ADR 0023) -------------
+
+[iwlwifi-8265]
+url = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261124/intel/iwlwifi/iwlwifi-8265-36.ucode"
+sha256 = "1336afcd028ed094d1fe33893c84c273bb5711be52970040344a75a12f276d56"
+version = "36 (linux-firmware 20261124)"
+license = "LicenseRef-LICENCE.iwlwifi_firmware"
+note = "Intel 8265 Wi-Fi firmware, installed as /lib/firmware"
+
+[iwlwifi-license]
+url = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261124/LICENSES/LICENCE.iwlwifi_firmware"
+sha256 = "16d5040c7cf851fc693b7542e20870935b99802533ea1bfd231c377a2305e5c5"
+version = "linux-firmware 20261124"
+license = "LicenseRef-LICENCE.iwlwifi_firmware"

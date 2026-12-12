@@ -18,9 +18,11 @@ enum Dev {
     Clock,
     /// Network controller experiments (`net::control`): write a command, read the log.
     NetCtl,
+    /// The wireless card (`wlan::control`): write a command, read the log.
+    Wlan,
 }
 
-const DEVICES: [(&str, Dev); 8] = [
+const DEVICES: [(&str, Dev); 9] = [
     ("console", Dev::Console),
     ("null", Dev::Null),
     ("zero", Dev::Zero),
@@ -29,6 +31,7 @@ const DEVICES: [(&str, Dev); 8] = [
     ("clock", Dev::Clock),
     ("ptmx", Dev::Ptmx),
     ("netctl", Dev::NetCtl),
+    ("wlan", Dev::Wlan),
 ];
 
 struct DevRoot {
@@ -93,7 +96,7 @@ impl Inode for CharDev {
         FileKind::Char
     }
     fn mode(&self) -> u32 {
-        if matches!(self.dev, Dev::NetCtl | Dev::Clock) { 0o600 } else { 0o666 }
+        if matches!(self.dev, Dev::NetCtl | Dev::Clock | Dev::Wlan) { 0o600 } else { 0o666 }
     }
     fn read_at(&self, off: u64, buf: &mut [u8]) -> Result<usize> {
         match self.dev {
@@ -118,8 +121,8 @@ impl Inode for CharDev {
                 buf[..n].copy_from_slice(&text.as_bytes()[from..from + n]);
                 Ok(n)
             }
-            Dev::NetCtl => {
-                let log = crate::net::log();
+            Dev::NetCtl | Dev::Wlan => {
+                let log = if self.dev == Dev::Wlan { crate::wlan::log() } else { crate::net::log() };
                 let from = (off as usize).min(log.len());
                 let n = buf.len().min(log.len() - from);
                 buf[..n].copy_from_slice(&log.as_bytes()[from..from + n]);
@@ -153,6 +156,10 @@ impl Inode for CharDev {
             }
             Dev::NetCtl => {
                 crate::net::control(core::str::from_utf8(buf).map_err(|_| Errno::Inval)?)?;
+                Ok(buf.len())
+            }
+            Dev::Wlan => {
+                crate::wlan::control(core::str::from_utf8(buf).map_err(|_| Errno::Inval)?)?;
                 Ok(buf.len())
             }
         }
