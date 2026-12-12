@@ -22,6 +22,9 @@ fn file() -> Vec<u8> {
     f.extend(section(TLV_SEC_RT, PAGING_SEPARATOR, &[0; 4]));
     f.extend(section(TLV_SEC_RT, 0x1000000, b"paged"));
     f.extend(record(TLV_PHY_SKU, &0x1234u32.to_le_bytes()));
+    f.extend(record(TLV_SCAN_CHANNELS, &52u32.to_le_bytes()));
+    f.extend(record(TLV_DEF_CALIB, &[0u32, 5, 6].map(u32::to_le_bytes).concat()));
+    f.extend(record(TLV_DEF_CALIB, &[1u32, 7, 8].map(u32::to_le_bytes).concat()));
     f.extend(record(999, b"unknown"));
     f
 }
@@ -31,6 +34,7 @@ fn parses() {
     let f = file();
     let fw = parse(&f).unwrap();
     assert_eq!((fw.version.as_str(), fw.phy_config), ("test", 0x1234));
+    assert_eq!((fw.scan_channels, fw.runtime_calibration, fw.init_calibration), (52, [5, 6], [7, 8]));
     let [one, two] = fw.runtime.processors();
     assert_eq!((one.len(), one[0].data, two.len(), two[0].data), (1, &b"first"[..], 1, &b"second"[..]));
     let [one, two] = fw.init.processors();
@@ -81,5 +85,101 @@ fn the_real_file() {
         assert!(!one.is_empty() && !two.is_empty());
     }
     println!("{} phy {:#x} paging {}", fw.version, fw.phy_config, fw.paging_size);
+    println!("scan channels {} calibration {:x?} / {:x?}", fw.scan_channels, fw.runtime_calibration, fw.init_calibration);
+    assert_eq!(fw.scan_channels, 52);
+    assert!(fw.runtime_calibration != [0; 2] && fw.init_calibration != [0; 2]);
     assert_eq!(fw.init.sections.iter().map(|s| s.data.len()).max().map(|n| n <= 0x5_0000), Some(true));
+}
+
+#[test]
+fn command_headers() {
+    assert_eq!(msg::command(msg::cmd::PHY_DB, 7, &[1, 2]), [0x6C, 0, 7, 0, 1, 2]);
+    assert_eq!(msg::command(msg::cmd::PAGING, 9, &[1, 2]), [0x4F, 1, 9, 0, 2, 0, 0, 0, 1, 2]);
+}
+
+#[test]
+fn command_sizes() {
+    // The sizes of the reference driver's structures.
+    let channels: Vec<msg::Channel> = (1..=11).map(|number| msg::Channel { number, active: true }).collect();
+    assert_eq!(msg::smart_fifo_off().len(), 4 + 8 + 40 + 40);
+    assert_eq!(msg::phy_config(0, [0; 2]).len(), 12);
+    assert_eq!(msg::aux_queue().len(), 12);
+    assert_eq!(msg::add_aux_station().len(), 48);
+    assert_eq!(msg::paging(39, &[0x1000; 6]).len(), 12 + 33 * 4);
+    assert_eq!(msg::country_query().len(), 28);
+    assert_eq!(msg::nvm_read(1, 0).len(), 8);
+    assert_eq!(msg::scan_config(3, 3, [2; 6], &channels, 52).len(), 36 + 52);
+    let request = msg::scan_request([2; 6], &channels, 52);
+    assert_eq!(request.len(), 48 + 52 * 8 + 8 + 4 + 16 + 512 + 20 * 34);
+    assert_eq!((request[45], &request[48..56]), (11, &[0, 0, 0, 0, 1, 1, 0, 0][..]));
+    // More channels than the firmware has room for are left out.
+    assert_eq!(msg::scan_request([2; 6], &channels, 4).len(), request.len() - 48 * 8);
+}
+
+#[test]
+fn paging_blocks() {
+    // 39 pages: five blocks, seven pages in the last.
+    let p = msg::paging(39, &[0x1000, 0x2000, 0x3000, 0x4000, 0x5000, 0x6000]);
+    assert_eq!(p[..12], [7, 3, 0, 0, 15, 0, 0, 0, 5, 0, 0, 0]);
+    assert_eq!(p[12..20], [1, 0, 0, 0, 2, 0, 0, 0]);
+}
+
+#[test]
+fn calibration_order() {
+    let notification = |kind: u16, data: &[u8]| [&kind.to_le_bytes()[..], &(data.len() as u16).to_le_bytes(), data].concat();
+    let mut db = msg::Calibration::default();
+    assert!(!db.complete());
+    for (kind, data) in [(5, [1, 0, 50]), (4, [2, 0, 40]), (2, [20, 0, 0]), (4, [0, 0, 30]), (1, [10, 0, 0]), (4, [2, 0, 41])] {
+        db.store(&notification(kind, &data)).unwrap();
+    }
+    assert!(db.complete());
+    let sent: Vec<Vec<u8>> = db.commands().collect();
+    let kinds_and_firsts: Vec<(u8, u8, u8)> = sent.iter().map(|c| (c[0], c[4], c[6])).collect();
+    assert_eq!(kinds_and_firsts, [(1, 10, 0), (2, 20, 0), (4, 0, 30), (4, 2, 41), (5, 1, 50)]);
+    // Unknown kinds and short messages are not kept.
+    assert_eq!(db.store(&notification(9, &[0; 4])), None);
+    assert_eq!(db.store(&[1, 0, 9, 0]), None);
+    assert_eq!(db.len(), 5);
+}
+
+#[test]
+fn nvm() {
+    let sw = 0x0E00u16.to_le_bytes();
+    // Antennas A and B for both directions, both bands.
+    let phy_sku = [0x3300_0000u32, 3].map(u32::to_le_bytes).concat();
+    let mut regulatory = vec![0u8; 0x600 * 2];
+    regulatory[0] = 9; // channel 1: valid and active
+    regulatory[14 * 2] = 1; // channel 36: valid, listen first
+    regulatory[0x4C7 * 2] = 7;
+    let mac = [0, 0, 0x02, 1, 2, 3, 4, 5];
+    let n = msg::parse_nvm(&sw, &regulatory, &phy_sku, &mac).unwrap();
+    assert_eq!((n.tx_antennas, n.rx_antennas, n.band_5ghz, n.location_rules), (3, 3, true, true));
+    assert_eq!(n.mac, Some([2, 1, 2, 3, 4, 5]));
+    assert_eq!(n.channels, [msg::Channel { number: 1, active: true }, msg::Channel { number: 36, active: false }]);
+    // No address there, no 5 GHz.
+    let n = msg::parse_nvm(&sw, &regulatory, &[0x3300_0000u32, 1].map(u32::to_le_bytes).concat(), &[]).unwrap();
+    assert_eq!((n.mac, n.channels.len()), (None, 1));
+    assert_eq!(msg::mac_from_registers(0x0211_2233, 0x0000_4455), [0x02, 0x11, 0x22, 0x33, 0x44, 0x55]);
+}
+
+#[test]
+fn answers() {
+    assert_eq!(msg::nvm_piece(&[0, 0, 2, 0, 1, 0, 0, 0, 7, 8]), Some(&[7, 8][..]));
+    assert_eq!(msg::nvm_piece(&[0, 0, 2, 0, 1, 0, 1, 0, 7, 8]), None);
+    assert!(msg::station_added(&[1, 0, 0, 0]));
+    assert!(!msg::station_added(&[2, 0, 0, 0]));
+    let mut alive = vec![0u8; 68];
+    alive[..2].copy_from_slice(&0xCAFEu16.to_le_bytes());
+    alive[40..44].copy_from_slice(&0x81_7080u32.to_le_bytes());
+    assert_eq!(msg::alive(&alive).map(|a| (a.ok, a.scheduler)), Some((true, 0x81_7080)));
+    assert_eq!(msg::alive(&alive[..40]), None);
+    let mut info = [0u8; 68];
+    info[22] = 11;
+    info[28] = 60;
+    info[29] = 47;
+    assert_eq!(msg::radio(&info), Some(msg::Radio { channel: 11, signal: Some(-47) }));
+    let frame = [3, 0, 0, 0, 0x80, 1, 2, 3, 0, 0, 0];
+    assert_eq!(msg::received(&frame), Some(&[0x80, 1, 2][..]));
+    assert_eq!(msg::received(&[3, 0, 0, 0, 0x80, 1, 2, 1, 0, 0, 0]), None);
+    assert_eq!(msg::received(&frame[..9]), None);
 }

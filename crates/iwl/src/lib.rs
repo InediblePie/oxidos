@@ -6,12 +6,16 @@
 extern crate alloc;
 use alloc::{string::String, vec::Vec};
 
+pub mod msg;
+
 const MAGIC: u32 = 0x0a4c_5749;
 const HEADER: usize = 88;
 
 const TLV_SEC_RT: u32 = 19;
 const TLV_SEC_INIT: u32 = 20;
+const TLV_DEF_CALIB: u32 = 22;
 const TLV_PHY_SKU: u32 = 23;
+const TLV_SCAN_CHANNELS: u32 = 31;
 const TLV_PAGING: u32 = 32;
 
 /// A section's load address marking the end of the first processor's sections.
@@ -55,6 +59,11 @@ pub struct Firmware<'a> {
     pub phy_config: u32,
     /// Size of the runtime image's pageable part.
     pub paging_size: u32,
+    /// The calibrations each image is asked for (flow and event triggers).
+    pub runtime_calibration: [u32; 2],
+    pub init_calibration: [u32; 2],
+    /// Channel entries in a scan command.
+    pub scan_channels: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +89,9 @@ pub fn parse(file: &[u8]) -> Result<Firmware<'_>, Error> {
         runtime: Image::default(),
         phy_config: 0,
         paging_size: 0,
+        runtime_calibration: [0; 2],
+        init_calibration: [0; 2],
+        scan_channels: 0,
     };
     let mut rest = &file[HEADER..];
     while rest.len() >= 8 {
@@ -93,6 +105,15 @@ pub fn parse(file: &[u8]) -> Result<Firmware<'_>, Error> {
             }
             TLV_PHY_SKU => fw.phy_config = word(body, 0)?,
             TLV_PAGING => fw.paging_size = word(body, 0)?,
+            TLV_SCAN_CHANNELS => fw.scan_channels = word(body, 0)? as usize,
+            TLV_DEF_CALIB => {
+                let triggers = [word(body, 4)?, word(body, 8)?];
+                match word(body, 0)? {
+                    0 => fw.runtime_calibration = triggers,
+                    1 => fw.init_calibration = triggers,
+                    _ => {}
+                }
+            }
             _ => {}
         }
         // Records are padded to four bytes.
@@ -109,7 +130,16 @@ pub fn parse(file: &[u8]) -> Result<Firmware<'_>, Error> {
 pub struct Packet<'a> {
     pub code: u8,
     pub group: u8,
+    /// The command this answers, unless the card sent it by itself (`queue` has bit 7 then).
+    pub index: u8,
+    pub queue: u8,
     pub payload: &'a [u8],
+}
+
+impl Packet<'_> {
+    pub fn id(&self) -> u16 {
+        msg::id(self.group, self.code)
+    }
 }
 
 pub const ALIVE: u8 = 1;
@@ -129,7 +159,7 @@ pub fn packets(buffer: &[u8]) -> impl Iterator<Item = Packet<'_>> {
         }
         let payload = buffer.get(at + 8..at + 4 + len)?;
         at += (4 + len).next_multiple_of(64);
-        Some(Packet { code, group, payload })
+        Some(Packet { code, group, index, queue, payload })
     })
 }
 

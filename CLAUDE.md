@@ -275,7 +275,7 @@ Use the background mode so a session can inspect the VM without blocking:
 
 ## Wi-Fi (ADR 0023)
 - Intel 8265 on the Latitude 7490; WPA2-Personal only. `crates/wlan` (`cargo test -p wlan`) has the frames, handshakes and join state machine. `crates/iwl` parses the firmware file (pinned in `tools/sources.toml`, installed in `/lib/firmware`).
-- `kernel/src/wlan/`: the driver gets the firmware to "alive", nothing more yet. It touches the card only on a write to `/dev/wlan` (`start [runtime]`, `stop`, `dump`, `csr OFF`, `prph ADDR`); state and log in `/sys/wlan`. QEMU has no such card: test on the laptop via `scp` + `kupdate`.
+- `kernel/src/wlan/`: scans; cannot join yet. `iwl8265.rs` is the hardware (DMA, firmware load, one command queue, everything polled), `mvm.rs` the sequence of firmware commands, `iwl::msg` their bytes (host-tested: `cargo test -p iwl`). It touches the card only on a write to `/dev/wlan` (`start`, `scan`, `stop`, `dump`, `csr OFF`, `prph ADDR`); state, networks and log in `/sys/wlan`, with the firmware's error table after a failure. QEMU has no such card: test on the laptop via `scp` + `kupdate`.
 - Reference for registers and sequences: OpenBSD `sys/dev/pci/if_iwm.c` (ISC). DMA behind a PCIe bridge needs bus mastering on the bridge (`pci::Device::bridges`).
 
 ## Cryptography, TLS, time, SSH (ADR 0022)

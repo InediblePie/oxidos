@@ -1,17 +1,23 @@
-//! The Intel 8265 (the "8000" family): power up, set up one receive ring, copy the firmware into
-//! the card and wait for it to say it is alive. Register names and the order of things follow
-//! OpenBSD's `iwm` driver. Everything is polled; the card's interrupts stay masked.
+//! The Intel 8265 (the "8000" family) as hardware: power up, one receive ring, the firmware copied
+//! into the card, then one queue of commands to it. Register names and the order of things follow
+//! OpenBSD's `iwm` driver. Everything is polled; the card's interrupts stay masked. What is said
+//! over the queue is in `mvm` and `iwl::msg`.
 
 use super::note;
 use crate::dma::DmaBuf;
 use crate::pci;
 use crate::time::monotonic_ns;
 use alloc::{format, string::String, vec::Vec};
-
-const FIRMWARE: &str = "/lib/firmware/iwlwifi-8265-36.ucode";
+use core::sync::atomic::{Ordering, fence};
+use iwl::msg;
 const BAR_LEN: u64 = 0x2000;
 /// Receive buffers, 4 KiB each.
 const RX_COUNT: usize = 256;
+/// Entries of the command queue (a transmit ring, 128 bytes each).
+const TX_COUNT: usize = 256;
+const TFD: usize = 128;
+/// The byte count table has this much for each of the 31 queues.
+const BYTE_COUNTS: usize = (256 + 64) * 2;
 
 // Control and status registers.
 const HW_IF_CONFIG: u32 = 0x000;
@@ -31,6 +37,12 @@ const MAC_SHADOW: u32 = 0x0A8;
 const GIO_CHICKEN: u32 = 0x100;
 const DBG_HPET_MEM: u32 = 0x240;
 const DBG_LINK_PWR: u32 = 0x250;
+// Windows into the card's memory, and the doorbell of the transmit queues.
+const MEM_RADDR: u32 = 0x40C;
+const MEM_WADDR: u32 = 0x410;
+const MEM_WDAT: u32 = 0x418;
+const MEM_RDAT: u32 = 0x41C;
+const QUEUE_WPTR: u32 = 0x460;
 
 // Access to the registers inside the chip ("periphery").
 const PRPH_WADDR: u32 = 0x444;
@@ -52,19 +64,29 @@ const RX_RBD_WPTR: u32 = 0x1C08;
 const RX_FLUSH_REQ: u32 = 0x1C10;
 const RX_IDLE_STATUS: u32 = 0x1C44;
 const TX_CHANNEL: u32 = 0x1D00;
+const TX_CHICKEN: u32 = 0x1E98;
 const TX_IDLE_STATUS: u32 = 0x1EB0;
 const LOAD_STATUS: u32 = 0x1AF0;
 const SERVICE_CHANNEL: u32 = 9;
 
-// Periphery registers.
+// Periphery registers: the transmit scheduler ("SCD"), with those of queue 0.
+const SCD_SRAM_BASE: u32 = 0x00A0_2C00;
+const SCD_DRAM_BASE: u32 = 0x00A0_2C08;
 const SCD_TXFACT: u32 = 0x00A0_2C10;
+const SCD_QUEUE0_RDPTR: u32 = 0x00A0_2C68;
+const SCD_QUEUE0_STATUS: u32 = 0x00A0_2D0C;
 const SCD_GP_CTRL: u32 = 0x00A0_2DA8;
+const SCD_CHAINEXT_EN: u32 = 0x00A0_2E44;
+const SCD_AGGR_SEL: u32 = 0x00A0_2E48;
+const SCD_EN_CTRL: u32 = 0x00A0_2E54;
 const RELEASE_CPU_RESET: u32 = 0x300C;
 const LMPM_CHICK: u32 = 0x00A0_1FF8;
 const SB_CPU_1_STATUS: u32 = 0x00A0_1E30;
 const SB_CPU_2_STATUS: u32 = 0x00A0_1E34;
 const WFPM_CTRL: u32 = 0x00A0_3030;
 const AUX_MISC: u32 = 0x00A2_00B0;
+const MAC_ADDRESS_0: u32 = 0x00A0_3080;
+const MAC_ADDRESS_1: u32 = 0x00A0_3084;
 
 const GP_CLOCK_READY: u32 = 1 << 0;
 const GP_INIT_DONE: u32 = 1 << 2;
@@ -82,6 +104,14 @@ fn delay_us(us: u64) {
     }
 }
 
+/// One message from the card, copied out of its receive buffer.
+pub struct Message {
+    pub id: u16,
+    pub index: u8,
+    pub queue: u8,
+    pub payload: Vec<u8>,
+}
+
 pub struct Card {
     dev: pci::Device,
     regs: u64,
@@ -91,8 +121,18 @@ pub struct Card {
     /// The next receive buffer the card will have filled.
     rx_next: usize,
     keep_warm: DmaBuf,
+    /// The one ring all queues but the command queue point at; nothing is ever put there.
     tx_rings: DmaBuf,
     chunk: DmaBuf,
+    commands: DmaBuf,
+    /// The command being sent. One at a time: each is answered before the next.
+    command: DmaBuf,
+    command_next: usize,
+    byte_counts: DmaBuf,
+    /// Parts of the runtime firmware the card reads back while it runs.
+    paging: Vec<DmaBuf>,
+    /// What the running firmware said when it started.
+    alive: Option<msg::Alive>,
 }
 
 impl Card {
@@ -114,6 +154,12 @@ impl Card {
             keep_warm: dma(1)?,
             tx_rings: dma(8)?,
             chunk: dma(iwl::CHUNK / 4096)?,
+            commands: dma(TX_COUNT * TFD / 4096)?,
+            command: dma(2)?,
+            command_next: 0,
+            byte_counts: dma((31 * BYTE_COUNTS).div_ceil(4096))?,
+            paging: Vec::new(),
+            alive: None,
         })
     }
 
@@ -196,9 +242,31 @@ impl Card {
             Err(e) => note(e.into()),
         }
         note(format!("rx closed {} next {}", self.closed(), self.rx_next));
+        self.dump_firmware_errors();
         self.dump_pci("card", &self.dev);
         for bridge in self.dev.bridges() {
             self.dump_pci("bridge", &bridge);
+        }
+    }
+
+    /// Why the firmware stopped, as it wrote it down (the second word is the error number).
+    fn dump_firmware_errors(&self) {
+        let Some(alive) = self.alive else { return };
+        for (what, address) in [("lmac", alive.lmac_errors), ("umac", alive.umac_errors)] {
+            let Ok(words) = self.awake(|| {
+                self.w(MEM_RADDR, address);
+                core::array::from_fn::<u32, 16, _>(|_| self.r(MEM_RDAT))
+            }) else {
+                return;
+            };
+            // The first word says whether there is anything.
+            if words[0] == 0 {
+                continue;
+            }
+            for (i, eight) in words.chunks(8).enumerate() {
+                let text: Vec<String> = eight.iter().map(|w| format!("{w:08x}")).collect();
+                note(format!("{what} error +{}: {}", i * 8, text.join(" ")));
+            }
         }
     }
 
@@ -322,13 +390,17 @@ impl Card {
     }
 
     /// The transmit side, with nothing queued: the card wants addresses before it starts.
-    fn setup_tx(&self) -> Result<(), &'static str> {
+    fn setup_tx(&mut self) -> Result<(), &'static str> {
         self.tx_rings.zero();
         self.keep_warm.zero();
+        self.commands.zero();
+        self.byte_counts.zero();
+        self.command_next = 0;
         self.awake(|| {
             self.prph_write(SCD_TXFACT, 0);
             self.w(KEEP_WARM, (self.keep_warm.phys() >> 4) as u32);
-            for queue in 0..16 {
+            self.w(TX_RING_BASE, (self.commands.phys() >> 8) as u32);
+            for queue in 1..16 {
                 self.w(TX_RING_BASE + queue * 4, (self.tx_rings.phys() >> 8) as u32);
             }
             self.prph_write(SCD_GP_CTRL, self.prph_read(SCD_GP_CTRL) | (1 << 18) | 1);
@@ -382,7 +454,6 @@ impl Card {
                 loaded = (loaded << 1) | 1;
             }
             self.awake(|| self.w(LOAD_STATUS, if processor == 0 { 0xFFFF } else { 0xFFFF_FFFF }))?;
-            note(format!("processor {}: {} sections loaded", processor + 1, sections.len()));
         }
         Ok(())
     }
@@ -392,23 +463,84 @@ impl Card {
         usize::from(self.rx_status.read::<u16>(0) & 0xFFF) % RX_COUNT
     }
 
-    fn wait_alive(&mut self) -> Result<(), &'static str> {
+    /// What has arrived since the last call. The buffers go back to the card.
+    pub fn receive(&mut self) -> Vec<Message> {
+        let mut out = Vec::new();
+        let closed = self.closed();
+        if self.rx_next == closed {
+            return out;
+        }
+        fence(Ordering::Acquire);
+        while self.rx_next != closed {
+            let buffer = &self.rx_buffers[self.rx_next];
+            let data = buffer.bytes(0, 4096);
+            out.extend(iwl::packets(&data).map(|p| Message { id: p.id(), index: p.index, queue: p.queue, payload: p.payload.to_vec() }));
+            // So that what the card does not overwrite next time is not read again.
+            buffer.zero();
+            self.rx_next = (self.rx_next + 1) % RX_COUNT;
+        }
+        // Buffers are handed back in eights.
+        self.w(RX_DESC_WPTR, (((self.rx_next + RX_COUNT - 1) % RX_COUNT) & !7) as u32);
+        out
+    }
+
+    /// Put a command in the queue; the answer arrives by `receive` with the returned index.
+    pub fn submit(&mut self, id: u16, payload: &[u8]) -> Result<u8, &'static str> {
+        let index = self.command_next;
+        let bytes = msg::command(id, index as u8, payload);
+        if bytes.len() > self.command.len() {
+            return Err("a command too long for the queue");
+        }
+        self.command.write_bytes(0, &bytes);
+        // A descriptor: the number of pieces, then for each its address and length.
+        let mut tfd = [0u8; TFD];
+        for (i, start) in (0..bytes.len()).step_by(2048).enumerate() {
+            let address = self.command.phys() + start as u64;
+            let len = (bytes.len() - start).min(2048) as u16;
+            let at = 4 + 6 * i;
+            tfd[at..at + 4].copy_from_slice(&(address as u32).to_le_bytes());
+            tfd[at + 4..at + 6].copy_from_slice(&(((address >> 32) as u16 & 0xF) | (len << 4)).to_le_bytes());
+            tfd[3] = i as u8 + 1;
+        }
+        self.commands.write_bytes(index * TFD, &tfd);
+        // The scheduler's byte count: check sum and delimiter only, in words, for station 0. The
+        // first 64 entries are repeated after the last.
+        self.byte_counts.write::<u16>(index * 2, 2);
+        if index < 64 {
+            self.byte_counts.write::<u16>((TX_COUNT + index) * 2, 2);
+        }
+        fence(Ordering::SeqCst);
+        self.command_next = (index + 1) % TX_COUNT;
+        self.w(QUEUE_WPTR, self.command_next as u32);
+        Ok(index as u8)
+    }
+
+    /// Whether the card has stopped with an error.
+    pub fn failed(&self) -> bool {
+        self.r(INT) & (INT_SW_ERR | INT_HW_ERR) != 0
+    }
+
+    /// The write pointer of another transmit queue, reset before the firmware is told of it.
+    pub fn reset_queue(&self, queue: u8) {
+        self.w(QUEUE_WPTR, u32::from(queue) << 8);
+    }
+
+    /// The address burnt into the card, for cards whose non-volatile memory has none.
+    pub fn mac_registers(&self) -> Result<(u32, u32), &'static str> {
+        self.awake(|| (self.prph_read(MAC_ADDRESS_0), self.prph_read(MAC_ADDRESS_1)))
+    }
+
+    fn wait_alive(&mut self) -> Result<msg::Alive, &'static str> {
         let end = monotonic_ns() + 2_000_000_000;
         loop {
-            while self.rx_next != self.closed() {
-                let data = self.rx_buffers[self.rx_next].bytes(0, 4096);
-                self.rx_next = (self.rx_next + 1) % RX_COUNT;
-                for p in iwl::packets(&data) {
-                    note(format!("received code {:#x} group {} length {}", p.code, p.group, p.payload.len()));
-                    if p.code == iwl::ALIVE && p.group == 0 {
-                        let head: String = p.payload.iter().take(48).map(|b| format!("{b:02x}")).collect();
-                        note(format!("alive payload {head}"));
-                        let status = p.payload.get(..2).map(|s| u16::from_le_bytes([s[0], s[1]]));
-                        return if status == Some(iwl::ALIVE_OK) { Ok(()) } else { Err("the firmware reports a failed start") };
-                    }
+            for m in self.receive() {
+                if m.id == u16::from(iwl::ALIVE) {
+                    let alive = msg::alive(&m.payload).ok_or("an alive message of an unknown form")?;
+                    return if alive.ok { Ok(alive) } else { Err("the firmware reports a failed start") };
                 }
+                note(format!("received {:#x} ({} bytes) before the alive message", m.id, m.payload.len()));
             }
-            if self.r(INT) & (INT_SW_ERR | INT_HW_ERR) != 0 {
+            if self.failed() {
                 return Err("the firmware or the hardware reports an error");
             }
             if monotonic_ns() > end {
@@ -418,20 +550,83 @@ impl Card {
         }
     }
 
-    pub fn start(&mut self, runtime: bool) -> Result<(), &'static str> {
+    /// Start the transmit scheduler and the command queue, which a freshly started firmware
+    /// expects from the host.
+    fn start_scheduler(&mut self, scheduler: u32) -> Result<(), &'static str> {
+        /// The scheduler's per-queue state, in its part of the card's memory.
+        const CONTEXT: u32 = 0x600;
+        const CONTEXT_END: u32 = 0x808;
+        self.awake(|| {
+            let base = self.prph_read(SCD_SRAM_BASE);
+            if base != scheduler {
+                note(format!("scheduler memory {base:#x}, the alive message says {scheduler:#x}"));
+            }
+            // Clear the state (the write address counts up by itself).
+            self.w(MEM_WADDR, scheduler + CONTEXT);
+            for _ in 0..(CONTEXT_END - CONTEXT) / 4 {
+                self.w(MEM_WDAT, 0);
+            }
+            self.prph_write(SCD_DRAM_BASE, (self.byte_counts.phys() >> 10) as u32);
+            self.prph_write(SCD_CHAINEXT_EN, 0);
+
+            // Queue 0, on the command FIFO (7).
+            self.w(QUEUE_WPTR, 0);
+            self.prph_write(SCD_QUEUE0_STATUS, 1 << 19);
+            self.prph_write(SCD_AGGR_SEL, self.prph_read(SCD_AGGR_SEL) & !1);
+            self.prph_write(SCD_QUEUE0_RDPTR, 0);
+            self.w(MEM_WADDR, scheduler + CONTEXT);
+            self.w(MEM_WDAT, 0);
+            self.w(MEM_WDAT, 64 | 64 << 16); // window size and frame limit
+            self.prph_write(SCD_QUEUE0_STATUS, 0x017F_0000 | 1 << 4 | 1 << 3 | 7);
+            self.prph_write(SCD_EN_CTRL, self.prph_read(SCD_EN_CTRL) | 1);
+
+            self.prph_write(SCD_TXFACT, 0xFF);
+            for channel in 0..8 {
+                self.w(TX_CHANNEL + 0x20 * channel, 0x8000_0008); // enabled, with credit
+            }
+            self.set(TX_CHICKEN, 2); // the scheduler retries by itself
+        })
+    }
+
+    /// Set up the memory the runtime firmware pages its code from, after it has started:
+    /// returns the number of pages and the address of each block (the first is one page, the
+    /// others eight).
+    pub fn setup_paging(&mut self, image: &iwl::Image, size: u32) -> Result<(u32, Vec<u64>), &'static str> {
+        let pages = size / 4096;
+        let count = pages.div_ceil(8) as usize;
+        let separator = image.sections.iter().position(|s| s.address == iwl::PAGING_SEPARATOR).ok_or("no paged part in the firmware")?;
+        let [header, code] = image.sections.get(separator + 1..separator + 3).and_then(|s| <&[iwl::Section; 2]>::try_from(s).ok()).ok_or("the paged part is incomplete")?;
+        if count == 0 || count > 32 || header.data.len() > 4096 || code.data.len() > pages as usize * 4096 {
+            return Err("the paged part does not fit");
+        }
+        // Kept for as long as the card may read it, and used again after a restart.
+        while self.paging.len() < count + 1 {
+            let pages = if self.paging.is_empty() { 1 } else { 8 };
+            self.paging.push(DmaBuf::new(pages).ok_or("out of memory for firmware paging")?);
+        }
+        for block in &self.paging {
+            block.zero();
+        }
+        self.paging[0].write_bytes(0, header.data);
+        for (block, part) in self.paging[1..].iter().zip(code.data.chunks(8 * 4096)) {
+            block.write_bytes(0, part);
+        }
+        fence(Ordering::SeqCst);
+        Ok((pages, self.paging[..=count].iter().map(DmaBuf::phys).collect()))
+    }
+
+    /// Reset the card and start one of the two programs of the firmware file.
+    pub fn boot(&mut self, fw: &iwl::Firmware, runtime: bool) -> Result<(), &'static str> {
         self.stop();
-        let file = crate::vfs::read_file(abi::perm::Cred::ROOT, "/", FIRMWARE, abi::perm::R).map_err(|_| "cannot read /lib/firmware/iwlwifi-8265-36.ucode")?;
-        let fw = iwl::parse(&file).map_err(|_| "the firmware file is not valid")?;
-        note(format!("firmware {} phy {:#x}, {} image", fw.version, fw.phy_config, if runtime { "runtime" } else { "init" }));
+        self.alive = None;
 
         self.dev.enable_mem_and_dma();
         for bridge in self.dev.bridges() {
             let command = bridge.addr.read32(0x04) & 0xFFFF;
-            let a = bridge.addr;
-            note(format!("bridge {:02x}:{:02x}.{} command {command:#x}", a.bus, a.dev, a.func));
             if command & 4 == 0 {
+                let a = bridge.addr;
+                note(format!("enabling bus mastering on bridge {:02x}:{:02x}.{}", a.bus, a.dev, a.func));
                 bridge.addr.write32(0x04, command | 4);
-                note("enabled bus mastering on it".into());
             }
         }
         // No PCI retry timeouts (they interfere with deep CPU sleep), and no legacy interrupt.
@@ -465,14 +660,15 @@ impl Card {
         self.setup_rx()?;
         self.setup_tx()?;
         self.set(MAC_SHADOW, 0x800F_FFFF);
-        note(format!("card ready, revision {rev:#x}"));
 
         self.w(INT, !0);
         self.w(UCODE_GP1_CLR, 0x2); // radio kill handshake
         self.w(UCODE_GP1_CLR, 0x4); // commands blocked
         self.upload(if runtime { &fw.runtime } else { &fw.init })?;
-        self.wait_alive()?;
-        note("firmware is alive".into());
+        let alive = self.wait_alive()?;
+        self.alive = Some(alive);
+        self.start_scheduler(alive.scheduler)?;
+        note(format!("{} firmware is alive (card revision {rev:#x})", if runtime { "runtime" } else { "init" }));
         Ok(())
     }
 

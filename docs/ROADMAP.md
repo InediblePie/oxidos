@@ -235,8 +235,9 @@ Later:
   - [x] The card is an Intel 8265 (`8086:24fd`)
   - [x] Replace the kernel on the running laptop without reflashing: `kupdate`
   - [x] Driver: the firmware loads and reports alive (`echo start > /dev/wlan`, `/sys/wlan`)
-  - [ ] Driver: command queue, NVM, calibration, runtime image, scan
-  - [ ] Join a network (`/dev/wlan`, `wland`), then data and DHCP
+  - [x] Driver: command queue, NVM, calibration, runtime image, passive scan
+    (`echo scan > /dev/wlan`; on the laptop 110 to 140 networks on both bands in 4.5 s)
+  - [ ] Join a network (`/dev/wlan`, `wland`, the `wlan` tool), then data and DHCP
 
 ## M19b - Cryptography, TLS and SSH (ADR 0022)
 Why: everything on the network is plain text (HTTP, Telnet passwords), and the only random source

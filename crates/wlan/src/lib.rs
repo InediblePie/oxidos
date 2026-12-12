@@ -8,13 +8,16 @@
 
 extern crate alloc;
 
+#[cfg(feature = "station")]
 pub mod crypto;
+#[cfg(feature = "station")]
 pub mod eapol;
 pub mod frame;
+#[cfg(feature = "station")]
 pub mod station;
 
 pub type Mac = [u8; 6];
 pub const BROADCAST: Mac = [0xFF; 6];
 
-#[cfg(test)]
+#[cfg(all(test, feature = "station"))]
 mod tests;

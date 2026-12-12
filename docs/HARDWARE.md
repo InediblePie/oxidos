@@ -129,8 +129,8 @@ failed": its initramfs carried a second system inside the 32 MiB kernel heap); f
    framebuffer via PAT write-combining. GOP resolution selection for hi-DPI panels.
 10. **Networking, more devices.** Intel PCI Ethernet is done (above). Next candidates: USB Ethernet
     (CDC-ECM/ASIX/Realtek, for machines without a port) and Realtek r8169. Wi-Fi needs firmware
-    blobs and is a huge task: started for the Latitude 7490 (ADR 0023; its 8265 runs the firmware,
-    no networking yet); MT7922 and
+    blobs and is a huge task: started for the Latitude 7490 (ADR 0023; its 8265 scans, but cannot
+    join a network yet); MT7922 and
     Intel 9560 are not planned.
 11. **Audio** (Intel HDA, AMD ACP/Ryzen audio), **Bluetooth** (USB btusb), **webcam** (UVC),
     **SD card reader** (Realtek USB/PCI), **fingerprint reader**: low priority.

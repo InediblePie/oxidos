@@ -15,6 +15,7 @@ csprng = { version = "0.1.0", path = "../crates/csprng" }
 elf = { version = "0.1.0", path = "../crates/elf" }
 gpt = { version = "0.1.0", path = "../crates/gpt" }
 iwl = { path = "../crates/iwl" }
+wlan = { path = "../crates/wlan", default-features = false }
 font8x8 = { version = "0.3.1", default-features = false }
 limine = { version = "0.5", default-features = false }
 linked_list_allocator = { version = "0.10.6", default-features = false, features = ["use_spin"] }

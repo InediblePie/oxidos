@@ -4,5 +4,10 @@ version.workspace = true
 edition.workspace = true
 description = "802.11 station: frames, WPA2-Personal and the join state machine (pure logic, host-tested; ADR 0023)"
 
+[features]
+default = ["station"]
+# Joining a network (WPA2): needs the AES crate. The kernel only reads frames.
+station = ["dep:aes"]
+
 [dependencies]
-aes = "0.9"
+aes = { version = "0.9", optional = true }
