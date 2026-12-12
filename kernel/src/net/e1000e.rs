@@ -38,6 +38,9 @@ const MDIC: u32 = 0x0020;
 /// The register window onto the MAC-to-PHY interconnect ("Kumeran").
 const KMRNCTRLSTA: u32 = 0x0034;
 const ICR: u32 = 0x00C0;
+/// Interrupt throttling: the least time between two interrupts, in units of 256 ns.
+const ITR: u32 = 0x00C4;
+const IMS: u32 = 0x00D0;
 const IMC: u32 = 0x00D8;
 const RCTL: u32 = 0x0100;
 const TCTL: u32 = 0x0400;
@@ -165,9 +168,13 @@ const FLUSH_DESC_REQUIRED: u16 = 1 << 8;
 
 const BAR_LEN: u64 = 0x2_0000;
 /// Ring lengths: the descriptor bytes (`n * 16`) must be a multiple of 128.
-const RX_DESCS: usize = 128;
+const RX_DESCS: usize = 256;
 const TX_DESCS: usize = 32;
 const BUF: usize = 2048;
+/// At most 8000 interrupts a second.
+const ITR_VALUE: u32 = 125_000 / 256;
+/// What interrupts: link change, receive ring running low, overrun, and frames received.
+const IRQ_CAUSES: u32 = 1 << 2 | 1 << 4 | 1 << 6 | 1 << 7;
 /// A transmit queue that has not moved for this long is stuck.
 const STALL_MS: u64 = 5000;
 
@@ -638,6 +645,7 @@ impl E1000e {
         self.wr(RXCSUM, 0);
         self.wr(RDTR, 0);
         self.wr(RADV, 0);
+        self.wr(ITR, ITR_VALUE);
         self.wr(RDBAL, self.rx_ring.phys() as u32);
         self.wr(RDBAH, (self.rx_ring.phys() >> 32) as u32);
         self.wr(RDLEN, (RX_DESCS * 16) as u32);
@@ -939,6 +947,19 @@ impl Nic for E1000e {
             },
             full_duplex: s & STATUS_FD != 0,
         })
+    }
+
+    fn enable_interrupts(&mut self, apic_id: u32, vector: u8) -> bool {
+        self.dev.enable_msi(apic_id, vector)
+    }
+
+    fn rearm_interrupts(&mut self) {
+        // Masked while reading, so that the read clears every cause on all parts.
+        self.wait_arbiter();
+        self.wr(IMC, u32::MAX);
+        let _ = self.rd(ICR);
+        self.wait_arbiter();
+        self.wr(IMS, IRQ_CAUSES);
     }
 
     fn rx_pending(&self) -> bool {

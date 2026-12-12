@@ -1,8 +1,9 @@
 //! Networking (ADR 0018, ADR 0019): one wired interface plus loopback, `smoltcp` for
 //! ARP/IPv4/ICMP/UDP/TCP, and sockets for userland ([`socket`]).
 //!
-//! The `net` kernel task owns the stack's progress: it polls the NIC (no interrupts yet) every
-//! tick, or at once while frames are queued. Socket calls drive the stack themselves too, so
+//! The `net` kernel task owns the stack's progress: it runs when the NIC interrupts (MSI) and at
+//! least once a tick, which covers the stack's timers and a card whose interrupts do not arrive
+//! (`nomsi` on the command line polls only). Socket calls drive the stack themselves too, so
 //! loopback traffic does not wait for a tick. Everything goes through [`STACK`], a sleeping
 //! mutex, and `/sys/net` reads a snapshot the stack publishes. The address of the wired
 //! interface comes from userland (`netif_config`; `/bin/dhcpcd` is the DHCP client).
@@ -16,10 +17,11 @@ pub mod syscalls;
 pub use socket::SocketFile;
 
 use crate::pci;
-use crate::sync::{Mutex, SpinLock};
+use crate::sync::{Mutex, SpinLock, WaitQueue};
 use abi::Errno;
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt::Write;
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use linkguard::{Action, Guard, Timing};
 use phy::{Counters, Phy};
 use smoltcp::iface::{Config, Interface, SocketSet};
@@ -57,6 +59,11 @@ pub trait Nic: Send {
     fn stalled(&mut self, now_ms: u64) -> bool;
     /// Read or write a register for `/dev/netctl`: what happened, and whether anything changed.
     fn debug(&mut self, words: &[&str]) -> Result<(String, bool), &'static str>;
+    /// Signal received frames and link changes by message-signalled interrupt to `vector` on
+    /// that CPU. False if the controller cannot.
+    fn enable_interrupts(&mut self, apic_id: u32, vector: u8) -> bool;
+    /// Before sleeping: acknowledge what was signalled and ask to hear about what comes next.
+    fn rearm_interrupts(&mut self);
     fn rx_pending(&self) -> bool;
     /// Take the next received frame: `None` if there is none, `Err` if it was bad and dropped.
     fn receive(&mut self, out: &mut [u8]) -> Option<Result<usize, ()>>;
@@ -94,6 +101,22 @@ pub struct Stack {
     /// A link setup on trial, and whether an address has been configured since it began.
     guard: Option<Guard>,
     leased: bool,
+}
+
+/// The controller's interrupt.
+const VECTOR: u8 = 0x30;
+static IRQ_ENABLED: AtomicBool = AtomicBool::new(false);
+/// An interrupt has arrived since the `net` task last looked.
+static IRQ_PENDING: AtomicBool = AtomicBool::new(false);
+static IRQ_COUNT: AtomicU64 = AtomicU64::new(0);
+static IRQ_WAIT: WaitQueue = WaitQueue::new();
+
+/// Interrupt context. A message-signalled interrupt needs no acknowledging at the device to
+/// stay quiet, so no register is touched here: the task does that.
+fn interrupt(_: &mut crate::idt::TrapFrame) {
+    IRQ_COUNT.fetch_add(1, Ordering::Relaxed);
+    IRQ_PENDING.store(true, Ordering::Release);
+    IRQ_WAIT.wake_all();
 }
 
 static STACK: Mutex<Option<Stack>> = Mutex::new(None);
@@ -146,10 +169,15 @@ pub fn init(devs: &[pci::Device]) {
         }
     };
     let present = nic.is_some();
-    if let Some(nic) = &nic {
+    let mut nic = nic;
+    if let Some(nic) = &mut nic {
+        crate::idt::register(VECTOR, interrupt);
+        let boot_cpu = crate::percpu::cpu(0).map_or_else(crate::apic::lapic_id, |c| c.lapic_id);
+        let enabled = !crate::boot::has_flag("nomsi") && nic.enable_interrupts(boot_cpu, VECTOR);
+        IRQ_ENABLED.store(enabled, Ordering::Relaxed);
         let describe = nic.describe();
         let mac = mac_text(nic.mac());
-        info!("net: {} mac {mac}", describe.trim_end().replace('\n', ", "));
+        info!("net: {} mac {mac}, {}", describe.trim_end().replace('\n', ", "), if enabled { "MSI" } else { "polled" });
         *INFO.lock() = alloc::format!("{describe}mac {mac}\n");
     }
 
@@ -184,21 +212,38 @@ pub fn init(devs: &[pci::Device]) {
 
 fn run() {
     loop {
+        IRQ_PENDING.store(false, Ordering::SeqCst);
         let more = {
             let mut guard = STACK.lock();
             let Some(stack) = guard.as_mut() else { return };
             stack.step();
-            stack.phy.loop_pending() || stack.phy.nic.as_ref().is_some_and(|n| n.rx_pending())
+            stack.rearm_if_idle()
         };
         if more {
             crate::sched::yield_now();
         } else {
-            crate::sched::sleep_ticks(1);
+            IRQ_WAIT.wait_until_deadline(|| IRQ_PENDING.load(Ordering::Acquire), crate::time::ticks() + 1);
         }
     }
 }
 
 impl Stack {
+    fn work_queued(&self) -> bool {
+        self.phy.loop_pending() || self.phy.nic.as_ref().is_some_and(|n| n.rx_pending())
+    }
+
+    /// If nothing is queued, ask for the next interrupt. Returns whether there is work after all
+    /// (a frame may have arrived before the card was asked).
+    fn rearm_if_idle(&mut self) -> bool {
+        if self.work_queued() {
+            return true;
+        }
+        if let Some(nic) = self.phy.nic.as_mut().filter(|_| IRQ_ENABLED.load(Ordering::Relaxed)) {
+            nic.rearm_interrupts();
+        }
+        self.work_queued()
+    }
+
     fn step(&mut self) {
         self.watch_link();
         self.watch_setup();
@@ -470,6 +515,11 @@ pub fn report() -> String {
         None => out.push_str("ipv4 none\n"),
     }
     if let Some(nic) = STACK.lock().as_mut().and_then(|s| s.phy.nic.as_mut()) {
+        if IRQ_ENABLED.load(Ordering::Relaxed) {
+            let _ = writeln!(out, "interrupts msi {}", IRQ_COUNT.load(Ordering::Relaxed));
+        } else {
+            out.push_str("interrupts none (polled)\n");
+        }
         let _ = writeln!(out, "registers {}", nic.registers());
         out.push_str(&nic.statistics());
     }

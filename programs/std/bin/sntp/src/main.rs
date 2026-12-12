@@ -6,7 +6,8 @@
 //! -w   also write the hardware clock (UTC; not done by default: another OS on the same
 //!      machine may keep local time in it)
 //! -f   allow a step of any size
-//! -d   daemon: set the clock now, again every hour (the `sntp` service runs this)
+//! -d   daemon: set the clock now, again every hour (the `sntp` service runs this); the first
+//!      step may be of any size, later ones are limited like `-s`
 //! -t   wait this long for an answer (default 3 s)
 //! -q   print nothing but errors
 //! ```
@@ -151,7 +152,8 @@ fn once(names: &[String], s: &Settings) -> Result<(), (i32, String)> {
         Action::Refuse => Err((2, format!("the clock is off by {} s: not stepped without -f (is the server right?)", seconds(sample.offset_ns)))),
         Action::Step(ns) => {
             set_clock(ns, s.write_rtc).map_err(|e| (1, e))?;
-            if !s.quiet {
+            // A step this large is worth a line in the log even from the quiet service.
+            if !s.quiet || ns.abs() > LIMIT_NS {
                 println!("sntp: clock set ({} s)", seconds(ns));
             }
             Ok(())
@@ -190,13 +192,20 @@ fn main() {
         return;
     }
     // The daemon: wait for an address, set the clock, then ask again every hour; after a failure
-    // retry after 5 s, 15 s, 1 min, 5 min, then every 15 minutes. A clock that was set once is
-    // never stepped by more than an hour on its own: a wrong answer cannot throw it far.
+    // retry after 5 s, 15 s, 1 min, 5 min, then every 15 minutes. The first comparison may step
+    // the clock by any amount (the hardware clock may be hours off, e.g. kept in local time).
+    // After it the clock is never stepped by more than an hour: a wrong answer cannot throw it
+    // far later on.
     wait_for_address();
     let mut failures = 0usize;
+    let mut settings = settings;
+    let forced = settings.force;
+    let mut settled = false;
     loop {
+        settings.force = forced || !settled;
         let wait = match once(&names, &settings) {
             Ok(()) => {
+                settled = true;
                 failures = 0;
                 3600
             }

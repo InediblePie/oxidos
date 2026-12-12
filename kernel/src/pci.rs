@@ -82,6 +82,37 @@ impl Device {
         self.addr.write32(0x04, cmd | 0x2 | 0x4);
     }
 
+    /// Send the function's interrupt as a message (MSI, edge triggered) to `vector` on the CPU
+    /// with local APIC id `dest`, and switch the legacy interrupt line off. False without the
+    /// capability, or for an APIC id that a message cannot name without interrupt remapping.
+    pub fn enable_msi(&self, dest: u32, vector: u8) -> bool {
+        const MSI: u8 = 0x05;
+        let Some((cap, _)) = self.capabilities().into_iter().find(|c| c.1 == MSI) else { return false };
+        if dest >= 0xFF {
+            return false;
+        }
+        let header = self.addr.read32(cap);
+        let control = (header >> 16) as u16;
+        self.addr.write32(cap + 4, 0xFEE0_0000 | dest << 12);
+        let data_at = if control & (1 << 7) != 0 {
+            self.addr.write32(cap + 8, 0); // upper half of a 64-bit message address
+            cap + 12
+        } else {
+            cap + 8
+        };
+        let data = self.addr.read32(data_at);
+        self.addr.write32(data_at, data & 0xFFFF_0000 | u32::from(vector));
+        if control & (1 << 8) != 0 {
+            self.addr.write32(data_at + 4, 0); // per-message mask bits
+        }
+        // The status half of this register is write-one-to-clear: write zeroes there.
+        let command = self.addr.read32(0x04) & 0xFFFF;
+        self.addr.write32(0x04, command | 1 << 10); // interrupt disable (INTx)
+        let control = control & !(7 << 4) | 1; // one message, enabled
+        self.addr.write32(cap, header & 0xFFFF | u32::from(control) << 16);
+        true
+    }
+
     /// Iterate the capability list: `(capability offset, capability id)`.
     pub fn capabilities(&self) -> Vec<(u16, u8)> {
         let mut out = Vec::new();

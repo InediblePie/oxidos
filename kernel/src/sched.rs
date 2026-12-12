@@ -379,8 +379,15 @@ fn enqueue(t: Arc<Task>) {
         rq.push_back(t);
         target.sched.queued.fetch_add(1, Ordering::Relaxed);
     }
-    if target.id != me.id && !target.sched.busy.load(Ordering::Relaxed) {
-        crate::smp::kick(target);
+    // An idle CPU only reschedules when an interrupt asks it to. Without this a task woken onto
+    // one would sit until the next timer tick.
+    if !target.sched.busy.load(Ordering::Relaxed) {
+        if target.id != me.id {
+            crate::smp::kick(target);
+        } else {
+            // This CPU is idle, so we are in an interrupt handler: its exit will schedule.
+            me.sched.request_resched();
+        }
     }
 }
 

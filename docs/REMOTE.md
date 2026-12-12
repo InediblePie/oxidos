@@ -38,8 +38,8 @@ ed25519 -f ~/.ssh/id_ed25519 -N ''` (also `-l` fingerprint, `-y` public key). Ho
 remembered in `~/.ssh/known_hosts` (ask on the first connection; `-o StrictHostKeyChecking=accept-new|yes|no`;
 a changed key is refused). Private keys must be without passphrase, so guard the file (mode 0600).
 `SSH_ASKPASS` (with `SSH_ASKPASS_REQUIRE=force`) supplies a password to scripts.
-`cargo xtask ssh-client-test` runs the client against the system's own `sshd`. It has not been
-tried against OpenSSH's `sshd` or others.
+`cargo xtask ssh-client-test` runs the client against the system's own `sshd`; it has also been
+used by hand from the laptop to log in to another Linux machine.
 
 ## Telnet and `rtel.py` (plain text)
 

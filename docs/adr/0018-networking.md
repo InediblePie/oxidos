@@ -12,9 +12,10 @@ layout, so one driver can be developed in QEMU and then used on the laptop.
   82574L and the PCH I217/I218/I219. virtio-net would only have served QEMU.
 - **`smoltcp` is the protocol stack** (DESIGN.md already named it as plumbing). Only the features
   in use are enabled: Ethernet, IPv4, ICMP (with echo replies) and the DHCP client.
-- **In the kernel**, behind a small `Nic` trait: one interface, one `net` task that polls every
-  10 ms (at once while frames are queued), state behind a sleeping mutex, status in `/sys/net`.
-- **Polled, legacy descriptors**, like the other drivers. No MSI infrastructure yet.
+- **In the kernel**, behind a small `Nic` trait: one interface, one `net` task, state behind a
+  sleeping mutex, status in `/sys/net`.
+- **Legacy descriptors.** At first polled every 10 ms, like the other drivers; interrupt driven
+  since 2026-12-12 (below).
 - **MAC and PHY are reset together on PCH parts** (unless the ME forbids it), and the link-up
   workarounds of Linux's driver (transmit PLL clock, I219 gigabit pointer gap, inter-packet gap)
   run each time the link appears. The first version reset only the MAC to keep the firmware's PHY
@@ -49,13 +50,32 @@ image has to be flashed. So:
 Plugging the cable in after boot gets 100 Mbit/s (the trial has given up by then);
 `echo gigabit > /dev/netctl` tries again.
 
+## Interrupts (added 2026-12-12)
+On the laptop, receiving ran at 2-3 MB/s while sending did 38 MB/s: the peer filled the 32 KiB
+TCP window, the ring ran empty and the `net` task slept until the next tick. QEMU had hidden it,
+since its network answers within the register write that sends the ACK; with 1 ms of latency added
+(`-object filter-buffer,...,queue=tx,interval=1000` on the NIC's netdev) QEMU showed 2.3 MB/s too,
+and 21.9 MB/s with the changes below.
+
+- **MSI**, one vector (`0x30`) to the boot CPU: `pci::Device::enable_msi`. The handler touches no
+  device register (a message needs no acknowledging to stay quiet; the driver's busy-waits are
+  timed by ticks and must not run with interrupts off): it sets a flag and wakes the `net` task.
+  Before sleeping, the task masks, reads `ICR` to clear it, sets `IMS` again and looks at the
+  ring once more, so no frame is missed. `ITR` limits the card to 8000 interrupts a second.
+- **The tick stays** as the longest sleep. It runs the stack's timers, and if the interrupts of
+  some card do not arrive, networking behaves as before instead of stopping. `nomsi` on the
+  command line does that on purpose; `/sys/net` says `interrupts msi N` (a count) or `polled`.
+- **Waking onto an idle CPU** now reschedules it: a task woken by a handler onto its own idle CPU
+  used to wait for the next tick.
+- **256 receive descriptors** (was 128) and larger TCP buffers (ADR 0019).
+
 ## Consequences and limits
-- Latency is up to one tick (10 ms) when idle; throughput is bounded by the 128-descriptor receive
-  ring per poll. MSI would remove both.
+- One interrupt vector, no MSI-X, no checksum or segmentation offload; frames are copied.
 - A PHY left in SMBus mode (possible after another OS suspended the machine) is reported but not
   recovered; Linux does it by toggling `LANPHYPC` and resetting the PHY.
 - IPv4 only, one interface, no static address configuration.
 - `nonet` on the kernel command line disables networking.
 
 ## Next
-ADR 0019 (sockets, `std::net`, DNS, `ping`, `nc`). Interrupts are still to do.
+ADR 0019 (sockets, `std::net`, DNS, `ping`, `nc`). The interrupt path is confirmed on the laptop's I219
+(2026-12-12: 100 MB by plain TCP in 1.3 s, before 45 s).

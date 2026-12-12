@@ -154,7 +154,9 @@ curl -d name=x -H 'X-Key: 1' URL    # POST; -d @FILE reads the data, -X picks th
 the PEM files in `/etc/ssl/certs`; `-k` skips the check, `--cacert FILE` adds a CA, `-v` shows the
 protocol and cipher). A certificate that is "not yet valid" or "expired" usually means the clock
 is wrong: `sudo sntp -s` sets it from the network (`sntp` also runs by itself, hourly, as a
-service). Revocation is not checked.
+service; its first answer after boot is taken however far off the clock was). `sudo sntp -s -w`
+also writes the hardware clock, in UTC, so that it is right before the network is up. Revocation is
+not checked.
 
 Names are looked up in `/etc/hosts`, then at the servers in `/etc/resolv.conf` (written when
 the address arrives). IPv4 only. Only root may listen on ports below 1024, and there is no
@@ -232,7 +234,7 @@ passwords are visible to other programs while it runs). What makes the stick an 
 ```sh
 edit hello.rs          # fn main() { println!("hi"); }
 rustc hello.rs && ./hello
-cargo new demo && cd demo && cargo build    # crates must be vendored: there is no network yet
+cargo new demo && cd demo && cargo build    # dependencies come from crates.io (no git dependencies)
 ```
 
 C: `/usr/lib/rustos/examples/c-hello/build.sh` shows how to compile and link against rust_os's

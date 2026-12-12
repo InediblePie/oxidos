@@ -57,6 +57,12 @@ Two facts about the machine matter more than the algorithms:
   obviously unset (before 2024) or `-f` is given (limit: one hour). A service unit
   (`sntp.service`, enabled by default, `sntp -d`) runs it once the network is up, then hourly with
   retries that back off.
+- **The daemon's first step is not limited** (since 2026-12-12). The laptop's hardware clock was
+  four hours off, and the limit meant it was never corrected. Like `ntpd -g`, the first answer
+  after the service starts is taken whatever it is; later ones are limited as above. The price:
+  whoever can forge or control that first answer sets the clock. The hardware clock is still not
+  written (`sudo sntp -s -w` does that), so a machine whose clock is wrong is wrong again from
+  boot until the network is up.
 
 ### 3. TLS: rustls with a pure-Rust provider
 - **Library:** `rustls` 0.23 (TLS 1.2 and 1.3 client and server, `std` feature), the one
@@ -127,9 +133,10 @@ Two facts about the machine matter more than the algorithms:
   so against our `sshd` it needs `scp -O`. `tools/telnet/rtel.py --ssh` runs and pushes through
   the host's `ssh` (push verifies a SHA-256). Telnet stays, off by default.
 - Not done: port forwarding, agent, SFTP, other host key types, compression, encrypted private keys.
-- Testing limit: the client has been run against our own `sshd` (`cargo xtask ssh-client-test`,
-  on the guest's loopback) and the server against OpenSSH 10.2 (`ssh-test`). The client has never
-  talked to a foreign server; the host had none and installing one was not done.
+- Testing: the client runs against our own `sshd` (`cargo xtask ssh-client-test`, on the guest's
+  loopback) and the server against OpenSSH 10.2 (`ssh-test`). By hand on the Latitude 7490
+  (2026-12-12): logins in both directions, including from rust_os to another Linux machine,
+  public keys, and `scp -O`.
 
 ### 5. Cargo and the C libraries
 `cargo` links libcurl through the `curl` / `curl-sys` crates (also `libgit2` and `libssh2` for git
@@ -155,10 +162,10 @@ a wrong CA must fail with curl error 60). `cargo xtask cargo-fetch-test --real` 
 from the real crates.io (Mozilla roots, QEMU NAT). Git dependencies still fail with "networking is
 not implemented". One bug the host test missed at first: libcurl numbers `CURLINFO_PRIVATE`
 among the string infos, and cargo identifies finished transfers through it.
-Limit of the check on the development machine: no rustc built against the current std existed, so
-the test ran `cargo fetch` (which needs only `rustc -vV`) with the Docker build's older rustc as
-a throw-away helper on the test disk; the build-and-run half (`cargo-fetch-build.sh`) runs
-automatically when `tools/rustc/build.sh` has produced a current rustc, and has not run yet.
+The development machine had no rustc built against the current std, so the test there ran
+`cargo fetch` only (which needs just `rustc -vV`). The build half ran by hand on the Latitude 7490
+(2026-12-12): crates from crates.io, including `serde` with its proc macro, built in debug and
+release (about 18 s each) and the programs ran.
 
 ## Staging (status 2026-12-11)
 1. Entropy: `entropy.rs`, `/dev/urandom`, `/sys/random`, seed file, kernel tests. **Done.**

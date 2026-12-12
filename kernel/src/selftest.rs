@@ -94,8 +94,8 @@ const TESTS: &[Test] = &[
         let gateway = lease.gateway.expect("lease without a gateway");
         assert!(crate::net::report().contains("ipv4 10.0.2."), "{}", crate::net::report());
         assert!(crate::vfs::read_file(abi::perm::Cred::ROOT, "/", "/etc/resolv.conf", abi::perm::R).is_ok_and(|c| c.starts_with(b"# written by dhcpcd\nnameserver ")), "no resolv.conf");
-        // Enough round trips to wrap both descriptor rings (128 receive, 32 transmit).
-        for i in 0..200 {
+        // Enough round trips to wrap both descriptor rings (256 receive, 32 transmit).
+        for i in 0..300 {
             assert!(crate::net::ping(gateway, 2000).is_some(), "ping {i} unanswered: {}", crate::net::report());
         }
         // The transmit diagnosis restarts the running controller: it must work again afterwards.

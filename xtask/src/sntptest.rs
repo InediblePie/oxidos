@@ -1,6 +1,7 @@
 //! `cargo xtask sntp-test`: `sntp` and the clock device against a fake NTP server on the host
 //! (reached through QEMU's NAT as 10.0.2.2), ADR 0022: a step of 1000 s is taken, a step of ten
-//! days is refused unless forced, and forged, rate-limiting, unsynchronised and implausible
+//! days is refused unless forced (the daemon's first answer is taken whatever it is), and forged,
+//! rate-limiting, unsynchronised and implausible
 //! answers are not believed (`/dev/clock` being root-only is a kernel self-test).
 
 use super::*;
@@ -44,6 +45,8 @@ pub fn test() {
         case("kiss", "-s", "kiss"),
         case("unsynced", "-s", "unsynced"),
         case("stale", "-s", "stale"),
+        // The clock is still ten days ahead: the daemon's first answer steps it all the way back.
+        format!("echo \"BEGIN daemon\"; cat /dev/clock; sntp -d -q 10.0.2.2:{} & sleep 5; kill $!; echo \"CLOCK\"; cat /dev/clock; echo \"END daemon status=0\"", port("ahead")),
         "cat /sys/clock".to_string(),
         "poweroff".to_string(),
     ];
@@ -90,6 +93,8 @@ pub fn test() {
         check(label, status == 1 && said.contains(want) || status == 1 && want == "no answer", format!("{said}; clock {before:?} -> {after:?}; status {status}"));
         check(&format!("{label}: the clock stayed"), near(after, before.unwrap_or(0), 30), String::new());
     }
+    let (said, before, after, _) = result("daemon");
+    check("the daemon's first step is not limited", said.contains("clock set") && near(before, started + 10 * 86400, 900) && near(after, started + 1000, 900), format!("{said}; clock {before:?} -> {after:?}"));
     if !text.contains("wall_source set") {
         check("/sys/clock reports the source", false, "no wall_source line".into());
     } else {

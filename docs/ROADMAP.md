@@ -220,7 +220,13 @@ Plan and dependency survey: ADR 0009 (stages 18a-e). Suggested order: 18a on-tar
   whether the transmit-diagnosis setups in `kernel/src/net/e1000e.rs` stay.
 
 Later:
-- [ ] Other NICs: USB CDC-ECM/ASIX/Realtek via xHCI, Realtek r8169; MSI instead of polling
+- [x] MSI interrupts and larger TCP windows for the e1000e (ADR 0018); confirmed on the Latitude
+  7490's I219: LAN receive went from 2.2 to 79 MB/s
+- [ ] Internet downloads reach 5-7 MB/s on the laptop where a Linux machine on the same network
+  gets 25-30 (HTTP and HTTPS alike; cause not found)
+- [ ] TSC calibration reads 0.27 % high on the laptop, so its clock loses about 10 s an hour
+  between SNTP steps
+- [ ] Other NICs: USB CDC-ECM/ASIX/Realtek via xHCI, Realtek r8169
 - [ ] `cargo` fetching crates (needs the TLS stack below, ADR 0022 section 5); then drop the
   vendored-deps requirement of M18 (restores the `RUSTOS-STUB` network crates, docs/SELFHOST.md 18e)
 - [ ] Wi-Fi is out of scope (firmware blobs); see `docs/HARDWARE.md`
@@ -259,7 +265,7 @@ is not secure. Order matters: each step needs the one before.
      password auth; host tests with fixed vectors and a loopback client/server test
    - [x] `sshd` (service `ssh`, host key generated on first start) in front of `login -f`; `cargo xtask ssh-test` with host OpenSSH (commands, pty, exit status, 1 MB both ways, wrong passwords)
    - [x] `ssh` client (`ssh::Client`, `/bin/ssh`, `ssh-keygen`, known_hosts, `SSH_ASKPASS`); `cargo xtask ssh-client-test`
-     (against our own `sshd`; never against a foreign server)
+     (against our own `sshd`; to another Linux machine by hand from the Latitude 7490)
    - [x] `tools/telnet/rtel.py --ssh` (run, push with checksum); telnet stays off by default
    - [x] Public-key auth (`~/.ssh/authorized_keys`, ed25519) and `scp` (classic protocol, `scp -O` from OpenSSH 9)
    - [ ] SFTP (so that plain `scp` from OpenSSH 9 works), encrypted private keys, port forwarding
@@ -267,8 +273,8 @@ is not secure. Order matters: each step needs the one before.
    - [x] Route chosen: a Rust libcurl subset inside the patched `curl-sys` that runs `/bin/curl` (ADR 0022 section 5)
    - [x] `cargo fetch` of a crate from a mock HTTPS registry on the machine (`cargo xtask cargo-fetch-test`), and from the real
      crates.io (`--real`)
-   - [ ] `cargo build` of that crate on the machine (script ready, runs when a rustc built against the current std exists:
-     `tools/rustc/build.sh`, needs the LLVM cross build); git dependencies (`libgit2`/`libssh2` are still stubs in `tools/rustc/netstubs.c`)
+   - [x] `cargo build` of crates.io dependencies on the machine (Latitude 7490, by hand, 2026-12-12)
+   - [ ] Git dependencies (`libgit2`/`libssh2` are still stubs in `tools/rustc/netstubs.c`)
 
 ## M20 - Polish and stretch ideas
 - [x] Framebuffer terminal emulator (ANSI escapes, colours, cursor), termios and window sizes (ADR 0014)

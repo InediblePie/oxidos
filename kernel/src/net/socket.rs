@@ -11,8 +11,8 @@ use crate::vfs::{FileOps, POLL_WQ};
 use abi::{Errno, FileKind, Stat, open, poll, sock};
 use alloc::{collections::BTreeMap, collections::VecDeque, sync::Arc, vec, vec::Vec};
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
-use smoltcp::iface::SocketHandle;
-use smoltcp::socket::{icmp, tcp, udp};
+use smoltcp::iface::{SocketHandle, SocketSet};
+use smoltcp::socket::{AnySocket, icmp, tcp, udp};
 use smoltcp::time::Duration;
 use smoltcp::wire::{Icmpv4Packet, Icmpv4Repr, IpAddress, IpEndpoint, IpListenEndpoint, Ipv4Address};
 
@@ -23,9 +23,17 @@ pub type Endpoint = (Ipv4Address, u16);
 const ANY: Ipv4Address = Ipv4Address::UNSPECIFIED;
 const LOCALHOST: Ipv4Address = Ipv4Address::LOCALHOST;
 /// Protocol sockets (a listener counts once per queued connection). With the buffer sizes below
-/// this bounds what sockets can take from the kernel heap to about 8 MiB.
+/// this bounds what sockets can take from the kernel heap to about 12 MiB.
 const MAX_SOCKETS: usize = 128;
 const TCP_BUFFER: usize = 32 * 1024;
+/// Receive and send buffers while [`TCP_EXTRA_BUDGET`] lasts. The receive buffer is the window the
+/// peer may have in flight, so it bounds throughput to its size per round trip: large for
+/// connections we make (downloads, possibly from far away), smaller for those that listeners
+/// take (each listener holds several).
+const CONNECT_BUFFERS: (usize, usize) = (256 * 1024, 64 * 1024);
+const LISTEN_BUFFERS: (usize, usize) = (64 * 1024, TCP_BUFFER);
+/// Heap that all sockets together may use beyond [`TCP_BUFFER`] per direction.
+const TCP_EXTRA_BUDGET: usize = 4 << 20;
 const MAX_BACKLOG: usize = 8;
 const FIRST_EPHEMERAL: u16 = 49152;
 const CONNECT_TIMEOUT_MS: u64 = 20_000;
@@ -140,9 +148,16 @@ fn listen_endpoint((addr, port): Endpoint) -> IpListenEndpoint {
     IpListenEndpoint { addr: (addr != ANY).then_some(IpAddress::Ipv4(addr)), port }
 }
 
-fn tcp_socket() -> tcp::Socket<'static> {
-    let buffer = || tcp::SocketBuffer::new(vec![0u8; TCP_BUFFER]);
-    let mut s = tcp::Socket::new(buffer(), buffer());
+fn tcp_socket(sockets: &SocketSet, (rx, tx): (usize, usize)) -> tcp::Socket<'static> {
+    let used: usize = sockets
+        .iter()
+        .filter_map(|(_, s)| <tcp::Socket as AnySocket>::downcast(s))
+        .map(|s| s.recv_capacity().saturating_sub(TCP_BUFFER) + s.send_capacity().saturating_sub(TCP_BUFFER))
+        .sum();
+    let fits = used + (rx - TCP_BUFFER) + (tx - TCP_BUFFER) <= TCP_EXTRA_BUDGET;
+    let (rx, tx) = if fits { (rx, tx) } else { (TCP_BUFFER, TCP_BUFFER) };
+    let buffer = |size| tcp::SocketBuffer::new(vec![0u8; size]);
+    let mut s = tcp::Socket::new(buffer(rx), buffer(tx));
     s.set_ack_delay(None);
     s
 }
@@ -162,7 +177,7 @@ impl Stack {
 
     fn add_listener(&mut self, local: Endpoint, ttl: Option<u8>) -> Result<SocketHandle> {
         self.make_room(1)?;
-        let mut s = tcp_socket();
+        let mut s = tcp_socket(&self.sockets, LISTEN_BUFFERS);
         s.set_hop_limit(ttl);
         s.set_timeout(Some(HALF_OPEN_TIMEOUT));
         s.listen(listen_endpoint(local)).map_err(|_| Errno::Inval)?;
@@ -316,7 +331,7 @@ impl Stack {
         self.make_room(1)?;
         let e = self.entry(id)?;
         let (local, ttl, nodelay) = (e.local, e.ttl, e.nodelay);
-        let mut s = tcp_socket();
+        let mut s = tcp_socket(&self.sockets, CONNECT_BUFFERS);
         s.set_hop_limit(ttl);
         s.set_nagle_enabled(!nodelay);
         let remote = IpEndpoint::new(IpAddress::Ipv4(to.0), to.1);

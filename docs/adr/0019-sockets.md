@@ -20,7 +20,10 @@ any of it. M19 asks for sockets, `std::net`, `ping` and `nc`.
   for a timer tick.
 - **`listen` is several listening `smoltcp` sockets** (`smoltcp` has no backlog), refilled as
   connections are established. At most 8 queued per listener and 128 protocol sockets in all,
-  32 KiB buffers each way for TCP: about 8 MiB of kernel heap at worst.
+  TCP buffers of 32 KiB each way, more while a shared 4 MiB of extra kernel heap lasts (since
+  2026-12-12; the receive buffer is the window, which bounds throughput per round trip):
+  256 KiB receive and 64 KiB send for connections made with `connect`, 64 KiB receive for those a
+  listener takes. About 12 MiB at worst.
 - **`smoltcp`'s TCP timeout is set only while it can mean "the peer is gone"** (connecting,
   half-open, data unacknowledged). Left on, it would abort idle connections.
 - **Loopback lives in the device layer** (`kernel/src/net/phy.rs`): `smoltcp` has none, so the

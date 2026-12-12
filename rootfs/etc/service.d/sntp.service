@@ -1,7 +1,7 @@
 # Network time (ADR 0022): set the clock from an NTP server once the network is up, then every
 # hour. Without it a machine whose clock is wrong rejects every TLS certificate. Servers: the
-# lines of /etc/sntp.conf (default pool.ntp.org). Steps larger than an hour are refused once the
-# clock has a plausible date.
+# lines of /etc/sntp.conf (default pool.ntp.org). The first answer after the service starts may
+# step the clock by any amount; later steps larger than an hour are refused.
 description = Set the clock from the network (SNTP)
 exec = /bin/sntp -d -q
 restart = on-failure
