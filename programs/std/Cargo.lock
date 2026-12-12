@@ -1479,6 +1479,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "wlan"
+version = "0.1.0"
+dependencies = [
+ "aes",
+]
+
+[[package]]
+name = "wlan-program"
+version = "0.1.0"
+dependencies = [
+ "utils",
+ "wlan",
+]
+
+[[package]]
 name = "wnaf"
 version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

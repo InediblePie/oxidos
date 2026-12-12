@@ -1,4 +1,4 @@
-//! Networking (ADR 0018, ADR 0019): one wired interface plus loopback, `smoltcp` for
+//! Networking (ADR 0018, ADR 0019): one interface plus loopback, `smoltcp` for
 //! ARP/IPv4/ICMP/UDP/TCP, and sockets for userland ([`socket`]).
 //!
 //! The `net` kernel task owns the stack's progress: it runs when the NIC interrupts (MSI) and at
@@ -8,6 +8,10 @@
 //! mutex, and `/sys/net` reads a snapshot the stack publishes. The address of the wired
 //! interface comes from userland (`netif_config`; `/bin/dhcpcd` is the DHCP client).
 //! `nonet` on the kernel command line leaves the controller alone (loopback still works).
+//!
+//! The one interface is the cable while its link is up, and otherwise Wi-Fi once that is
+//! connected (ADR 0023). Moving between them changes the interface's address on the link and
+//! drops its IP address, which the DHCP client then asks for anew.
 
 mod e1000e;
 mod phy;
@@ -74,7 +78,11 @@ pub trait Nic: Send {
     fn stop(&mut self);
 }
 
-/// The configuration of the wired interface.
+/// What `/sys/net` and `netif_info` say of a Wi-Fi link: the rate of the frames sent is fixed
+/// by the card among the legacy ones, up to this.
+const WIFI_LINK: LinkState = LinkState { mbps: 54, full_duplex: false };
+
+/// The configuration of the interface.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Address {
     pub address: Ipv4Cidr,
@@ -87,6 +95,8 @@ pub struct Status {
     pub link: Option<LinkState>,
     pub config: Option<Address>,
     counters: Counters,
+    /// Our address on Wi-Fi, while that carries the traffic.
+    air: Option<[u8; 6]>,
 }
 
 pub struct Stack {
@@ -94,7 +104,11 @@ pub struct Stack {
     iface: Interface,
     sockets: SocketSet<'static>,
     table: socket::Table,
+    /// The link of whatever carries the traffic, and the cable's own.
     link: Option<LinkState>,
+    cable: Option<LinkState>,
+    /// Use Wi-Fi although the cable works, until this uptime (`/dev/netctl`).
+    air_until: Option<u64>,
     config: Option<Address>,
     /// When our own addresses were last put in the neighbour cache (entries expire).
     primed_ms: u64,
@@ -168,7 +182,7 @@ pub fn init(devs: &[pci::Device]) {
             }
         }
     };
-    let present = nic.is_some();
+    let present = nic.is_some() || crate::wlan::present();
     let mut nic = nic;
     if let Some(nic) = &mut nic {
         crate::idt::register(VECTOR, interrupt);
@@ -193,6 +207,8 @@ pub fn init(devs: &[pci::Device]) {
         sockets: SocketSet::new(Vec::new()),
         table: Default::default(),
         link: None,
+        cable: None,
+        air_until: None,
         config: None,
         primed_ms: 0,
         guard: None,
@@ -204,10 +220,17 @@ pub fn init(devs: &[pci::Device]) {
     }
 
     if present {
-        *STATUS.lock() = Some(Status { link: None, config: None, counters: Counters::default() });
+        *STATUS.lock() = Some(Status { link: None, config: None, counters: Counters::default(), air: None });
     }
     *STACK.lock() = Some(stack);
     crate::sched::spawn("net", run);
+}
+
+/// Something has arrived for the stack, or its link has changed, without the wired
+/// controller's interrupt.
+pub fn kick() {
+    IRQ_PENDING.store(true, Ordering::Release);
+    IRQ_WAIT.wake_all();
 }
 
 fn run() {
@@ -229,7 +252,7 @@ fn run() {
 
 impl Stack {
     fn work_queued(&self) -> bool {
-        self.phy.loop_pending() || self.phy.nic.as_ref().is_some_and(|n| n.rx_pending())
+        self.phy.loop_pending() || self.phy.rx_pending()
     }
 
     /// If nothing is queued, ask for the next interrupt. Returns whether there is work after all
@@ -263,9 +286,14 @@ impl Stack {
         }
         self.reap_sockets();
         self.refresh_sockets();
-        if self.phy.nic.is_some() {
-            *STATUS.lock() = Some(Status { link: self.link, config: self.config, counters: self.phy.counters });
+        if self.has_interface() {
+            let air = self.phy.air.then_some(self.phy.mac);
+            *STATUS.lock() = Some(Status { link: self.link, config: self.config, counters: self.phy.counters, air });
         }
+    }
+
+    fn has_interface(&self) -> bool {
+        self.phy.nic.is_some() || crate::wlan::present()
     }
 
     fn start_guard(&mut self, timing: Timing) {
@@ -275,6 +303,10 @@ impl Stack {
 
     /// Judge a link setup that is on trial, and go back to the proven one if it fails.
     fn watch_setup(&mut self) {
+        // The trial is of the cable's setup.
+        if self.phy.air {
+            return;
+        }
         let now = crate::time::uptime_ms();
         let Some(nic) = self.phy.nic.as_mut() else { return };
         if nic.stalled(now) {
@@ -327,28 +359,52 @@ impl Stack {
             note(alloc::format!("restarting the controller failed: {why}"));
         }
         // Whatever comes up now is a new link.
-        self.link = None;
+        self.cable = None;
+        if !self.phy.air {
+            self.link = None;
+        }
     }
 
     fn watch_link(&mut self) {
-        let Some(nic) = self.phy.nic.as_mut() else { return };
-        let link = nic.link();
-        if link == self.link {
-            return;
-        }
-        if link.is_some() {
-            nic.link_up();
-        }
-        if link.is_some() != self.link.is_some() {
-            match link {
-                Some(l) => info!("net: link up, {} Mbit/s {} duplex", l.mbps, if l.full_duplex { "full" } else { "half" }),
-                None => info!("net: link down"),
+        let cable = self.phy.nic.as_mut().and_then(|n| n.link());
+        if cable != self.cable {
+            if let Some(nic) = self.phy.nic.as_mut().filter(|_| cable.is_some()) {
+                nic.link_up();
             }
+            if cable.is_some() != self.cable.is_some() {
+                match cable {
+                    Some(l) => info!("net: link up, {} Mbit/s {} duplex", l.mbps, if l.full_duplex { "full" } else { "half" }),
+                    None => info!("net: link down"),
+                }
+            }
+            self.cable = cable;
         }
-        self.link = link;
+        if self.air_until.is_some_and(|t| crate::time::uptime_ms() >= t) {
+            self.air_until = None;
+        }
+        let air = crate::wlan::link().filter(|_| self.cable.is_none() || self.air_until.is_some());
+        let mac = air.unwrap_or_else(|| self.phy.nic.as_ref().map_or(self.phy.mac, |n| n.mac()));
+        if air.is_some() != self.phy.air || mac != self.phy.mac {
+            self.switch(air.is_some(), mac);
+        }
+        self.link = if self.phy.air { Some(WIFI_LINK) } else { self.cable };
     }
 
-    /// Give the interface its addresses and default route. The wired address comes first: it is
+    /// Move the interface to the cable or to Wi-Fi: a different address on a link that may
+    /// lead elsewhere, so nothing learned on the old one holds.
+    fn switch(&mut self, air: bool, mac: [u8; 6]) {
+        (self.phy.air, self.phy.mac) = (air, mac);
+        self.phy.forget_looped();
+        self.iface.set_hardware_addr(HardwareAddress::Ethernet(EthernetAddress(mac)));
+        self.apply(None);
+        // The cable's trial starts over: nothing could be judged meanwhile.
+        if !air && self.guard.is_some() {
+            self.start_guard(linkguard::TIMING);
+        }
+        info!("net: now on {}", if air { "Wi-Fi" } else { "the cable" });
+    }
+
+    /// Give the interface its addresses and default route. The outside address comes first: it is
     /// the source of choice for anything that is not loopback.
     fn apply(&mut self, config: Option<Address>) {
         self.iface.update_ip_addrs(|a| {
@@ -371,7 +427,7 @@ impl Stack {
     }
 }
 
-/// `netif_config`: set or (with an all-zero address) remove the wired interface's address.
+/// `netif_config`: set or (with an all-zero address) remove the interface's address.
 pub fn configure(c: abi::NetConfig) -> Result<(), Errno> {
     let address = Ipv4Address::from(c.addr);
     let gateway = Ipv4Address::from(c.gateway);
@@ -386,10 +442,10 @@ pub fn configure(c: abi::NetConfig) -> Result<(), Errno> {
     };
     let mut guard = STACK.lock();
     let stack = guard.as_mut().ok_or(Errno::NetUnreach)?;
-    if stack.phy.nic.is_none() {
+    if !stack.has_interface() {
         return Err(Errno::NoEnt);
     }
-    stack.leased |= new.is_some();
+    stack.leased |= new.is_some() && !stack.phy.air;
     if new != stack.config {
         match new {
             Some(a) => info!("net: address {} gateway {}", a.address, a.gateway.map_or_else(|| String::from("none"), |g| alloc::format!("{g}"))),
@@ -404,7 +460,9 @@ pub fn configure(c: abi::NetConfig) -> Result<(), Errno> {
 /// `/dev/netctl` (root): try link setups and registers on a running machine. Whatever changes
 /// something is on trial, and undone by a reset if the gateway stops answering.
 ///
-/// `gigabit` | `safe` | `renegotiate` | `phy PAGE REG [VALUE]` | `mac OFFSET [VALUE]`
+/// `gigabit` | `safe` | `renegotiate` | `phy PAGE REG [VALUE]` | `mac OFFSET [VALUE]`, and
+/// `use wifi SECONDS` | `use auto`: move to a connected Wi-Fi although the cable works, for a
+/// limited time, so that a session over the cable cannot lock itself out.
 pub fn control(command: &str) -> Result<(), Errno> {
     control_timed(command, linkguard::TIMING)
 }
@@ -413,6 +471,25 @@ pub fn control_timed(command: &str, timing: Timing) -> Result<(), Errno> {
     let words: Vec<&str> = command.split_whitespace().collect();
     let mut guard = STACK.lock();
     let stack = guard.as_mut().ok_or(Errno::NetUnreach)?;
+    match words[..] {
+        ["use", "auto"] => {
+            stack.air_until = None;
+            stack.step();
+            return Ok(());
+        }
+        ["use", "wifi", seconds] => {
+            let seconds: u64 = seconds.parse().ok().filter(|s| (1..=3600).contains(s)).ok_or(Errno::Inval)?;
+            if crate::wlan::link().is_none() {
+                note("Wi-Fi is not connected".into());
+                return Err(Errno::NetUnreach);
+            }
+            stack.air_until = Some(crate::time::uptime_ms() + seconds * 1000);
+            note(alloc::format!("using Wi-Fi for {seconds} s"));
+            stack.step();
+            return Ok(());
+        }
+        _ => {}
+    }
     let nic = stack.phy.nic.as_mut().ok_or(Errno::NoEnt)?;
     match words[..] {
         [] => return Ok(()),
@@ -445,7 +522,7 @@ pub fn control_timed(command: &str, timing: Timing) -> Result<(), Errno> {
 /// `netif_info`.
 pub fn info() -> abi::NetInfo {
     let guard = STACK.lock();
-    let Some(stack) = guard.as_ref().filter(|s| s.phy.nic.is_some()) else { return Default::default() };
+    let Some(stack) = guard.as_ref().filter(|s| s.has_interface()) else { return Default::default() };
     let c = stack.config;
     abi::NetInfo {
         present: 1,
@@ -499,6 +576,9 @@ pub fn diagnose() -> Option<String> {
 pub fn report() -> String {
     let Some(s) = status() else { return String::from("no ethernet controller\n") };
     let mut out = INFO.lock().clone();
+    if let Some(mac) = s.air {
+        let _ = writeln!(out, "using wifi mac {}", mac_text(mac));
+    }
     match s.link {
         Some(l) => {
             let _ = writeln!(out, "link up {} {}", l.mbps, if l.full_duplex { "full" } else { "half" });

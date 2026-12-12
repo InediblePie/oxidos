@@ -181,6 +181,20 @@ The random generator (`/dev/urandom`, the same as `/dev/random`) is seeded from 
 hardware generator when there is one, from timing noise, and from `/var/lib/random-seed`, which
 is renewed at every boot and shutdown. `cat /sys/random` shows what it used.
 
+**Wi-Fi** works with the Intel 8265 (the Dell Latitude 7490) on WPA2-Personal networks:
+
+```sh
+sudo wlan setup                # asks for the network's name and passphrase
+sudo service start wlan        # join now
+sudo service enable wlan       # and at every boot
+wlan                           # the card's state, the access point, what was seen
+```
+
+While a cable is connected the machine keeps using it; without one it uses Wi-Fi, with an address
+of its own (`cat /sys/net`). The passphrase is kept as plain text in `/etc/wlan.conf`, which only
+root can read. Stopping the service switches the radio off. What went wrong is in
+`/var/log/wlan.log` and at the end of `cat /sys/wlan`.
+
 Background programs such as the DHCP client are *services*:
 
 ```sh

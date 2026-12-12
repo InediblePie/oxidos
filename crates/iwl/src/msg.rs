@@ -16,7 +16,16 @@ pub mod cmd {
     pub const PAGING: u16 = id(1, 0x4F);
     pub const DQA_ENABLE: u16 = id(5, 0x00);
     pub const ADD_STA: u16 = 0x18;
+    pub const ADD_KEY: u16 = 0x17;
     pub const SCD_QUEUE: u16 = 0x1D;
+    pub const TRANSMIT: u16 = 0x1C;
+    pub const PHY_CONTEXT: u16 = 0x08;
+    pub const MAC_CONTEXT: u16 = 0x28;
+    pub const TIME_EVENT: u16 = 0x29;
+    pub const BINDING: u16 = 0x2B;
+    pub const TIME_QUOTA: u16 = 0x2C;
+    pub const LINK_QUALITY: u16 = 0x4E;
+    pub const MULTICAST_FILTER: u16 = 0xD0;
     pub const PHY_CONFIG: u16 = 0x6A;
     pub const PHY_DB: u16 = 0x6C;
     pub const POWER: u16 = 0x77;
@@ -32,6 +41,8 @@ pub mod notif {
     pub const ERROR: u16 = 0x02;
     pub const INIT_COMPLETE: u16 = 0x04;
     pub const SCAN_COMPLETE: u16 = 0x0F;
+    pub const TIME_EVENT: u16 = 0x2A;
+    pub const MISSED_BEACONS: u16 = 0xA2;
     pub const CALIBRATION: u16 = 0x6B;
     pub const SCAN_ITERATION: u16 = 0xB5;
     pub const RX_PHY: u16 = 0xC0;
@@ -41,6 +52,10 @@ pub mod notif {
 /// The queue the commands go through, and the one of the station the card scans with.
 pub const COMMAND_QUEUE: u8 = 0;
 pub const AUX_QUEUE: u8 = 1;
+/// The queue of the frames to the access point.
+pub const DATA_QUEUE: u8 = 5;
+/// The access point, as a station of the firmware.
+const AP_STATION: u8 = 0;
 /// The station that belongs to no network.
 const AUX_STATION: u8 = 1;
 
@@ -423,6 +438,8 @@ pub fn scan_completed(payload: &[u8]) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Radio {
     pub channel: u8,
+    /// The card's clock when the frame arrived, in microseconds.
+    pub time: u32,
     /// In dBm.
     pub signal: Option<i16>,
 }
@@ -430,13 +447,320 @@ pub struct Radio {
 pub fn radio(payload: &[u8]) -> Option<Radio> {
     let energy = le32(payload, 28)?;
     let signal = [energy & 0xFF, energy >> 8 & 0xFF].into_iter().filter(|&e| e != 0).map(|e| -(e as i16)).max();
-    Some(Radio { channel: le16(payload, 22)? as u8, signal })
+    Some(Radio { channel: le16(payload, 22)? as u8, time: le32(payload, 4)?, signal })
 }
 
-/// The 802.11 frame in a received-frame message, if it arrived intact.
-pub fn received(payload: &[u8]) -> Option<&[u8]> {
+/// The 802.11 frame in a received-frame message, if it arrived intact, and the card's verdict
+/// on it (`decrypted`).
+pub fn received(payload: &[u8]) -> Option<(&[u8], u32)> {
     let len = usize::from(le16(payload, 0)?);
     let frame = payload.get(4..4 + len)?;
+    let status = le32(payload, 4 + len)?;
     // Checksum right and no overrun.
-    (le32(payload, 4 + len)? & 3 == 3).then_some(frame)
+    (status & 3 == 3).then_some((frame, status))
+}
+
+/// Whether the card decrypted a protected frame with CCMP and found it authentic.
+pub fn decrypted(status: u32) -> bool {
+    status >> 8 & 7 == 2 && status & (1 << 11) != 0 && status & (1 << 6) != 0
+}
+
+// Joining: a channel, an interface of ours on it, and the access point as a station.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Add = 1,
+    Modify = 2,
+}
+
+/// Tune the one radio context: 20 MHz wide, one chain sending and receiving.
+pub fn phy_context(change: Change, channel: u8, tx: u8, rx: u8) -> Vec<u8> {
+    let band = u8::from(channel <= 14);
+    Bytes::new()
+        .u32(0) // the context
+        .u32(change as u32)
+        .u32(0) // now
+        .u32(0)
+        .u8(band)
+        .u8(channel)
+        .u8(0) // 20 MHz
+        .u8(0)
+        .u32(tx.into())
+        .u32(u32::from(rx) << 1 | 1 << 10 | 1 << 12)
+        .u32(0)
+        .u32(0)
+        .0
+}
+
+/// What the access point's beacons said.
+#[derive(Clone, Copy, Debug)]
+pub struct Link {
+    pub own: [u8; 6],
+    pub bssid: [u8; 6],
+    pub channel: u8,
+    /// In units of 1024 µs.
+    pub beacon_interval: u16,
+    pub short_slot: bool,
+}
+
+/// What is known once associated: the id the access point gave, and when it next announces
+/// waiting group traffic (from the last beacon heard).
+#[derive(Clone, Copy, Debug)]
+pub struct Association {
+    pub aid: u16,
+    pub dtim_count: u8,
+    pub dtim_period: u8,
+    /// The beacon's own time stamp, and the card's clock when it arrived.
+    pub tsf: u64,
+    pub card_time: u32,
+}
+
+/// Our side of the network. Before association beacons are passed up.
+pub fn mac_context(change: Change, link: &Link, association: Option<&Association>) -> Vec<u8> {
+    // Rates an answer may come at: the mandatory ones.
+    let cck = if link.channel <= 14 { 0xF } else { 0 };
+    let ofdm = 0x15; // 6, 12 and 24 Mbit/s
+    let mut b = Bytes::new()
+        .u32(0) // the context
+        .u32(change as u32)
+        .u32(5) // a station in a network
+        .u32(0)
+        .raw(&link.own)
+        .u16(0)
+        .raw(&link.bssid)
+        .u16(0)
+        .u32(cck)
+        .u32(ofdm)
+        .u32(0) // no protection
+        .u32(0) // long preamble
+        .u32(if link.short_slot { 1 << 4 } else { 0 })
+        // Group frames pass; so do beacons while there is nothing to tell the firmware yet.
+        .u32(1 << 2 | if association.is_none() { 1 << 6 } else { 0 })
+        .u32(0); // no quality of service
+    // The four transmit FIFOs (and an unused fifth): contention window, AIFS, FIFO.
+    for fifo in 0..4 {
+        b = b.u16(15).u16(1023).u8(2).u8(1 << fifo).u16(0);
+    }
+    b = b.zeros(8);
+    // The station's part; the field is as large as the largest kind of interface needs.
+    let mut station = Bytes::new();
+    if let Some(a) = association {
+        let interval = u32::from(link.beacon_interval).max(1);
+        let dtim = interval * u32::from(a.dtim_period).max(1);
+        let until = u32::from(a.dtim_count) * interval * 1024;
+        station = station
+            .u32(1)
+            .u32(a.card_time.wrapping_add(until))
+            .raw(&a.tsf.wrapping_add(until.into()).to_le_bytes())
+            .u32(interval)
+            .u32(u32::MAX / interval)
+            .u32(dtim)
+            .u32(u32::MAX / dtim)
+            .u32(10) // listen interval
+            .u32(a.aid.into())
+            .u32(a.card_time);
+    }
+    let mut station = station.0;
+    station.resize(48, 0);
+    b.raw(&station).0
+}
+
+/// Tie the interface to the radio context.
+pub fn binding() -> Vec<u8> {
+    Bytes::new().u32(0).u32(Change::Add as u32).u32(0).u32(u32::MAX).u32(u32::MAX).u32(0).0
+}
+
+pub fn add_ap_station(bssid: [u8; 6]) -> Vec<u8> {
+    Bytes::new()
+        .u8(0) // add
+        .u8(0)
+        .u16(0xFFFF) // no aggregation
+        .u32(0) // of MAC context 0
+        .raw(&bssid)
+        .u16(0)
+        .u8(AP_STATION)
+        .zeros(1 + 2 + 4)
+        .u32(3 << 26) // the mask of "40 MHz" and "MIMO": neither
+        .zeros(1 + 1 + 2 + 2 + 1)
+        .u8(0) // station type: the link
+        .zeros(2 + 2)
+        .u32(1 << DATA_QUEUE)
+        .zeros(4)
+        .0
+}
+
+/// The data queue: as `aux_queue`, for the access point on the best-effort FIFO.
+pub fn data_queue() -> Vec<u8> {
+    Bytes::new().u8(0).u8(AP_STATION).u8(0).u8(DATA_QUEUE).u8(1).u8(0).u8(1).u8(64).u32(0).0
+}
+
+/// Keep the radio on the channel from now for `duration` (units of 1024 µs), so that the
+/// exchange with the access point is not interrupted.
+pub fn time_event(duration: u32, max_delay: u32) -> Vec<u8> {
+    Bytes::new()
+        .u32(0) // MAC context 0
+        .u32(Change::Add as u32)
+        .u32(0) // the event of a station associating
+        .u32(0) // at once
+        .u32(max_delay)
+        .u32(0)
+        .u32(1)
+        .u32(duration)
+        .u8(1) // once
+        .u8(0) // in one piece
+        .u16(1 | 1 << 1 | 1 << 11) // report start and end, start immediately
+        .0
+}
+
+pub fn time_event_accepted(payload: &[u8]) -> bool {
+    le32(payload, 0) == Some(0)
+}
+
+/// Rate indices for legacy rates, fastest first, as the card codes them.
+const OFDM_RATES: [u32; 8] = [3, 1, 11, 9, 7, 5, 15, 13];
+/// 11, 5.5, 2 and 1 Mbit/s.
+const CCK_RATES: [u32; 4] = [110, 55, 20, 10];
+const ANTENNA_A: u32 = 1 << 14;
+const CCK: u32 = 1 << 9;
+
+/// How a frame to the access point is retried: each attempt one step down.
+pub fn link_quality(channel: u8) -> Vec<u8> {
+    let mut rates: Vec<u32> = OFDM_RATES.iter().map(|r| r | ANTENNA_A).collect();
+    if channel <= 14 {
+        rates.extend(CCK_RATES.iter().map(|r| r | CCK | ANTENNA_A));
+    }
+    let slowest = *rates.last().unwrap_or(&0);
+    rates.resize(16, slowest);
+    let mut b = Bytes::new()
+        .u8(AP_STATION)
+        .u8(0)
+        .u16(0)
+        .u8(0) // flags
+        .u8(0) // no MIMO rates
+        .u8(1) // antenna A
+        .u8(3)
+        .zeros(4)
+        .u16(4000)
+        .u8(3)
+        .u8(0x3F)
+        .u32(0);
+    for r in rates {
+        b = b.u32(r);
+    }
+    b.u32(0).0
+}
+
+/// Accept all group-addressed frames of this network.
+pub fn multicast_filter(bssid: [u8; 6]) -> Vec<u8> {
+    Bytes::new().u8(1).u8(0).u8(0).u8(1).raw(&bssid).u16(0).0
+}
+
+/// Give the one channel context all the radio's time.
+pub fn time_quota() -> Vec<u8> {
+    let mut b = Bytes::new().u32(0).u32(128).u32(0).u32(0);
+    for _ in 1..4 {
+        b = b.u32(u32::MAX).u32(0).u32(0).u32(0);
+    }
+    b.0
+}
+
+/// Give the card a CCMP key, so that it decrypts what arrives under it. `group` is the key's
+/// index if it is the group key.
+pub fn add_key(key: &[u8; 16], group: Option<u8>) -> Vec<u8> {
+    // CCMP, looked up by key id, and whether it is for group frames.
+    let mut flags: u16 = 2 | 1 << 3;
+    let mut slot = 0;
+    if let Some(index) = group {
+        flags |= u16::from(index & 3) << 8 | 1 << 14;
+        slot = 1;
+    }
+    Bytes::new().u8(AP_STATION).u8(slot).u16(flags).raw(key).zeros(16 + 16 + 12).0
+}
+
+// Transmitting.
+
+/// Bytes of a transmit command before the 802.11 header: command header and parameters.
+const TRANSMIT_HEADER: usize = 4 + 56;
+/// Where in it the card writes its own notes.
+pub const TRANSMIT_SCRATCH: u64 = 4 + 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A management frame: at the lowest rate.
+    Management { association_request: bool },
+    /// An EAPOL message: a data frame, at the lowest rate, so that it arrives.
+    Handshake,
+    /// Any other data: at the rates of `link_quality`.
+    Data,
+}
+
+/// A transmit command up to the end of the 802.11 header `header`; `body` bytes of payload
+/// follow it in memory (with the CCMP header in front, if `key` is given). `buffer` is where the
+/// command starts in memory.
+pub fn transmit(index: u8, header: &[u8], body: usize, kind: Kind, key: Option<&[u8; 16]>, channel: u8, buffer: u64) -> Vec<u8> {
+    let group = header.get(4).is_some_and(|b| b & 1 != 0);
+    // No Bluetooth priority over us, sequence numbers from the card.
+    let mut flags: u32 = 1 << 12 | 1 << 13;
+    if !group {
+        flags |= 1 << 3; // expect an acknowledgement
+    }
+    let mut rate = 0;
+    if kind == Kind::Data && !group {
+        flags |= 1 << 4; // the station's rate table
+    } else {
+        rate = if channel <= 14 { CCK_RATES[3] | CCK | ANTENNA_A } else { OFDM_RATES[7] | ANTENNA_A };
+    }
+    let (retries, power_management) = match kind {
+        Kind::Management { association_request } => (3, if association_request { 3 } else { 2 }),
+        Kind::Handshake | Kind::Data => (7, 0),
+    };
+    let scratch = buffer + TRANSMIT_SCRATCH;
+    let b = Bytes::new()
+        .u8(cmd::TRANSMIT as u8)
+        .u8(0)
+        .u8(index)
+        .u8(DATA_QUEUE)
+        .u16((header.len() + body) as u16)
+        .u16(0)
+        .u32(flags)
+        .u32(0) // scratch
+        .u32(rate)
+        .u8(AP_STATION)
+        .u8(if key.is_some() { 2 } else { 0 })
+        .u8(0) // first entry of the rate table
+        .u8(0)
+        .raw(key.map_or(&[0; 16][..], |k| &k[..]))
+        .u32(0)
+        .u32(u32::MAX) // no lifetime
+        .u32(scratch as u32)
+        .u8((scratch >> 32) as u8 & 0xF)
+        .u8(3) // RTS retries
+        .u8(retries)
+        .u8(if matches!(kind, Kind::Management { .. }) { 8 } else { 0 }) // traffic id
+        .u16(power_management)
+        .u16(0);
+    debug_assert_eq!(b.0.len(), TRANSMIT_HEADER);
+    b.raw(header).0
+}
+
+/// Whether a transmit command's answer says the frame was acknowledged.
+pub fn transmitted(payload: &[u8]) -> bool {
+    le16(payload, 36).is_some_and(|s| matches!(s & 0xFF, 1 | 2))
+}
+
+/// The CCMP header of a frame with this packet number, under the pairwise key.
+pub fn ccmp_header(packet_number: u64) -> [u8; 8] {
+    let p = packet_number.to_le_bytes();
+    [p[0], p[1], 0, 0x20, p[2], p[3], p[4], p[5]]
+}
+
+/// Key id and packet number of a CCMP header.
+pub fn ccmp_packet_number(header: &[u8]) -> Option<(u8, u64)> {
+    let h: [u8; 8] = header.get(..8)?.try_into().ok()?;
+    (h[3] & 0x20 != 0).then(|| (h[3] >> 6, u64::from_le_bytes([h[0], h[1], h[4], h[5], h[6], h[7], 0, 0])))
+}
+
+/// How many beacons in a row the card has missed.
+pub fn missed_beacons(payload: &[u8]) -> Option<u32> {
+    le32(payload, 8)
 }

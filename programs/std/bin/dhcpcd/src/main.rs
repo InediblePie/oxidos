@@ -1,5 +1,5 @@
-//! `dhcpcd [--once] [--timeout SECONDS]`: get the wired interface's address by DHCP and keep
-//! the lease. Normally run by the service manager (`service start dhcp`). `--once` leaves
+//! `dhcpcd [--once] [--timeout SECONDS]`: get the network interface's address by DHCP and keep
+//! the lease. The interface is the cable or Wi-Fi, as the kernel chooses. Normally run by the service manager (`service start dhcp`). `--once` leaves
 //! after the first lease; `--timeout` gives up when none arrives.
 use dhcp::{Action, Client, Lease};
 use std::io::ErrorKind;
@@ -70,16 +70,19 @@ fn main() {
     let start = Instant::now();
     let now = || start.elapsed().as_millis() as u64;
     let mut client: Option<Client> = None;
+    // The address on the link the client speaks for.
+    let mut mac = [0; 6];
     let mut buf = [0u8; 1472];
     while !utils::signalled() {
         let Some(wired) = interface() else { break };
-        if wired.link_mbps == 0 {
-            // The next cable may lead to another network: forget everything.
-            if client.take().is_some_and(|c| c.lease().is_some()) {
-                log("link down");
-                deconfigure();
-            }
-        } else {
+        // The next cable, or the move to or from Wi-Fi, may lead to another network: forget
+        // everything.
+        if (wired.link_mbps == 0 || wired.mac != mac) && client.take().is_some_and(|c| c.lease().is_some()) {
+            log(if wired.link_mbps == 0 { "link down" } else { "another interface" });
+            deconfigure();
+        }
+        if wired.link_mbps != 0 {
+            mac = wired.mac;
             let client = client.get_or_insert_with(|| {
                 let xid = u32::from_le_bytes(utils::random_bytes(4).try_into().unwrap_or_default());
                 Client::new(wired.mac, xid, now())

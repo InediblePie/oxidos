@@ -18,7 +18,7 @@ enum Dev {
     Clock,
     /// Network controller experiments (`net::control`): write a command, read the log.
     NetCtl,
-    /// The wireless card (`wlan::control`): write a command, read the log.
+    /// The wireless card (`wlan::open`): commands and the log, or the daemon's messages.
     Wlan,
 }
 
@@ -110,7 +110,7 @@ impl Inode for CharDev {
                 crate::entropy::fill(buf);
                 Ok(buf.len())
             }
-            Dev::Console | Dev::Ptmx => Err(Errno::Inval), // reached only via open_special
+            Dev::Console | Dev::Ptmx | Dev::Wlan => Err(Errno::Inval), // reached only via open_special
             Dev::Clock => {
                 let text = match crate::rtc::unix_ns() {
                     Some(ns) => alloc::format!("{ns}\n"),
@@ -121,8 +121,8 @@ impl Inode for CharDev {
                 buf[..n].copy_from_slice(&text.as_bytes()[from..from + n]);
                 Ok(n)
             }
-            Dev::NetCtl | Dev::Wlan => {
-                let log = if self.dev == Dev::Wlan { crate::wlan::log() } else { crate::net::log() };
+            Dev::NetCtl => {
+                let log = crate::net::log();
                 let from = (off as usize).min(log.len());
                 let n = buf.len().min(log.len() - from);
                 buf[..n].copy_from_slice(&log.as_bytes()[from..from + n]);
@@ -139,7 +139,7 @@ impl Inode for CharDev {
                 crate::entropy::mix_in(buf);
                 Ok(buf.len())
             }
-            Dev::Console | Dev::Ptmx => Err(Errno::Inval),
+            Dev::Console | Dev::Ptmx | Dev::Wlan => Err(Errno::Inval),
             Dev::Clock => {
                 let text = core::str::from_utf8(buf).map_err(|_| Errno::Inval)?;
                 let mut words = text.split_whitespace();
@@ -158,16 +158,13 @@ impl Inode for CharDev {
                 crate::net::control(core::str::from_utf8(buf).map_err(|_| Errno::Inval)?)?;
                 Ok(buf.len())
             }
-            Dev::Wlan => {
-                crate::wlan::control(core::str::from_utf8(buf).map_err(|_| Errno::Inval)?)?;
-                Ok(buf.len())
-            }
         }
     }
     fn open_special(&self) -> Option<Arc<dyn FileOps>> {
         match self.dev {
             Dev::Console => Some(Arc::new(tty::Console::new())),
             Dev::Ptmx => Some(pty::open_master()),
+            Dev::Wlan => Some(crate::wlan::open()),
             _ => None,
         }
     }

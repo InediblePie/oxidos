@@ -108,6 +108,10 @@ DECIDED: an Intel `e1000e` driver (QEMU and the laptop's I219) plus `smoltcp` in
 `net` task, with loopback in the device layer; status in `/sys/net`. Sockets (TCP, UDP, ICMP echo)
 are handles. DHCP (`/bin/dhcpcd`) and DNS (`std`) are in userland.
 
+Wi-Fi (ADR 0023), DECIDED: an Intel 8265 driver in the kernel, WPA2-Personal joined by a userland
+service (`/bin/wlan`) through `/dev/wlan`. The one interface is the cable while it has a link,
+otherwise Wi-Fi.
+
 ## 5. Userland
 
 - **Rust `std` port:** add a target and `std::sys::<os>` platform layer (threads, fs, io, time, process, alloc, env, args). Needs a stable-enough ABI first, so milestone M9 follows the syscall design. Before that, userland is `no_std` + `libsys`.

@@ -1,0 +1,5 @@
+# Wi-Fi (ADR 0023): join the WPA2 network of /etc/wlan.conf, which `wlan setup` writes. Only
+# the Intel 8265 is supported. Stopping the service switches the radio off.
+description = Wi-Fi (WPA2-Personal)
+exec = /bin/wlan daemon
+restart = on-failure

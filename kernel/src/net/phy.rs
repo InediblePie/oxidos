@@ -1,4 +1,5 @@
-//! The one device `smoltcp` sees: the Ethernet controller (if any) plus a loopback path.
+//! The one device `smoltcp` sees: the Ethernet controller (if any) or the Wi-Fi card
+//! (`crate::wlan`), whichever carries the traffic, plus a loopback path.
 //!
 //! `smoltcp` has no loopback of its own, so the interface carries `127.0.0.1` next to the wired
 //! address and this layer turns frames the stack addresses to itself back into input.
@@ -31,7 +32,9 @@ pub struct Counters {
 pub struct Phy {
     pub nic: Option<Box<dyn Nic>>,
     pub mac: [u8; 6],
-    /// The configured address of the wired interface (all zero = none).
+    /// Frames go over Wi-Fi, not the cable.
+    pub air: bool,
+    /// The configured address of the interface (all zero = none).
     pub address: [u8; 4],
     pub counters: Counters,
     looped: VecDeque<Vec<u8>>,
@@ -108,7 +111,7 @@ fn accept_unicast_offer(frame: &mut [u8]) {
 impl Phy {
     pub fn new(nic: Option<Box<dyn Nic>>) -> Phy {
         let mac = nic.as_ref().map_or(NO_NIC_MAC, |n| n.mac());
-        Phy { nic, mac, address: [0; 4], counters: Counters::default(), looped: VecDeque::new(), rx: Box::new([0; RX_BUF]) }
+        Phy { nic, mac, air: false, address: [0; 4], counters: Counters::default(), looped: VecDeque::new(), rx: Box::new([0; RX_BUF]) }
     }
 
     /// Ask who has `target` (the gateway), on the wire.
@@ -132,6 +135,16 @@ impl Phy {
         !self.looped.is_empty()
     }
 
+    /// Whether a received frame is waiting in the card that carries the traffic.
+    pub fn rx_pending(&self) -> bool {
+        if self.air { crate::wlan::rx_pending() } else { self.nic.as_ref().is_some_and(|n| n.rx_pending()) }
+    }
+
+    /// Drop the frames to ourselves (our address on the link is changing).
+    pub fn forget_looped(&mut self) {
+        self.looped.clear();
+    }
+
     /// Put our own addresses in the neighbour cache, so that talking to ourselves needs no ARP
     /// exchange (`smoltcp` sends at most one ARP request a second).
     pub fn prime_neighbours(&mut self) {
@@ -149,26 +162,40 @@ impl Phy {
             self.rx[..n].copy_from_slice(&f[..n]);
             return Some(n);
         }
-        let nic = self.nic.as_mut()?;
+        // While Wi-Fi carries the traffic the cable's frames are not ours, but they are taken
+        // out so that its ring does not stay full.
+        if let Some(nic) = self.nic.as_mut().filter(|_| self.air) {
+            for _ in 0..64 {
+                if nic.receive(&mut self.rx[..]).is_none() {
+                    break;
+                }
+            }
+        }
         loop {
-            match nic.receive(&mut self.rx[..])? {
-                Ok(len) => {
-                    let frame = &mut self.rx[..len];
-                    self.counters.rx_packets += 1;
-                    self.counters.rx_for_us += frame.starts_with(&self.mac) as u64;
-                    self.counters.dhcp_replies += dhcp_reply(frame).is_some() as u64;
-                    let answered = arp(frame).is_some_and(|(op, _, to)| op == 2 && to == self.address && to != [0; 4]);
-                    self.counters.arp_replies += (answered && frame.starts_with(&self.mac)) as u64;
-                    if forged_loopback(frame) {
+            let len = if self.air {
+                crate::wlan::receive(&mut self.rx[..])?
+            } else {
+                match self.nic.as_mut()?.receive(&mut self.rx[..])? {
+                    Ok(len) => len,
+                    Err(()) => {
+                        self.counters.rx_errors += 1;
                         continue;
                     }
-                    if self.address == [0; 4] {
-                        accept_unicast_offer(frame);
-                    }
-                    return Some(len);
                 }
-                Err(()) => self.counters.rx_errors += 1,
+            };
+            let frame = &mut self.rx[..len];
+            self.counters.rx_packets += 1;
+            self.counters.rx_for_us += frame.starts_with(&self.mac) as u64;
+            self.counters.dhcp_replies += dhcp_reply(frame).is_some() as u64;
+            let answered = arp(frame).is_some_and(|(op, _, to)| op == 2 && to == self.address && to != [0; 4]);
+            self.counters.arp_replies += (answered && frame.starts_with(&self.mac)) as u64;
+            if forged_loopback(frame) {
+                continue;
             }
+            if self.address == [0; 4] {
+                accept_unicast_offer(frame);
+            }
+            return Some(len);
         }
     }
 }
@@ -180,6 +207,7 @@ pub struct Rx<'a>(&'a [u8]);
 pub struct Tx<'a> {
     mac: [u8; 6],
     address: [u8; 4],
+    air: bool,
     nic: &'a mut Option<Box<dyn Nic>>,
     looped: &'a mut VecDeque<Vec<u8>>,
     counters: &'a mut Counters,
@@ -201,11 +229,12 @@ impl Tx<'_> {
             if self.looped.len() < LOOP_FRAMES {
                 self.looped.push_back(f);
             }
-        } else if let Some(nic) = self.nic.as_mut() {
-            if nic.transmit(frame) {
-                self.counters.tx_packets += 1;
-            } else {
-                self.counters.tx_dropped += 1;
+        } else {
+            let sent = if self.air { Some(crate::wlan::transmit(frame)) } else { self.nic.as_mut().map(|n| n.transmit(frame)) };
+            match sent {
+                Some(true) => self.counters.tx_packets += 1,
+                Some(false) => self.counters.tx_dropped += 1,
+                None => {}
             }
         }
     }
@@ -233,17 +262,18 @@ impl Device for Phy {
 
     fn receive(&mut self, _: Instant) -> Option<(Rx<'_>, Tx<'_>)> {
         let len = self.next_frame()?;
-        let tx = Tx { mac: self.mac, address: self.address, nic: &mut self.nic, looped: &mut self.looped, counters: &mut self.counters };
+        let tx = Tx { mac: self.mac, address: self.address, air: self.air, nic: &mut self.nic, looped: &mut self.looped, counters: &mut self.counters };
         Some((Rx(&self.rx[..len]), tx))
     }
 
     fn transmit(&mut self, _: Instant) -> Option<Tx<'_>> {
         // A full hardware ring only holds back what goes to the wire, but the stack cannot say
         // which this frame will be: wait for room (it empties within microseconds).
-        if self.nic.as_ref().is_some_and(|n| !n.tx_ready()) {
+        let full = if self.air { !crate::wlan::tx_ready() } else { self.nic.as_ref().is_some_and(|n| !n.tx_ready()) };
+        if full {
             return None;
         }
-        Some(Tx { mac: self.mac, address: self.address, nic: &mut self.nic, looped: &mut self.looped, counters: &mut self.counters })
+        Some(Tx { mac: self.mac, address: self.address, air: self.air, nic: &mut self.nic, looped: &mut self.looped, counters: &mut self.counters })
     }
 
     fn capabilities(&self) -> DeviceCapabilities {

@@ -4,12 +4,15 @@
 //! - [`frame`]: management and data frames, beacon parsing, Ethernet conversion;
 //! - [`crypto`]: SHA-1, HMAC, PBKDF2, the 802.11 PRF and AES key unwrap;
 //! - [`eapol`]: the supplicant side of the 4-way and group key handshakes;
-//! - [`station`]: authentication, association and handshake as one state machine.
+//! - [`station`]: authentication, association and handshake as one state machine;
+//! - [`device`]: what the kernel's driver and the program that joins say to each other.
 
 extern crate alloc;
 
 #[cfg(feature = "station")]
 pub mod crypto;
+pub mod config;
+pub mod device;
 #[cfg(feature = "station")]
 pub mod eapol;
 pub mod frame;

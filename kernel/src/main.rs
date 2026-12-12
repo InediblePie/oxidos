@@ -139,8 +139,8 @@ extern "C" fn _start() -> ! {
     let pci_devices = pci::init();
     let disks = storage::probe(&pci_devices);
     vfs::init(disks);
-    net::init(&pci_devices);
     wlan::init(&pci_devices);
+    net::init(&pci_devices);
     if let Err(e) = serial::init_rx() {
         warn!("serial input unavailable: {e}");
     }

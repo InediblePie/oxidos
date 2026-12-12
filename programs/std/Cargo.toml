@@ -32,6 +32,7 @@ shlang = { path = "../../crates/shlang" }
 sntp = { path = "../../crates/sntp" }
 svc = { path = "../../crates/svc" }
 telnet = { path = "../../crates/telnet" }
+wlan = { path = "../../crates/wlan" }
 
 # Every program is its own executable with its own copy of std, so size matters: whole-program
 # optimisation and no symbols.

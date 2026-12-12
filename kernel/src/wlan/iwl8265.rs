@@ -18,6 +18,10 @@ const TX_COUNT: usize = 256;
 const TFD: usize = 128;
 /// The byte count table has this much for each of the 31 queues.
 const BYTE_COUNTS: usize = (256 + 64) * 2;
+/// Frames that may be on their way to the access point at once, each in a page of its own.
+const TX_SLOTS: usize = 32;
+/// Where in its page a frame's payload starts, after the command and the 802.11 header.
+const TX_PAYLOAD: usize = 128;
 
 // Control and status registers.
 const HW_IF_CONFIG: u32 = 0x000;
@@ -131,6 +135,13 @@ pub struct Card {
     byte_counts: DmaBuf,
     /// Parts of the runtime firmware the card reads back while it runs.
     paging: Vec<DmaBuf>,
+    data_ring: DmaBuf,
+    slots: Vec<DmaBuf>,
+    /// The next entry of the data ring, and the first not yet sent.
+    data_next: usize,
+    data_done: usize,
+    /// Frames the card gave up on.
+    pub tx_failed: u32,
     /// What the running firmware said when it started.
     alive: Option<msg::Alive>,
 }
@@ -159,6 +170,11 @@ impl Card {
             command_next: 0,
             byte_counts: dma((31 * BYTE_COUNTS).div_ceil(4096))?,
             paging: Vec::new(),
+            data_ring: dma(TX_COUNT * TFD / 4096)?,
+            slots: (0..TX_SLOTS).map(|_| dma(1)).collect::<Result<Vec<_>, _>>()?,
+            data_next: 0,
+            data_done: 0,
+            tx_failed: 0,
             alive: None,
         })
     }
@@ -396,6 +412,9 @@ impl Card {
         self.commands.zero();
         self.byte_counts.zero();
         self.command_next = 0;
+        self.data_ring.zero();
+        self.data_next = 0;
+        self.data_done = 0;
         self.awake(|| {
             self.prph_write(SCD_TXFACT, 0);
             self.w(KEEP_WARM, (self.keep_warm.phys() >> 4) as u32);
@@ -403,6 +422,7 @@ impl Card {
             for queue in 1..16 {
                 self.w(TX_RING_BASE + queue * 4, (self.tx_rings.phys() >> 8) as u32);
             }
+            self.w(TX_RING_BASE + u32::from(msg::DATA_QUEUE) * 4, (self.data_ring.phys() >> 8) as u32);
             self.prph_write(SCD_GP_CTRL, self.prph_read(SCD_GP_CTRL) | (1 << 18) | 1);
         })
     }
@@ -474,7 +494,15 @@ impl Card {
         while self.rx_next != closed {
             let buffer = &self.rx_buffers[self.rx_next];
             let data = buffer.bytes(0, 4096);
-            out.extend(iwl::packets(&data).map(|p| Message { id: p.id(), index: p.index, queue: p.queue, payload: p.payload.to_vec() }));
+            for p in iwl::packets(&data) {
+                // What became of a frame sent through the data queue is dealt with here.
+                if p.queue == msg::DATA_QUEUE && p.id() == msg::cmd::TRANSMIT {
+                    self.data_done = (usize::from(p.index) + 1) % TX_COUNT;
+                    self.tx_failed += u32::from(!msg::transmitted(p.payload));
+                    continue;
+                }
+                out.push(Message { id: p.id(), index: p.index, queue: p.queue, payload: p.payload.to_vec() });
+            }
             // So that what the card does not overwrite next time is not read again.
             buffer.zero();
             self.rx_next = (self.rx_next + 1) % RX_COUNT;
@@ -513,6 +541,49 @@ impl Card {
         self.command_next = (index + 1) % TX_COUNT;
         self.w(QUEUE_WPTR, self.command_next as u32);
         Ok(index as u8)
+    }
+
+    /// Whether there is a free slot for another frame.
+    pub fn tx_room(&self) -> bool {
+        (self.data_next + TX_COUNT - self.data_done) % TX_COUNT < TX_SLOTS - 1
+    }
+
+    /// Send a frame to the access point: its 802.11 header and the rest. With `key`, `body`
+    /// starts with the CCMP header and the card encrypts what follows. False if it was dropped.
+    pub fn transmit(&mut self, header: &[u8], body: &[u8], kind: msg::Kind, key: Option<&[u8; 16]>, channel: u8) -> bool {
+        let index = self.data_next;
+        if !self.tx_room() || header.len() != 24 || body.len() > 4096 - TX_PAYLOAD {
+            return false;
+        }
+        let slot = &self.slots[index % TX_SLOTS];
+        let command = msg::transmit(index as u8, header, body.len(), kind, key, channel, slot.phys());
+        slot.write_bytes(0, &command);
+        slot.write_bytes(TX_PAYLOAD, body);
+        // Three pieces: the start of the command (16 bytes, which holds what the card writes
+        // back), its rest with the header, and the payload.
+        let mut tfd = [0u8; TFD];
+        let pieces = [(0, 16), (16, command.len() - 16), (TX_PAYLOAD, body.len())];
+        for (i, &(start, len)) in pieces.iter().filter(|p| p.1 != 0).enumerate() {
+            let address = slot.phys() + start as u64;
+            let at = 4 + 6 * i;
+            tfd[at..at + 4].copy_from_slice(&(address as u32).to_le_bytes());
+            tfd[at + 4..at + 6].copy_from_slice(&(((address >> 32) as u16 & 0xF) | ((len as u16) << 4)).to_le_bytes());
+            tfd[3] = i as u8 + 1;
+        }
+        self.data_ring.write_bytes(index * TFD, &tfd);
+        // Byte count in words for the scheduler: the frame, the check sum and delimiter, and the
+        // check the card appends when it encrypts.
+        let length = header.len() + body.len() + 8 + if key.is_some() { 8 } else { 0 };
+        let count = length.div_ceil(4) as u16; // station 0 in the upper bits
+        let table = usize::from(msg::DATA_QUEUE) * BYTE_COUNTS;
+        self.byte_counts.write::<u16>(table + index * 2, count);
+        if index < 64 {
+            self.byte_counts.write::<u16>(table + (TX_COUNT + index) * 2, count);
+        }
+        fence(Ordering::SeqCst);
+        self.data_next = (index + 1) % TX_COUNT;
+        self.w(QUEUE_WPTR, u32::from(msg::DATA_QUEUE) << 8 | self.data_next as u32);
+        true
     }
 
     /// Whether the card has stopped with an error.

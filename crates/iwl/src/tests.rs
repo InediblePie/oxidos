@@ -174,12 +174,74 @@ fn answers() {
     assert_eq!(msg::alive(&alive).map(|a| (a.ok, a.scheduler)), Some((true, 0x81_7080)));
     assert_eq!(msg::alive(&alive[..40]), None);
     let mut info = [0u8; 68];
+    info[4] = 9;
     info[22] = 11;
     info[28] = 60;
     info[29] = 47;
-    assert_eq!(msg::radio(&info), Some(msg::Radio { channel: 11, signal: Some(-47) }));
+    assert_eq!(msg::radio(&info), Some(msg::Radio { channel: 11, time: 9, signal: Some(-47) }));
     let frame = [3, 0, 0, 0, 0x80, 1, 2, 3, 0, 0, 0];
-    assert_eq!(msg::received(&frame), Some(&[0x80, 1, 2][..]));
+    assert_eq!(msg::received(&frame), Some((&[0x80, 1, 2][..], 3)));
     assert_eq!(msg::received(&[3, 0, 0, 0, 0x80, 1, 2, 1, 0, 0, 0]), None);
+    assert!(msg::decrypted(0x0A43));
+    // No MIC check, another cipher, not decrypted.
+    assert!(![0x0A03, 0x0943, 0x0243].into_iter().any(msg::decrypted));
     assert_eq!(msg::received(&frame[..9]), None);
+}
+
+#[test]
+fn join_command_sizes() {
+    let link = msg::Link { own: [2; 6], bssid: [4; 6], channel: 36, beacon_interval: 100, short_slot: true };
+    assert_eq!(msg::phy_context(msg::Change::Add, 36, 3, 3).len(), 36);
+    let before = msg::mac_context(msg::Change::Add, &link, None);
+    let association = msg::Association { aid: 5, dtim_count: 1, dtim_period: 3, tsf: 1000, card_time: 7 };
+    let after = msg::mac_context(msg::Change::Modify, &link, Some(&association));
+    assert_eq!((before.len(), after.len()), (148, 148));
+    // Associated: beacons are no longer asked for, and the station's part is filled in.
+    assert_eq!((before[52], after[52]), (1 << 2 | 1 << 6, 1 << 2));
+    assert!(before[100..].iter().all(|&b| b == 0));
+    assert_eq!(after[100..112], [1, 0, 0, 0, 7, 0x90, 1, 0, 0xE8, 0x93, 1, 0]);
+    assert_eq!(msg::binding().len(), 24);
+    assert_eq!(msg::add_ap_station([4; 6]).len(), 48);
+    assert_eq!(msg::data_queue().len(), 12);
+    assert_eq!(msg::time_event(900, 50).len(), 36);
+    assert_eq!(msg::link_quality(1).len(), 88);
+    assert_eq!(msg::multicast_filter([4; 6]).len(), 12);
+    assert_eq!(msg::time_quota().len(), 64);
+    assert_eq!(msg::add_key(&[1; 16], None).len(), 64);
+    assert_eq!(msg::add_key(&[1; 16], Some(2))[..4], [0, 1, 0x0A, 0x42]);
+}
+
+#[test]
+fn transmit_command() {
+    let mut header = [0u8; 24];
+    header[4] = 0x10; // to one station
+    let c = msg::transmit(9, &header, 100, msg::Kind::Data, Some(&[7; 16]), 36, 0x12_3456_0000);
+    assert_eq!(c.len(), 4 + 56 + 24);
+    assert_eq!(c[..6], [0x1C, 0, 9, 5, 124, 0]);
+    // Acknowledged, from the rate table, no rate of its own, encrypted.
+    assert_eq!(c[8..12], [0x18, 0x30, 0, 0]);
+    assert_eq!((&c[16..20], c[21], &c[24..40]), (&[0; 4][..], 2, &[7; 16][..]));
+    assert_eq!(c[48..52], [0x0C, 0, 0x56, 0x34]);
+    let m = msg::transmit(0, &header, 6, msg::Kind::Management { association_request: false }, None, 1, 0);
+    assert_eq!((m[8] & 0x10, &m[16..20]), (0, &[10, 0x42, 0, 0][..]));
+    // A group address is not acknowledged.
+    header[4] = 0xFF;
+    assert_eq!(msg::transmit(0, &header, 0, msg::Kind::Data, None, 36, 0)[8] & 8, 0);
+}
+
+#[test]
+fn packet_numbers() {
+    let h = msg::ccmp_header(0x0605_0403_0201);
+    assert_eq!(h, [1, 2, 0, 0x20, 3, 4, 5, 6]);
+    assert_eq!(msg::ccmp_packet_number(&h), Some((0, 0x0605_0403_0201)));
+    let mut group = h;
+    group[3] |= 2 << 6;
+    assert_eq!(msg::ccmp_packet_number(&group), Some((2, 0x0605_0403_0201)));
+    assert_eq!(msg::ccmp_packet_number(&[0; 8]), None);
+    assert_eq!(msg::ccmp_packet_number(&h[..7]), None);
+    let mut answer = [0u8; 40];
+    answer[36] = 1;
+    assert!(msg::transmitted(&answer));
+    answer[36] = 0x83;
+    assert!(!msg::transmitted(&answer));
 }
