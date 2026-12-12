@@ -13,10 +13,14 @@
 //! workspace's own SHA-256 (`accounts`) and ChaCha20 block function (`csprng`); the protocol is
 //! ours. It has been run against OpenSSH (`cargo xtask ssh-test`).
 
+pub(crate) mod common;
+pub mod client;
+pub mod keys;
 pub mod packet;
 pub mod server;
 pub mod wire;
 
+pub use client::{Client, Credentials};
 pub use server::{Auth, Event, Server};
 
 /// What can go wrong with a connection. The first three are the peer's fault, the last ours.
@@ -64,6 +68,7 @@ pub mod msg {
     pub const USERAUTH_FAILURE: u8 = 51;
     pub const USERAUTH_SUCCESS: u8 = 52;
     pub const USERAUTH_BANNER: u8 = 53;
+    pub const USERAUTH_PK_OK: u8 = 60;
     pub const GLOBAL_REQUEST: u8 = 80;
     pub const REQUEST_SUCCESS: u8 = 81;
     pub const REQUEST_FAILURE: u8 = 82;

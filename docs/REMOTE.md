@@ -20,10 +20,26 @@ ssh root@192.168.1.50 'cat > /root/x' < file     # data goes both ways
 Compare the fingerprint ssh shows the first time with `ssh-keygen -lf <(sshd -k output)`. The key
 is `/etc/ssh/ssh_host_ed25519_key` (root only); delete it to make a new one. Accounts without a
 password are refused, a wrong password costs two seconds, and four failures end the connection.
-Not there yet: public keys, port forwarding, `sftp`/`scp`, and an SSH client on rust_os. A
-program that must see end of input from a terminal session still needs Ctrl-D; commands run
-without a terminal see it when the client closes its input. `cargo xtask ssh-test` is the
-end-to-end test.
+Public keys: put `ssh-ed25519 ...` lines in `~USER/.ssh/authorized_keys` (the directory and file
+must belong to the user and not be writable by others, or sshd ignores them and prints why on its standard error). Keys with options in front of them are skipped. `scp` has to be told to use the
+classic protocol (`scp -O file alice@HOST:dir/`), because the default of OpenSSH 9 is SFTP, which
+rust_os does not have. `tools/telnet/rtel.py --ssh [-i KEY] HOST run|push ...` does what the
+telnet mode does through the system's `ssh`.
+
+Not there yet: port forwarding, SFTP, agents. A program that must see end of input from a
+terminal session still needs Ctrl-D; commands run without a terminal see it when the client
+closes its input. `cargo xtask ssh-test` (host OpenSSH against rust_os) is the end-to-end test.
+
+### From rust_os to somewhere else
+
+rust_os has its own client: `ssh [-p PORT] [-i KEY] [-o Option=value] [-t] [USER@]HOST [COMMAND]`,
+`scp [-r] [-P PORT] [-i KEY] FILE... [USER@]HOST:DEST` (either direction), and `ssh-keygen -t
+ed25519 -f ~/.ssh/id_ed25519 -N ''` (also `-l` fingerprint, `-y` public key). Host keys are
+remembered in `~/.ssh/known_hosts` (ask on the first connection; `-o StrictHostKeyChecking=accept-new|yes|no`;
+a changed key is refused). Private keys must be without passphrase, so guard the file (mode 0600).
+`SSH_ASKPASS` (with `SSH_ASKPASS_REQUIRE=force`) supplies a password to scripts.
+`cargo xtask ssh-client-test` runs the client against the system's own `sshd`. It has not been
+tried against OpenSSH's `sshd` or others.
 
 ## Telnet and `rtel.py` (plain text)
 

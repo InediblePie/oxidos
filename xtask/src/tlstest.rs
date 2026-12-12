@@ -9,7 +9,7 @@ use super::*;
 use std::io::{BufRead, BufReader};
 use std::process::Stdio;
 
-fn openssl(dir: &Path, args: &[&str]) {
+pub(crate) fn openssl(dir: &Path, args: &[&str]) {
     let ok = Command::new("openssl").current_dir(dir).args(args).stdout(Stdio::null()).stderr(Stdio::piped()).output();
     match ok {
         Ok(o) if o.status.success() => {}
@@ -20,7 +20,7 @@ fn openssl(dir: &Path, args: &[&str]) {
 
 /// A leaf certificate `name` signed by the CA in `dir`, valid for `san` (`IP:...`), in the given
 /// period (None: the next 30 days).
-fn leaf(dir: &Path, name: &str, rsa: bool, san: &str, period: Option<(&str, &str)>) {
+pub(crate) fn leaf(dir: &Path, name: &str, rsa: bool, san: &str, period: Option<(&str, &str)>) {
     let (key, csr, cert, ext) = (format!("{name}.key"), format!("{name}.csr"), format!("{name}.pem"), format!("{name}.ext"));
     if rsa {
         openssl(dir, &["genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", &key]);

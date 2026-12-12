@@ -3,9 +3,16 @@
 
     tools/telnet/rtel.py [options] HOST run COMMAND [COMMAND ...]
     tools/telnet/rtel.py [options] HOST push FILE DEST
+    tools/telnet/rtel.py --ssh [options] HOST run|push ...
 
 The password is read from the file named by --password-file, else from $RUSTOS_PASSWORD, else
 asked for. Telnet sends it, and everything else, as plain text: use only a network you trust.
+
+With --ssh the same two actions go over SSH (encrypted) through the machine's own `ssh` command:
+`run` is one connection that runs the commands in order, `push` streams the file into
+`cat > DEST.push` and checks the SHA-256 sum before renaming it, so neither needs the telnet
+service or `nc`. Log in with a key (`-i FILE`, an agent, or whatever ~/.ssh/config says) or give
+the password as for Telnet; `-o OPTION` is passed to ssh (e.g. StrictHostKeyChecking=accept-new).
 
 `run` prints each command's output and exits with the status of the last one. A command runs in
 the same shell as the one before it. `push` writes DEST through a temporary file: it starts
@@ -21,7 +28,9 @@ import os
 import re
 import select
 import socket
+import subprocess
 import sys
+import tempfile
 import time
 
 IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240
@@ -212,6 +221,54 @@ def push(session, args):
     print(f"{args.dest}: {len(content)} bytes, sha256 {want}")
 
 
+def ssh_command(args, command, askpass):
+    """The ssh command line (and environment) for running `command` on the machine."""
+    cmd = ["ssh", "-p", str(args.port), "-o", "LogLevel=ERROR", "-o", "NumberOfPasswordPrompts=1"]
+    if args.identity:
+        cmd += ["-i", args.identity]
+    for option in args.ssh_option or []:
+        cmd += ["-o", option]
+    cmd += [f"{args.user}@{args.host}", command]
+    env = dict(os.environ)
+    if askpass:
+        env.update(SSH_ASKPASS=askpass[0], SSH_ASKPASS_REQUIRE="force", RTEL_PASSWORD=askpass[1])
+    return cmd, env
+
+
+def ssh_run(args, command, askpass, data=None, capture=False):
+    """Run `command` over ssh; returns (output, status)."""
+    cmd, env = ssh_command(args, command, askpass)
+    try:
+        done = subprocess.run(cmd, env=env, input=data, stdout=subprocess.PIPE if capture else None, timeout=None)
+    except FileNotFoundError:
+        raise Error("the ssh command is not installed here")
+    return done.stdout or b"", done.returncode
+
+
+def ssh_push(args, askpass):
+    with open(args.file, "rb") as f:
+        content = f.read()
+    want = hashlib.sha256(content).hexdigest()
+    mode = args.mode
+    if not mode:
+        output, status = ssh_run(args, f"stat {quote(args.dest)}", askpass, capture=True)
+        found = re.search(rb"mode: ([0-7]+)", output) if status == 0 else None
+        mode = found[1].decode() if found else "755" if os.stat(args.file).st_mode & 0o111 else "644"
+    temp = args.dest + ".push"
+    for attempt in range(3):
+        _, status = ssh_run(args, f"cat > {quote(temp)}", askpass, data=content)
+        output, sum_status = ssh_run(args, f"sha256sum {quote(temp)}", askpass, capture=True)
+        if status == 0 and sum_status == 0 and output.split()[:1] == [want.encode()]:
+            break
+    else:
+        ssh_run(args, f"rm -f {quote(temp)}", askpass)
+        raise Error("the file did not arrive intact")
+    _, status = ssh_run(args, f"chmod {mode} {quote(temp)} && mv {quote(temp)} {quote(args.dest)}", askpass)
+    if status != 0:
+        raise Error(f"cannot install {args.dest}")
+    print(f"{args.dest}: {len(content)} bytes, sha256 {want}")
+
+
 def password(args):
     if args.password_file:
         with open(args.password_file) as f:
@@ -221,9 +278,39 @@ def password(args):
     return getpass.getpass(f"password of {args.user} on {args.host}: ")
 
 
+def main_ssh(args):
+    askpass = None
+    secret = args.password_file or "RUSTOS_PASSWORD" in os.environ
+    try:
+        if secret:
+            # ssh asks a program for the password: a one-line script that prints it.
+            tmp = tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False)
+            tmp.write("#!/bin/sh\nprintf '%s\\n' \"$RTEL_PASSWORD\"\n")
+            tmp.close()
+            os.chmod(tmp.name, 0o700)
+            askpass = (tmp.name, password(args))
+        try:
+            if args.action == "run":
+                _, status = ssh_run(args, "\n".join(args.command), askpass)
+                return status
+            ssh_push(args, askpass)
+            return 0
+        finally:
+            if askpass:
+                os.unlink(askpass[0])
+    except Error as e:
+        print(f"rtel: {e}", file=sys.stderr)
+        return 255
+    except KeyboardInterrupt:
+        return 130
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("-p", "--port", type=int, default=23)
+    p.add_argument("-p", "--port", type=int, help="port (default 23, or 22 with --ssh)")
+    p.add_argument("--ssh", action="store_true", help="use SSH (through the ssh command) instead of Telnet")
+    p.add_argument("-i", "--identity", help="with --ssh: the private key file to use")
+    p.add_argument("-o", "--ssh-option", action="append", help="with --ssh: an option for ssh (-o), repeatable")
     p.add_argument("-u", "--user", default="root")
     p.add_argument("--password-file", help="file whose first line is the password")
     p.add_argument("-t", "--timeout", type=float, default=60, help="seconds to wait for the machine (default 60)")
@@ -238,7 +325,10 @@ def main():
     q.add_argument("--push-port", type=int, default=9000, help="port the machine's nc listens on")
     q.add_argument("--connect-port", type=int, help="port to connect to, if it differs (QEMU port forwarding)")
     args = p.parse_args()
+    args.port = args.port or (22 if args.ssh else 23)
 
+    if args.ssh:
+        return main_ssh(args)
     try:
         session = Session(args.host, args.port, args.timeout)
         session.login(args.user, password(args))

@@ -50,9 +50,12 @@ diff -ruN a/vendor/curl-sys-0.4.90+curl-8.21.0/lib.rs b/vendor/curl-sys-0.4.90+c
      pub addr: libc::sockaddr,
      #[cfg(windows)]
      pub addr: SOCKADDR,
-@@ -1176,3 +1176,5 @@
+@@ -1176,3 +1176,8 @@
  pub fn vendored() -> bool {
      cfg!(libcurl_vendored)
  }
 +
 +// RUSTOS-UNIX2
++
++#[cfg(target_os = "rustos")]
++mod rustos_shim;

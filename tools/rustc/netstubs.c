@@ -1,5 +1,6 @@
-/* Network library stand-ins for rustos (M18e). The real libcurl, libgit2, libssh2 and nghttp2 are not
- * built (there are no sockets yet, M19), but cargo's Rust -sys crates still reference their symbols.
+/* Network library stand-ins for rustos (M18e). The real libgit2, libssh2 and nghttp2 are not built,
+ * but cargo's Rust -sys crates still reference their symbols. (curl is not here: curl-sys carries a
+ * Rust libcurl subset on rustos, tools/rustc/curl-shim.rs, that runs /bin/curl.)
  * Everything here fails at run time: functions return -1 / NULL, init functions succeed so that a
  * program that never touches the network (offline `cargo build`) starts normally.
  * Remove this file and build the real libraries when the network stack exists. */
@@ -7,35 +8,7 @@
 
 static const char MSG[] = "networking is not implemented on rustos yet";
 static struct { const char *message; int klass; } last_error = { MSG, 0 };
-static const char VERSION[] = "0.0.0-rustos-stub";
-static const char HOST[] = "x86_64-unknown-rustos";
-/* curl_version_info_data: age, version, version_num, host, ... (all other fields zero) */
-static long version_info[32];
-static void init_version(void) __attribute__((constructor));
-static void init_version(void) { version_info[1] = (long)VERSION; version_info[3] = (long)HOST; }
 
-void curl_easy_cleanup() {}
-int curl_easy_getinfo() { return -1; }
-void *curl_easy_init() { return NULL; }
-int curl_easy_perform() { return -1; }
-int curl_easy_reset() { return -1; }
-int curl_easy_setopt() { return -1; }
-const char *curl_easy_strerror(int c) { (void)c; return MSG; }
-void curl_formfree() {}
-int curl_global_init(long flags) { (void)flags; return 0; }
-int curl_multi_add_handle() { return -1; }
-void curl_multi_cleanup() {}
-int curl_multi_info_read() { return -1; }
-void *curl_multi_init() { return NULL; }
-int curl_multi_perform() { return -1; }
-int curl_multi_remove_handle() { return -1; }
-int curl_multi_setopt() { return -1; }
-const char *curl_multi_strerror(int c) { (void)c; return MSG; }
-int curl_multi_timeout() { return -1; }
-int curl_multi_wait() { return -1; }
-void *curl_slist_append() { return NULL; }
-void curl_slist_free_all() {}
-void *curl_version_info(int age) { (void)age; return version_info; }
 void *git_blob_rawcontent() { return NULL; }
 unsigned long git_blob_rawsize() { return 0; }
 int git_branch_lookup() { return -1; }

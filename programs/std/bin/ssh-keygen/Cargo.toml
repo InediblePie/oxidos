@@ -1,0 +1,9 @@
+[package]
+name = "ssh-keygen"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ssh.workspace = true
+utils.workspace = true
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }

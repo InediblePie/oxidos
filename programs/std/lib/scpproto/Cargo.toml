@@ -1,0 +1,8 @@
+[package]
+name = "scpproto"
+description = "The scp protocol (what `scp -t` and `scp -f` speak over a pipe): source and sink, host-tested"
+version.workspace = true
+edition.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("rustos"))'] }

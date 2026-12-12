@@ -169,7 +169,9 @@ sudo sshd -k                   # the host key, to compare with what your ssh cli
 ```
 
 `ssh USER@ADDRESS` then gives a shell; `ssh USER@ADDRESS COMMAND` runs one command. Everything is
-encrypted; passwords only for now (accounts without one are refused). Telnet (`telnet` service)
+encrypted; passwords or public keys (`~/.ssh/authorized_keys`; accounts without a password are
+refused). The machine also has a client: `ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N ''`, `ssh`
+and `scp` (docs/REMOTE.md). Telnet (`telnet` service)
 still exists for old clients, but it sends everything, your password included, as plain text:
 use it only on a network you trust.
 

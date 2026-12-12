@@ -18,9 +18,11 @@
 //!
 //!   sntp-test                  sntp against a fake NTP server on the host: steps, refusals, forged answers
 //!   tls-test                   boot and fetch https:// pages from test servers on the host
+//!   cargo-fetch-test           boot with cargo and let it fetch a crate from a mock HTTPS registry
 //!                              (throw-away CA; good chains and the failures that must fail)
 //!   telnet-test                boot with the telnet service on and log in from the host
 //!   ssh-test                   the same over SSH, with the host's OpenSSH client
+//!   ssh-client-test            ssh, ssh-keygen and scp on the machine, against its own sshd
 //!                              (tools/telnet/rtel.py): commands, pushing a program, poweroff
 //!   test [--release]           boot with the `selftest` feature twice from a fresh root disk (to
 //!                              check persistence); pass/fail via exit code
@@ -59,6 +61,8 @@ mod remote;
 mod sources;
 mod stdport;
 mod sntptest;
+mod cargofetchtest;
+mod sshclienttest;
 mod sshtest;
 mod tlstest;
 mod toolchain;
@@ -1062,8 +1066,10 @@ fn main() {
         Some("usb-test") => usb::test(),
         Some("telnet-test") => remote::test(),
         Some("tls-test") => tlstest::test(),
+        Some("cargo-fetch-test") => cargofetchtest::test(),
         Some("sntp-test") => sntptest::test(),
         Some("ssh-test") => sshtest::test(),
+        Some("ssh-client-test") => sshclienttest::test(),
         Some("start") => start(release, flag("--gdb")),
         Some("stop") => stop(),
         Some("monitor") => {
@@ -1081,7 +1087,7 @@ fn main() {
             println!("{}", out.display());
         }
         _ => {
-            eprintln!("usage: cargo xtask <build|fetch|patch|limine|ovmf|unwind|image|run|test|stress|fsck|std-setup|std-build|start|stop|monitor|serial|screenshot|usb|usb-run|usb-fsck|usb-test|installer|hwtest-installer|hwtest-installer-run|hwtest-installer-test|hwtest-report|telnet-test|tls-test|sntp-test|ssh-test> [--release] [--gdb] [--headless]");
+            eprintln!("usage: cargo xtask <build|fetch|patch|limine|ovmf|unwind|image|run|test|stress|fsck|std-setup|std-build|start|stop|monitor|serial|screenshot|usb|usb-run|usb-fsck|usb-test|installer|hwtest-installer|hwtest-installer-run|hwtest-installer-test|hwtest-report|telnet-test|tls-test|sntp-test|ssh-test|ssh-client-test|cargo-fetch-test> [--release] [--gdb] [--headless]");
             exit(2);
         }
     }

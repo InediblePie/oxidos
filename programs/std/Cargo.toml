@@ -13,6 +13,7 @@ edition = "2024"
 [workspace.dependencies]
 # libraries of this workspace
 ruit = { path = "lib/ruit" }
+scpproto = { path = "lib/scpproto" }
 ssh = { path = "lib/ssh" }
 tls = { path = "lib/tls" }
 utils = { path = "lib/utils" }

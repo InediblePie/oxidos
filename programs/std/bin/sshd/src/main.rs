@@ -10,7 +10,7 @@
 //! The host key is an Ed25519 key whose 32 secret bytes are in `/etc/ssh/ssh_host_ed25519_key`
 //! (root only), made on first start. The public half is printed to the log, and `sshd -k` shows
 //! it in the `ssh-ed25519 AAAA...` form that `known_hosts` uses.
-use ssh::{Auth, Event, Server};
+use ssh::{Auth, Event, Server, keys};
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpListener;
@@ -43,6 +43,28 @@ impl Auth for Shadow {
         }
         ok
     }
+
+    fn public_key(&mut self, user: &str, key: &[u8; 32]) -> bool {
+        authorized(user).contains(key)
+    }
+}
+
+/// The keys in `~USER/.ssh/authorized_keys`, if that file may be trusted: owned by the user (or
+/// root) and not writable by anyone else, in a `.ssh` directory of the same kind. Otherwise
+/// whoever can write there could let themselves in as the user.
+fn authorized(user: &str) -> Vec<[u8; 32]> {
+    use std::os::rustos::fs::MetadataExt;
+    let Some(account) = utils::users().into_iter().find(|u| u.name == user) else { return Vec::new() };
+    let dir = format!("{}/.ssh", account.home.trim_end_matches('/'));
+    let file = format!("{dir}/authorized_keys");
+    let trusted = |path: &str| std::fs::metadata(path).is_ok_and(|m| (m.uid() == account.uid || m.uid() == 0) && m.mode() & 0o022 == 0);
+    if !trusted(&dir) || !trusted(&file) {
+        if std::path::Path::new(&file).exists() {
+            eprintln!("sshd: {file} ignored: it and {dir} must belong to {user} and not be writable by others");
+        }
+        return Vec::new();
+    }
+    std::fs::read_to_string(&file).map(|t| keys::parse_authorized_keys(&t)).unwrap_or_default()
 }
 
 /// The host key's secret bytes, made if there is none.
@@ -67,37 +89,21 @@ fn host_seed() -> std::io::Result<[u8; 32]> {
     Ok(seed)
 }
 
-const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-fn base64(data: &[u8]) -> String {
-    let mut s = String::new();
-    for c in data.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            if i <= c.len() {
-                s.push(B64[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                s.push('=');
-            }
-        }
-    }
-    s
-}
-
 fn new_server(seed: &[u8; 32]) -> Server<Shadow> {
     Server::new(
         seed,
         Shadow,
-        Box::new(|b: &mut [u8]| {
+        {
             // Straight from the kernel generator.
             let mut f = File::open("/dev/urandom").expect("/dev/urandom");
-            f.read_exact(b).expect("random bytes");
-        }),
+            Box::new(move |b: &mut [u8]| f.read_exact(b).expect("random bytes"))
+        },
     )
 }
 
 fn public_line(seed: &[u8; 32]) -> String {
-    format!("ssh-ed25519 {}", base64(&new_server(seed).host_key_blob()))
+    let public = keys::parse_blob(&new_server(seed).host_key_blob()).expect("host key blob");
+    keys::public_line(&public, "")
 }
 
 fn ready(handle: &File, events: u16) -> PollFd {
@@ -246,16 +252,22 @@ fn session() -> std::io::Result<()> {
                     let f = if stream { &mut p.out } else { p.err.as_mut().expect("err") };
                     match f.read(&mut buf) {
                         Ok(0) | Err(_) => {}
+                        // The error stream of a command without a terminal stays separate.
+                        Ok(n) if !stream => server.send_stderr(&buf[..n]),
                         Ok(n) => server.send_data(&buf[..n]),
                     }
                 }
             }
             if !exited && let Some(status) = p.child.try_wait()? {
                 // Whatever the program wrote last is still in the pipe or terminal.
-                for f in [Some(&mut p.out), p.err.as_mut()].into_iter().flatten() {
+                for (i, f) in [Some(&mut p.out), p.err.as_mut()].into_iter().flatten().enumerate() {
                     let _ = std::os::rustos::io::set_nonblocking(&*f, true);
                     while let Ok(n @ 1..) = f.read(&mut buf) {
-                        server.send_data(&buf[..n]);
+                        if i == 0 {
+                            server.send_data(&buf[..n]);
+                        } else {
+                            server.send_stderr(&buf[..n]);
+                        }
                     }
                 }
                 server.finish_session(status.code().unwrap_or(255) as u32);

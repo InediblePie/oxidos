@@ -1,6 +1,6 @@
 # ADR 0022: Cryptography, TLS and SSH
 
-Date: 2026-12-11. Status: accepted; steps 1-4 are implemented (the SSH *server* side: the `ssh` client, public keys and cargo are still to do; see "Staging" and ROADMAP M19b).
+Date: 2026-12-11. Status: accepted; all five steps are implemented (see "Staging" and ROADMAP M19b for what was and was not tested).
 
 ## Context
 Everything that crosses the network is plain text: HTTP with `curl`, and logins with `telnetd`
@@ -108,24 +108,66 @@ Two facts about the machine matter more than the algorithms:
   request, on pipes when no terminal was asked for. The host key is generated on first start from
   `/dev/urandom` and kept in `/etc/ssh/ssh_host_ed25519_key` (its 32 secret bytes, mode 0600);
   `sshd -k` and the service log print the public key.
-- `ssh` client and `scp`-like file push replace `tools/telnet/rtel.py`'s transport later.
-- Not in the first version: port forwarding, agent, sftp, other host key types, compression.
+- **Public keys.** `sshd` accepts `ssh-ed25519` keys from `~USER/.ssh/authorized_keys` (plain
+  `ssh-ed25519 KEY comment` lines; lines with options are skipped, not half-obeyed). The file is
+  used only when `.ssh` and the file belong to the user or root and are not writable by group or
+  others, as OpenSSH's StrictModes. A query without a signature gets `USERAUTH_PK_OK`; a signed
+  request is verified (`verify_strict`) over the session id and the request. Four failed attempts
+  or twenty requests end the connection. Methods offered: `publickey,password`.
+- **Client.** `ssh::Client` is the sans-IO counterpart (same algorithms, strict key exchange,
+  re-keying, flow control; events for data, stderr, exit status/signal). It asks a `Credentials`
+  object for the host key decision, the identities and passwords, tries keys first, then up to
+  three passwords. `/bin/ssh` (`-p -i -l -o -t/-tt/-T -q`, `StrictHostKeyChecking`,
+  `UserKnownHostsFile`, `BatchMode`; `~/.ssh/known_hosts`, a changed key is refused loudly;
+  `SSH_ASKPASS`; raw mode and window-size updates on a terminal; `~.` leaves) and `/bin/ssh-keygen`
+  (`-t ed25519 -f -N '' -C -l -y`; private keys are unencrypted OpenSSH `openssh-key-v1` files,
+  0600; keys with a passphrase are refused, not mishandled).
+- **Files.** `scp` speaks the classic scp protocol (`scpproto`, shared by `scp -t`, `scp -f` and
+  the client mode that runs `ssh -T host "scp -t ..."`). OpenSSH 9 `scp` uses SFTP by default,
+  so against our `sshd` it needs `scp -O`. `tools/telnet/rtel.py --ssh` runs and pushes through
+  the host's `ssh` (push verifies a SHA-256). Telnet stays, off by default.
+- Not done: port forwarding, agent, SFTP, other host key types, compression, encrypted private keys.
+- Testing limit: the client has been run against our own `sshd` (`cargo xtask ssh-client-test`,
+  on the guest's loopback) and the server against OpenSSH 10.2 (`ssh-test`). The client has never
+  talked to a foreign server; the host had none and installing one was not done.
 
-### 5. Cargo and the C libraries (later)
-`cargo` links libcurl, which wants a TLS library through `openssl-sys`. Two routes, decided when
-we get there: (a) cross-build libcurl with `rustls-ffi` as its TLS backend (curl supports it; its
-maturity must be checked then) plus nghttp2 for the sparse registry's HTTP/2; (b) patch cargo's
-`curl` usage to call a small Rust HTTP client built on `tls`. (b) is more work in cargo, (a) more
-work in the build scripts; the TLS stack from this ADR is reused either way.
+### 5. Cargo and the C libraries
+`cargo` links libcurl through the `curl` / `curl-sys` crates (also `libgit2` and `libssh2` for git
+dependencies, still stubs in `tools/rustc/netstubs.c`). Neither planned route was taken: building
+libcurl with `rustls-ffi` and nghttp2 means a C build of three projects, and replacing cargo's
+`curl` usage means a large patch to cargo. Instead the patched `curl-sys` (`patches/rustc/015`)
+contains a **Rust implementation of the part of the libcurl API that the `curl` crate calls**
+(`tools/rustc/curl-shim.rs`, overlaid into the vendored crate): `curl_easy_*`, `curl_slist_*`,
+`curl_multi_*`, `curl_version_info`. A transfer runs `/bin/curl -sS -i` (so TLS, the CA files and
+the clock diagnostics are the ones of step 3), splits the response into header lines and body and
+calls cargo's header and write callbacks; redirects are followed per hop, POST bodies go in
+through standard input, and the multi interface runs one thread per handle with the callbacks
+still invoked on the thread that calls `curl_multi_perform`. Options the shim cannot honour
+(HTTP/2 multiplexing, progress callbacks, proxies, client certificates) are accepted and ignored,
+except `CAINFO`, `SSL_VERIFYPEER`, timeouts, headers and the user agent, which are passed on.
+Costs: one process per request and no connection reuse, so every request pays a TLS handshake on
+a software crypto stack, and a build with many dependencies will be slow (not measured). The
+`curl` crate's own tests were not run; the shim was checked on the host with the real `curl` crate
+against a local HTTP server (GET, redirects, 304, headers, POST/PUT bodies, a 3 MB body, a refused
+connection, six handles in one multi), then on rust_os by `cargo xtask cargo-fetch-test`: a mock
+sparse registry over HTTPS (index, `config.json`, `.crate` download, checksum, offline re-run, and
+a wrong CA must fail with curl error 60). `cargo xtask cargo-fetch-test --real` fetched two crates
+from the real crates.io (Mozilla roots, QEMU NAT). Git dependencies still fail with "networking is
+not implemented". One bug the host test missed at first: libcurl numbers `CURLINFO_PRIVATE`
+among the string infos, and cargo identifies finished transfers through it.
+Limit of the check on the development machine: no rustc built against the current std existed, so
+the test ran `cargo fetch` (which needs only `rustc -vV`) with the Docker build's older rustc as
+a throw-away helper on the test disk; the build-and-run half (`cargo-fetch-build.sh`) runs
+automatically when `tools/rustc/build.sh` has produced a current rustc, and has not run yet.
 
 ## Staging (status 2026-12-11)
 1. Entropy: `entropy.rs`, `/dev/urandom`, `/sys/random`, seed file, kernel tests. **Done.**
 2. Time: `/dev/clock`, `crates/sntp`, `sntp`, service; `cargo xtask sntp-test`. **Done.**
 3. TLS: vendoring, `tls` library, `curl https`; `cargo xtask tls-test` (a test CA and a TLS server
    on the host, 14 cases). **Done**, except the check against a real site from the laptop.
-4. SSH: library, `sshd`, `cargo xtask ssh-test` (host OpenSSH). **Server done.** Still to do: the
-   `ssh` client, public-key authentication, a file push, and an SSH transport for `rtel.py`.
-5. Cargo/libcurl. Not started.
+4. SSH: library, `sshd`, `cargo xtask ssh-test` (host OpenSSH), `ssh`, `ssh-keygen`, `scp`, public
+   keys, `rtel.py --ssh`, `cargo xtask ssh-client-test`. **Done** (limits above).
+5. Cargo: the libcurl subset in `curl-sys`; `cargo xtask cargo-fetch-test`. See the result in ROADMAP M19b.
 
 ## Consequences and limits
 - Binary size: rustls with the RustCrypto provider adds roughly a megabyte to each program that

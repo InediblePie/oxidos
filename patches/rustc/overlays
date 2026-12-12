@@ -8,3 +8,4 @@ vendor/libc-0.2.172/src/rustos.rs tools/rustc/libc-rustos.rs
 vendor/libc-0.2.184/src/rustos.rs tools/rustc/libc-rustos.rs
 vendor/libc-0.2.186/src/rustos.rs tools/rustc/libc-rustos.rs
 vendor/libc-0.2.189/src/rustos.rs tools/rustc/libc-rustos.rs
+vendor/curl-sys-0.4.90+curl-8.21.0/rustos_shim.rs tools/rustc/curl-shim.rs

@@ -258,12 +258,17 @@ is not secure. Order matters: each step needs the one before.
    - [x] `programs/std/lib/ssh` (sans-IO server): packets, `curve25519-sha256`, `ssh-ed25519`, `chacha20-poly1305@openssh.com`,
      password auth; host tests with fixed vectors and a loopback client/server test
    - [x] `sshd` (service `ssh`, host key generated on first start) in front of `login -f`; `cargo xtask ssh-test` with host OpenSSH (commands, pty, exit status, 1 MB both ways, wrong passwords)
-   - [ ] `ssh` client; `tools/telnet/rtel.py` gets an SSH transport; telnet stays off by default
-   - [ ] Public-key auth (`~/.ssh/authorized_keys`), `scp`-style push
+   - [x] `ssh` client (`ssh::Client`, `/bin/ssh`, `ssh-keygen`, known_hosts, `SSH_ASKPASS`); `cargo xtask ssh-client-test`
+     (against our own `sshd`; never against a foreign server)
+   - [x] `tools/telnet/rtel.py --ssh` (run, push with checksum); telnet stays off by default
+   - [x] Public-key auth (`~/.ssh/authorized_keys`, ed25519) and `scp` (classic protocol, `scp -O` from OpenSSH 9)
+   - [ ] SFTP (so that plain `scp` from OpenSSH 9 works), encrypted private keys, port forwarding
 5. **Cargo and the C libraries**
-   - [ ] Choose route (libcurl over `rustls-ffi`, or a Rust HTTP client in cargo), see ADR 0022
-   - [ ] `cargo fetch`/`cargo build` of a crate with a registry dependency on the machine
-   - [ ] Remove the `RUSTOS-STUB` network crates and `tools/rustc/netstubs.c`
+   - [x] Route chosen: a Rust libcurl subset inside the patched `curl-sys` that runs `/bin/curl` (ADR 0022 section 5)
+   - [x] `cargo fetch` of a crate from a mock HTTPS registry on the machine (`cargo xtask cargo-fetch-test`), and from the real
+     crates.io (`--real`)
+   - [ ] `cargo build` of that crate on the machine (script ready, runs when a rustc built against the current std exists:
+     `tools/rustc/build.sh`, needs the LLVM cross build); git dependencies (`libgit2`/`libssh2` are still stubs in `tools/rustc/netstubs.c`)
 
 ## M20 - Polish and stretch ideas
 - [x] Framebuffer terminal emulator (ANSI escapes, colours, cursor), termios and window sizes (ADR 0014)

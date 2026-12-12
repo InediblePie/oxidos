@@ -389,7 +389,7 @@ pub fn llvm_test() {
 
 /// Set up a root disk of `mib` MiB with the toolchain tree, the compilers and the extra `files`
 /// and `trees` (in `/root`), boot it and run `script` at the shell.
-fn boot_with_toolchain(disk: &str, mib: u64, timeout_s: u64, files: &[(&str, PathBuf)], trees: &[(&str, PathBuf)], script: &[&str]) -> String {
+pub(crate) fn boot_with_toolchain(disk: &str, mib: u64, timeout_s: u64, files: &[(&str, PathBuf)], trees: &[(&str, PathBuf)], script: &[&str]) -> String {
     if rustc_bin().is_none() {
         die("no rustc for rustos: run tools/rustc/build.sh (docs/SELFHOST.md)");
     }
@@ -408,7 +408,7 @@ fn boot_with_toolchain(disk: &str, mib: u64, timeout_s: u64, files: &[(&str, Pat
     crate::usb::boot_script_with(cmd, script).replace('\r', "")
 }
 
-fn need(clean: &str, what: &str, needles: &[&str]) {
+pub(crate) fn need(clean: &str, what: &str, needles: &[&str]) {
     let log = root().join(format!("target/{what}.console.log"));
     let _ = fs::write(&log, clean);
     for needle in needles {

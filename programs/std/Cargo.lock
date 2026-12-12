@@ -1044,6 +1044,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "scp"
+version = "0.1.0"
+dependencies = [
+ "scpproto",
+ "utils",
+]
+
+[[package]]
+name = "scpproto"
+version = "0.1.0"
+
+[[package]]
 name = "sec1"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1201,6 +1213,24 @@ dependencies = [
  "poly1305",
  "subtle",
  "x25519-dalek",
+]
+
+[[package]]
+name = "ssh-client"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "ssh",
+ "utils",
+]
+
+[[package]]
+name = "ssh-keygen"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "ssh",
+ "utils",
 ]
 
 [[package]]

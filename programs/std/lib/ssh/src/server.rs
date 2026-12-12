@@ -2,10 +2,12 @@
 
 use crate::packet::{Keys, Transport};
 use crate::wire::{Reader, Writer};
+use crate::common::{auth_signed_data, derive_keys, sha256};
+use crate::keys;
 use crate::{Error, msg, reason};
-use accounts::Sha256;
 use ed25519_dalek::SigningKey;
 use ed25519_dalek::ed25519::signature::Signer;
+use ed25519_dalek::{Signature, VerifyingKey};
 use std::collections::VecDeque;
 use x25519_dalek::{X25519_BASEPOINT_BYTES, x25519};
 
@@ -18,6 +20,8 @@ const STRICT_SERVER: &str = "kex-strict-s-v00@openssh.com";
 const STRICT_CLIENT: &str = "kex-strict-c-v00@openssh.com";
 /// Password tries per connection.
 const MAX_AUTH_FAILURES: u32 = 4;
+/// Authentication requests of any kind (key queries included) per connection.
+const MAX_AUTH_REQUESTS: u32 = 20;
 /// Our receive window and the largest data packet we accept.
 const WINDOW: u32 = 1 << 20;
 const MAX_DATA: u32 = 32 * 1024;
@@ -29,6 +33,11 @@ pub trait Auth {
     /// Is `password` right for `user`? Take as long for a user that does not exist as for one that
     /// does.
     fn password(&mut self, user: &str, password: &str) -> bool;
+    /// May `user` log in with the Ed25519 key `key` (is it in their `authorized_keys`)? The
+    /// library checks that the client holds the private half.
+    fn public_key(&mut self, _user: &str, _key: &[u8; 32]) -> bool {
+        false
+    }
 }
 
 /// What the client asked for or sent, in the order it happened.
@@ -89,8 +98,9 @@ struct Channel {
     window: u32,
     pty: Option<Pty>,
     started: bool,
-    /// Output waiting for window or for the key exchange to finish.
+    /// Output waiting for window or for the key exchange to finish, and the same for stderr.
     pending: VecDeque<u8>,
+    pending_err: VecDeque<u8>,
     /// Exit status to send once everything is out.
     closing: Option<u32>,
     sent_close: bool,
@@ -114,16 +124,9 @@ pub struct Server<A: Auth> {
     received: u64,
     user: Option<String>,
     auth_failures: u32,
+    auth_requests: u32,
     channel: Option<Channel>,
     closed: bool,
-}
-
-fn sha256(parts: &[&[u8]]) -> [u8; 32] {
-    let mut h = Sha256::new();
-    for p in parts {
-        h.update(p);
-    }
-    h.finish()
 }
 
 /// The first of the client's choices that we have too.
@@ -151,6 +154,7 @@ impl<A: Auth> Server<A> {
             received: 0,
             user: None,
             auth_failures: 0,
+            auth_requests: 0,
             channel: None,
             closed: false,
         };
@@ -192,7 +196,7 @@ impl<A: Auth> Server<A> {
     /// How much session output is waiting for the client's window (so the program can stop
     /// reading its terminal for a while).
     pub fn pending_len(&self) -> usize {
-        self.channel.as_ref().map_or(0, |c| c.pending.len())
+        self.channel.as_ref().map_or(0, |c| c.pending.len() + c.pending_err.len())
     }
 
     fn rand(&mut self, n: usize) -> Vec<u8> {
@@ -361,17 +365,7 @@ impl<A: Auth> Server<A> {
         reply.byte(msg::KEX_ECDH_REPLY).string(&key_blob).string(&q_s).string(&sig_blob.finish());
         self.send(&reply.finish());
 
-        // The keys of both directions: 64 bytes each, from SHA-256 over K, H, a letter and the
-        // session id, extended with SHA-256(K, H, what came before).
-        let derive = |letter: u8| -> [u8; 64] {
-            let first = sha256(&[&k_mpint, &h, &[letter], &session_id]);
-            let second = sha256(&[&k_mpint, &h, &first]);
-            let mut out = [0u8; 64];
-            out[..32].copy_from_slice(&first);
-            out[32..].copy_from_slice(&second);
-            out
-        };
-        let (c2s, s2c) = (Keys::from_bytes(&derive(b'C')), Keys::from_bytes(&derive(b'D')));
+        let (c2s, s2c) = (derive_keys(&k_mpint, &h, &session_id, b'C'), derive_keys(&k_mpint, &h, &session_id, b'D'));
         // NEWKEYS goes out under the old keys; everything after it under the new ones.
         self.send(&[msg::NEWKEYS]);
         self.t.install_send(s2c, self.strict);
@@ -464,7 +458,7 @@ impl<A: Auth> Server<A> {
 
     fn auth_failure(&mut self) {
         let mut w = Writer::new();
-        w.byte(msg::USERAUTH_FAILURE).name_list(&["password"]).boolean(false);
+        w.byte(msg::USERAUTH_FAILURE).name_list(&["publickey", "password"]).boolean(false);
         self.send(&w.finish());
     }
 
@@ -478,7 +472,59 @@ impl<A: Auth> Server<A> {
             self.disconnect(reason::SERVICE_NOT_AVAILABLE, "service not available");
             return Ok(());
         }
+        self.auth_requests += 1;
+        if self.auth_requests > MAX_AUTH_REQUESTS {
+            self.disconnect(reason::NO_MORE_AUTH_METHODS, "too many authentication requests");
+            return Ok(());
+        }
         match method {
+            "publickey" => {
+                let signed = r.boolean()?;
+                let algorithm = r.str()?;
+                let blob = r.string()?;
+                let key = if algorithm == keys::ALGORITHM { keys::parse_blob(blob) } else { None };
+                let Some(key) = key else {
+                    self.auth_failure();
+                    return Ok(());
+                };
+                let allowed = self.auth.public_key(&user, &key);
+                if !signed {
+                    // A question: would this key do? Say so without bothering the client for a
+                    // signature if the answer is no.
+                    if allowed {
+                        let mut w = Writer::new();
+                        w.byte(msg::USERAUTH_PK_OK).str(algorithm).string(blob);
+                        self.send(&w.finish());
+                    } else {
+                        self.auth_failure();
+                    }
+                    return Ok(());
+                }
+                // The signature covers the session id and what is being asked, so it cannot be
+                // replayed on another connection or for another user.
+                let sig_blob = r.string()?;
+                let mut sr = Reader::new(sig_blob);
+                let valid = allowed && sr.str()? == keys::ALGORITHM && {
+                    let data = auth_signed_data(&self.session_id.unwrap_or_default(), &user, algorithm, blob);
+                    match (VerifyingKey::from_bytes(&key), <[u8; 64]>::try_from(sr.string()?)) {
+                        (Ok(vk), Ok(sig)) => vk.verify_strict(&data, &Signature::from_bytes(&sig)).is_ok(),
+                        _ => false,
+                    }
+                };
+                if valid {
+                    self.send(&[msg::USERAUTH_SUCCESS]);
+                    self.user = Some(user.clone());
+                    self.stage = Stage::Connected;
+                    self.events.push_back(Event::Authenticated(user));
+                    return Ok(());
+                }
+                self.auth_failures += 1;
+                if self.auth_failures >= MAX_AUTH_FAILURES {
+                    self.disconnect(reason::NO_MORE_AUTH_METHODS, "too many authentication failures");
+                    return Ok(());
+                }
+                self.auth_failure();
+            }
             "password" => {
                 let change = r.boolean()?;
                 let password = r.str()?.to_string();
@@ -528,7 +574,7 @@ impl<A: Auth> Server<A> {
                     self.send(&w.finish());
                     return Ok(());
                 }
-                self.channel = Some(Channel { peer, peer_window: window as u64, peer_max: max.clamp(1, 1 << 20), window: WINDOW, pty: None, started: false, pending: VecDeque::new(), closing: None, sent_close: false, got_close: false });
+                self.channel = Some(Channel { peer, peer_window: window as u64, peer_max: max.clamp(1, 1 << 20), window: WINDOW, pty: None, started: false, pending: VecDeque::new(), pending_err: VecDeque::new(), closing: None, sent_close: false, got_close: false });
                 let mut w = Writer::new();
                 w.byte(msg::CHANNEL_OPEN_CONFIRMATION).u32(peer).u32(0).u32(WINDOW).u32(MAX_DATA);
                 self.send(&w.finish());
@@ -645,6 +691,15 @@ impl<A: Auth> Server<A> {
         self.pump();
     }
 
+    /// Queue output for the client's standard error (a command without a terminal; with one
+    /// there is no difference).
+    pub fn send_stderr(&mut self, data: &[u8]) {
+        if let Some(c) = self.channel.as_mut() {
+            c.pending_err.extend(data);
+        }
+        self.pump();
+    }
+
     /// Finish the session: once everything queued is out, send the exit status, end of file and
     /// close the channel.
     pub fn finish_session(&mut self, status: u32) {
@@ -674,7 +729,17 @@ impl<A: Auth> Server<A> {
                 self.send(&b);
                 continue;
             }
-            if c.pending.is_empty() {
+            let n = c.pending_err.len().min(c.peer_window.min(c.peer_max as u64) as usize);
+            if n > 0 {
+                let chunk: Vec<u8> = c.pending_err.drain(..n).collect();
+                c.peer_window -= n as u64;
+                let mut w = Writer::new();
+                w.byte(msg::CHANNEL_EXTENDED_DATA).u32(c.peer).u32(1).string(&chunk);
+                let b = w.finish();
+                self.send(&b);
+                continue;
+            }
+            if c.pending.is_empty() && c.pending_err.is_empty() {
                 if let Some(status) = c.closing.take() {
                     let peer = c.peer;
                     c.sent_close = true;
