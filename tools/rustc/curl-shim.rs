@@ -18,6 +18,7 @@ use std::ffi::{CStr, CString};
 use std::io::{Read, Write};
 use std::os::raw::{c_char, c_int, c_long, c_uint, c_void};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,11 @@ use std::time::{Duration, Instant};
 fn curl_program() -> String {
     std::env::var("RUSTOS_CURL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "curl".to_string())
 }
+
+/// `curl` processes of one multi handle at once; further transfers wait their turn. Cargo asks
+/// for hundreds of downloads together and counts on libcurl to queue them on a few connections.
+/// Here each is a process, and costs cargo several of its 256 handles.
+const AT_ONCE: usize = 8;
 
 /// Longest a transfer may take when the caller set no limit.
 const DEFAULT_TIMEOUT_S: u64 = 900;
@@ -757,8 +763,19 @@ struct Running {
     slot: Arc<Slot>,
 }
 
+/// A transfer that has no thread yet.
+struct Waiting {
+    easy: *mut Easy,
+    slot: Arc<Slot>,
+    request: Result<Request, CURLcode>,
+}
+
 struct Multi {
+    /// Every unfinished transfer, the waiting ones included.
     running: Vec<Running>,
+    waiting: VecDeque<Waiting>,
+    /// Transfers that have a thread.
+    active: Arc<AtomicUsize>,
     /// Finished handles and their results, to be read with `curl_multi_info_read`.
     done: VecDeque<(*mut Easy, CURLcode)>,
     /// What `curl_multi_info_read` returned last (valid until the next call).
@@ -769,7 +786,7 @@ struct Multi {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn curl_multi_init() -> *mut CURLM {
-    let multi = Multi { running: Vec::new(), done: VecDeque::new(), message: CURLMsg { msg: 0, easy_handle: std::ptr::null_mut(), data: std::ptr::null_mut() }, wake: Arc::new((Mutex::new(()), Condvar::new())) };
+    let multi = Multi { running: Vec::new(), waiting: VecDeque::new(), active: Arc::new(AtomicUsize::new(0)), done: VecDeque::new(), message: CURLMsg { msg: 0, easy_handle: std::ptr::null_mut(), data: std::ptr::null_mut() }, wake: Arc::new((Mutex::new(()), Condvar::new())) };
     Box::into_raw(Box::new(multi)).cast()
 }
 
@@ -796,18 +813,31 @@ pub unsafe extern "C" fn curl_multi_add_handle(m: *mut CURLM, h: *mut CURL) -> C
     let request = unsafe { request_of(e) };
     e.in_multi = true;
     let slot = Arc::new(Slot { response: Mutex::new(None) });
-    let (s2, wake) = (slot.clone(), multi.wake.clone());
-    std::thread::spawn(move || {
-        let resp = match request {
-            Ok(req) => transfer(req),
-            Err(code) => Response { code, message: "no URL".into(), ..Default::default() },
-        };
-        *s2.response.lock().unwrap() = Some(resp);
-        let _guard = wake.0.lock().unwrap();
-        wake.1.notify_all();
-    });
-    multi.running.push(Running { easy, slot });
+    multi.running.push(Running { easy, slot: slot.clone() });
+    multi.waiting.push_back(Waiting { easy, slot, request });
+    start_waiting(multi);
     CURLM_OK
+}
+
+/// Give threads to waiting transfers while there are fewer than [`AT_ONCE`]. A transfer's time
+/// limit runs from here, not from when it was added.
+fn start_waiting(multi: &mut Multi) {
+    while multi.active.load(Ordering::SeqCst) < AT_ONCE {
+        let Some(Waiting { slot, request, .. }) = multi.waiting.pop_front() else { break };
+        multi.active.fetch_add(1, Ordering::SeqCst);
+        let (wake, active) = (multi.wake.clone(), multi.active.clone());
+        std::thread::spawn(move || {
+            let resp = match request {
+                Ok(req) => transfer(req),
+                Err(code) => Response { code, message: "no URL".into(), ..Default::default() },
+            };
+            // Before the answer can be seen, so that whoever takes it can start the next one.
+            active.fetch_sub(1, Ordering::SeqCst);
+            *slot.response.lock().unwrap() = Some(resp);
+            let _guard = wake.0.lock().unwrap();
+            wake.1.notify_all();
+        });
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -816,6 +846,7 @@ pub unsafe extern "C" fn curl_multi_remove_handle(m: *mut CURLM, h: *mut CURL) -
     let multi = unsafe { &mut *m.cast::<Multi>() };
     let easy = h.cast::<Easy>();
     multi.running.retain(|r| r.easy != easy);
+    multi.waiting.retain(|w| w.easy != easy);
     multi.done.retain(|d| d.0 != easy);
     // SAFETY: as above.
     unsafe { (*easy).in_multi = false };
@@ -840,6 +871,7 @@ pub unsafe extern "C" fn curl_multi_perform(m: *mut CURLM, running_handles: *mut
             None => i += 1,
         }
     }
+    start_waiting(multi);
     // SAFETY: `running_handles` is a valid pointer (libcurl contract).
     unsafe { *running_handles = multi.running.len() as c_int };
     CURLM_OK

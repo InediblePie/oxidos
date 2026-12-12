@@ -52,7 +52,23 @@ pub fn run() {
     pipes_and_poll();
     processes();
     ptys();
+    spawn_storm();
     println!("ok posix surface");
+}
+
+/// Many large programs started at once, as cargo does with a `curl` per download. The kernel
+/// used to hold 1 MiB of its 32 MiB heap for each start in progress, and panicked.
+fn spawn_storm() {
+    let big = "/bin/curl";
+    assert!(fs::metadata(big).unwrap().len() > 1 << 20, "{big} should be large");
+    for _ in 0..3 {
+        let starts: Vec<_> = (0..40)
+            .map(|_| std::thread::spawn(move || Command::new(big).arg("--help").stdin(Stdio::null()).output().map(|_| ())))
+            .collect();
+        for s in starts {
+            s.join().unwrap().unwrap();
+        }
+    }
 }
 
 fn files(root: &str) {

@@ -288,6 +288,24 @@ impl ImageSource for FileImage {
 /// How much of a program's start is read to parse its headers (program headers and `PT_INTERP`
 /// must lie inside it; every linker we use puts them first).
 const ELF_HEAD: u64 = 1 << 20;
+/// Read first: the headers of every linker we use fit in it.
+const ELF_FIRST: u64 = 4096;
+
+/// The start of a program, as far as its headers reach. It is kept small because every start in
+/// progress holds one in the kernel heap, and starts queue up behind the disk: at 1 MiB each,
+/// thirty of them used up the heap.
+fn read_head<I: ImageSource + ?Sized>(image: &I) -> Result<Vec<u8>, Errno> {
+    let mut head = alloc::vec![0u8; image.len().min(ELF_FIRST) as usize];
+    image.read_at(0, &mut head)?;
+    let complete = elf::Elf::parse_prefix(&head, image.len()).is_ok_and(|e| e.interp().is_ok());
+    if !complete && image.len() > ELF_FIRST {
+        let len = image.len().min(ELF_HEAD) as usize;
+        head.try_reserve_exact(len - head.len()).map_err(|_| Errno::NoMem)?;
+        head.resize(len, 0);
+        image.read_at(0, &mut head)?;
+    }
+    Ok(head)
+}
 
 fn map_segments<I: ImageSource + ?Sized>(aspace: &AddressSpace, vmas: &mut crate::umem::Vmas, elf: &elf::Elf, image: &I, bias: u64) -> Result<(), Errno> {
     for seg in elf.segments() {
@@ -342,8 +360,7 @@ fn map_segments<I: ImageSource + ?Sized>(aspace: &AddressSpace, vmas: &mut crate
 /// starts there; the interpreter relocates, loads the `DT_NEEDED` libraries and jumps to
 /// `StartInfo.entry`.
 fn load_elf<I: ImageSource + ?Sized>(aspace: &AddressSpace, vmas: &mut crate::umem::Vmas, image: &I) -> Result<(u64, abi::StartInfo), Errno> {
-    let mut head = alloc::vec![0u8; image.len().min(ELF_HEAD) as usize];
-    image.read_at(0, &mut head)?;
+    let head = read_head(image)?;
     let elf = elf::Elf::parse_prefix(&head, image.len()).map_err(|_| Errno::NoExec)?;
     let bias = match elf.kind {
         elf::Kind::Exec => 0,
@@ -359,15 +376,18 @@ fn load_elf<I: ImageSource + ?Sized>(aspace: &AddressSpace, vmas: &mut crate::um
     let mut start = entry;
     if let Some(path) = elf.interp().map_err(|_| Errno::NoExec)? {
         let path = core::str::from_utf8(path).map_err(|_| Errno::NoExec)?;
-        let img = crate::vfs::read_file(abi::perm::Cred::ROOT, "/", path, abi::perm::X).map_err(|_| Errno::NoExec)?;
-        let ielf = elf::Elf::parse(&img).map_err(|_| Errno::NoExec)?;
+        // Streamed from the file like the program itself, not held in the heap.
+        let (inode, canon) = crate::vfs::open_exec(abi::perm::Cred::ROOT, "/", path).map_err(|_| Errno::NoExec)?;
+        let img = FileImage(inode, canon);
+        let ihead = read_head(&img)?;
+        let ielf = elf::Elf::parse_prefix(&ihead, img.len()).map_err(|_| Errno::NoExec)?;
         // The interpreter must itself be position independent and interpreter-free.
         if ielf.kind != elf::Kind::Dyn || ielf.interp().map_err(|_| Errno::NoExec)?.is_some() {
             return Err(Errno::NoExec);
         }
         let (lo, hi) = ielf.span().map_err(|_| Errno::NoExec)?;
         let ibias = pick_base(hi - lo, vmas)?.wrapping_sub(lo);
-        map_segments(aspace, vmas, &ielf, &*img, ibias)?;
+        map_segments(aspace, vmas, &ielf, &img, ibias)?;
         info.interp_base = ibias;
         info.interp_phdr = ielf.phdr_vaddr().map_or(0, |v| v + ibias);
         info.interp_phnum = ielf.phnum as u64;
