@@ -224,8 +224,9 @@ Later:
   7490's I219: LAN receive went from 2.2 to 79 MB/s
 - [ ] Internet downloads reach 5-7 MB/s on the laptop where a Linux machine on the same network
   gets 25-30 (HTTP and HTTPS alike; cause not found)
-- [ ] TSC calibration reads 0.27 % high on the laptop, so its clock loses about 10 s an hour
-  between SNTP steps
+- [x] The laptop's clock lost 10 s an hour (the PIT window read 0.27 % long). The TSC rate now comes
+  from CPUID where stated; on the laptop the `sntp` offset stayed within 2 ms over 7.5 minutes (it
+  grew 2.7 ms a second before). CPUs that state no rate still use the PIT
 - [ ] Other NICs: USB CDC-ECM/ASIX/Realtek via xHCI, Realtek r8169
 - [ ] `cargo` fetching crates (needs the TLS stack below, ADR 0022 section 5); then drop the
   vendored-deps requirement of M18 (restores the `RUSTOS-STUB` network crates, docs/SELFHOST.md 18e)

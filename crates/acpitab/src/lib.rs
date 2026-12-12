@@ -1,5 +1,6 @@
 //! Pure-logic helpers for platform power and time: FADT field extraction, the `\_S5` sleep
-//! type from DSDT AML, and calendar/RTC conversions. Host-testable; no hardware access.
+//! type from DSDT AML, calendar/RTC conversions, and the TSC rate that CPUID states.
+//! Host-testable; no hardware access.
 #![no_std]
 
 /// A generic address structure (ACPI 5.2): where a register lives.
@@ -237,9 +238,44 @@ impl RtcRaw {
     }
 }
 
+/// The TSC's rate in Hz as CPUID states it, or `None` where it does not.
+///
+/// Leaf 0x15 gives the ratio of the TSC to the core crystal (`ebx/eax`) and, on newer CPUs, the
+/// crystal's frequency (`ecx`). Intel's Skylake to Comet Lake client parts leave `ecx` zero; their
+/// crystal is 24 MHz. That is assumed only for those models and only on real hardware: a
+/// virtual machine may give the guest another rate than the CPU it names.
+///
+/// `signature` is leaf 1's `eax`, `hypervisor` is bit 31 of its `ecx`.
+pub fn cpuid_tsc_hz(signature: u32, hypervisor: bool, eax: u32, ebx: u32, ecx: u32) -> Option<u64> {
+    if eax == 0 || ebx == 0 {
+        return None;
+    }
+    let family = signature >> 8 & 0xF;
+    let model = (signature >> 4 & 0xF) | (signature >> 12 & 0xF0);
+    let crystal = match ecx {
+        0 if !hypervisor && family == 6 && matches!(model, 0x4E | 0x5E | 0x8E | 0x9E | 0xA5 | 0xA6) => 24_000_000,
+        0 => return None,
+        hz => u64::from(hz),
+    };
+    Some(crystal * u64::from(ebx) / u64::from(eax))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tsc_rate_from_cpuid() {
+        // The Latitude 7490's i7-8650U: ratio 176/2, crystal not stated.
+        assert_eq!(cpuid_tsc_hz(0x806EA, false, 2, 176, 0), Some(2_112_000_000));
+        // The same answer under a hypervisor, or from a model not listed, is not guessed at.
+        assert_eq!(cpuid_tsc_hz(0x806EA, true, 2, 176, 0), None);
+        assert_eq!(cpuid_tsc_hz(0x606E3, false, 2, 176, 0), None);
+        // A stated crystal is used as it is, whatever the model.
+        assert_eq!(cpuid_tsc_hz(0x806C1, true, 2, 150, 38_400_000), Some(2_880_000_000));
+        // No ratio: nothing to say.
+        assert_eq!(cpuid_tsc_hz(0x806EA, false, 0, 0, 0), None);
+    }
 
     #[test]
     fn civil_roundtrip() {

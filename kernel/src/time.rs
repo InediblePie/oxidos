@@ -2,9 +2,11 @@
 //! nanosecond-resolution monotonic clock when the CPU's TSC is invariant.
 //!
 //! Calibration measures the LAPIC timer and the TSC over one 10 ms window timed by, in order:
-//! the PIT (channel 2), the ACPI HPET, or - if the CPU reports its TSC frequency in CPUID leaf
-//! 0x15 - the TSC itself. If none of them works the LAPIC timer assumes a 100 MHz bus clock and the
-//! monotonic clock falls back to tick resolution.
+//! the TSC itself, if CPUID states its frequency (`acpitab::cpuid_tsc_hz`; exact); the PIT
+//! (channel 2); the ACPI HPET. If none of them works the LAPIC timer assumes a 100 MHz bus clock
+//! and the monotonic clock falls back to tick resolution. The PIT is not preferred: on a Latitude
+//! 7490 its window read 0.27 % long, which made the clock lose ten seconds an hour. Kernel flags:
+//! `nocpuidclock` and `nopit` skip those sources.
 
 use crate::apic::*;
 use crate::arch::{inb, outb};
@@ -118,14 +120,14 @@ fn wait_hpet() -> bool {
     true
 }
 
-/// TSC frequency from CPUID leaf 0x15 (crystal ratio), if the CPU reports it.
+/// TSC frequency from CPUID leaves 1 and 0x15, if the CPU states it.
 fn cpuid_tsc_hz() -> Option<u64> {
     // Leaf 0 is always valid; leaf 0x15 is gated on the maximum leaf.
     if __cpuid(0).eax < 0x15 {
         return None;
     }
-    let l = __cpuid(0x15);
-    (l.eax != 0 && l.ebx != 0 && l.ecx != 0).then(|| l.ecx as u64 * l.ebx as u64 / l.eax as u64)
+    let (one, l) = (__cpuid(1), __cpuid(0x15));
+    acpitab::cpuid_tsc_hz(one.eax, one.ecx & 1 << 31 != 0, l.eax, l.ebx, l.ecx)
 }
 
 fn invariant_tsc() -> bool {
@@ -135,31 +137,32 @@ fn invariant_tsc() -> bool {
 
 /// Calibrate the LAPIC timer and the TSC, then start a periodic timer at `TICK_HZ`.
 pub fn init() {
-    let mut source = Source::Pit;
+    let stated = cpuid_tsc_hz().filter(|_| !crate::boot::has_flag("nocpuidclock"));
+    let mut source = Source::Cpuid15;
+    let mut m = stated.and_then(|hz| {
+        let cycles = hz * WINDOW_MS / 1000;
+        measure(|| {
+            let start = tsc();
+            while tsc() - start < cycles {
+                core::hint::spin_loop();
+            }
+            true
+        })
+    });
     // `nopit` (kernel flag) skips the PIT, to exercise the fallbacks.
-    let mut m = if crate::boot::has_flag("nopit") { None } else { measure(wait_pit) };
+    if m.is_none() && !crate::boot::has_flag("nopit") {
+        source = Source::Pit;
+        m = measure(wait_pit);
+    }
     if m.is_none() {
         source = Source::Hpet;
         m = measure(wait_hpet);
-    }
-    if m.is_none() {
-        if let Some(hz) = cpuid_tsc_hz() {
-            source = Source::Cpuid15;
-            let cycles = hz * WINDOW_MS / 1000;
-            m = measure(|| {
-                let start = tsc();
-                while tsc() - start < cycles {
-                    core::hint::spin_loop();
-                }
-                true
-            });
-        }
     }
     let (tsc_delta, lapic_counts) = match m {
         Some(v) => v,
         None => {
             source = Source::None;
-            crate::warn!("time: no calibration source (PIT, HPET, CPUID 0x15); assuming a 100 MHz LAPIC bus");
+            crate::warn!("time: no calibration source (CPUID 0x15, PIT, HPET); assuming a 100 MHz LAPIC bus");
             (0, 100_000_000 / 16 * WINDOW_MS / 1000)
         }
     };
@@ -173,7 +176,7 @@ pub fn init() {
     let per_tick = lapic_counts * (1000 / WINDOW_MS) / TICK_HZ;
     let mut tsc_hz = if source == Source::None { 0 } else { tsc_delta * (1000 / WINDOW_MS) };
     if source == Source::Cpuid15 {
-        tsc_hz = cpuid_tsc_hz().unwrap_or(tsc_hz);
+        tsc_hz = stated.unwrap_or(tsc_hz);
     }
     crate::info!(
         "lapic timer: bus ~{} MHz, {} counts per tick (calibrated with {:?})",
