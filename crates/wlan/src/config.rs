@@ -34,19 +34,17 @@ impl Config {
     }
 }
 
-/// A 5 GHz access point is preferred when it is this strong, by this many dB: the band is
-/// wider and emptier.
+/// A 5 GHz access point at least this strong is preferred to any on 2.4 GHz, however strong:
+/// the band is wider and emptier, and a mesh system may send away a station that settles on
+/// 2.4 GHz next to one of its points.
 const GOOD_DBM: i8 = -72;
-const PREFERENCE_DB: i16 = 8;
 
 /// The access point to try for the network `ssid`: the best of those not in `failed`, or of all
 /// once every one has failed.
 pub fn choose<'a>(heard: &'a [(Bss, i8)], ssid: &[u8], failed: &[Mac]) -> Option<&'a Bss> {
-    let score = |signal: i8, channel: u8| {
-        i16::from(signal) + if channel > 14 && signal >= GOOD_DBM { PREFERENCE_DB } else { 0 }
-    };
+    let rank = |signal: i8, channel: u8| (channel > 14 && signal >= GOOD_DBM, signal);
     let ours = || heard.iter().filter(|(b, _)| b.ssid == ssid && b.security == Security::Wpa2Personal);
-    let best = |skip: &[Mac]| ours().filter(|(b, _)| !skip.contains(&b.bssid)).max_by_key(|(b, s)| score(*s, b.channel)).map(|(b, _)| b);
+    let best = |skip: &[Mac]| ours().filter(|(b, _)| !skip.contains(&b.bssid)).max_by_key(|(b, s)| rank(*s, b.channel)).map(|(b, _)| b);
     best(failed).or_else(|| best(&[]))
 }
 
@@ -75,11 +73,13 @@ mod tests {
         };
         let heard = vec![(ap(1, 9, "home"), -50), (ap(2, 36, "home"), -55), (ap(3, 36, "home"), -80), (ap(4, 1, "other"), -30)];
         let pick = |failed: &[Mac]| choose(&heard, b"home", failed).map(|b| b.bssid[0]);
-        // 5 GHz wins when close in strength, not when weak.
+        // 5 GHz wins although weaker, unless it is too weak.
         assert_eq!(pick(&[]), Some(2));
         assert_eq!(pick(&[[2; 6]]), Some(1));
         assert_eq!(pick(&[[2; 6], [1; 6]]), Some(3));
         assert_eq!(pick(&[[1; 6], [2; 6], [3; 6]]), Some(2));
         assert_eq!(choose(&heard, b"absent", &[]), None);
+        let near = vec![(ap(1, 9, "home"), -17), (ap(2, 36, "home"), -70)];
+        assert_eq!(choose(&near, b"home", &[]).map(|b| b.bssid[0]), Some(2));
     }
 }

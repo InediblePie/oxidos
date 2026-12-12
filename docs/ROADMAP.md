@@ -240,6 +240,8 @@ Later:
   - [x] Join a network (`/dev/wlan`, `wlan setup`, the `wlan` service)
   - [x] Data through the network stack: DHCP, `ping`, SSH; the cable is preferred while it has a link
   - [ ] Use the card's interrupt instead of looking once a tick; rate scaling; roaming
+- [ ] `dhcpcd` takes an offered address without checking that it is free (ARP probe and DECLINE,
+  RFC 5227). Seen on the user's network: the router offered an address another device used
 
 ## M19b - Cryptography, TLS and SSH (ADR 0022)
 Why: everything on the network is plain text (HTTP, Telnet passwords), and the only random source

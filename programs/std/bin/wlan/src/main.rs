@@ -16,6 +16,8 @@ use wlan::station::{Action, Station};
 
 const CONFIG: &str = "/etc/wlan.conf";
 const DEVICE: &str = "/dev/wlan";
+/// A connection that ends sooner than this counts against its access point.
+const STABLE: Duration = Duration::from_secs(60);
 
 fn log(line: &str) {
     utils::outln(&format!("wlan: {line}"));
@@ -66,11 +68,12 @@ struct Ended {
     why: String,
     /// The access point, if one was tried.
     bssid: Option<Mac>,
-    was_connected: bool,
+    /// How long the connection had lasted, if there was one.
+    lasted: Option<Duration>,
 }
 
 fn ended(why: impl Into<String>) -> Ended {
-    Ended { why: why.into(), bssid: None, was_connected: false }
+    Ended { why: why.into(), bssid: None, lasted: None }
 }
 
 fn send(device: &mut File, request: Request) -> Result<(), Ended> {
@@ -89,7 +92,7 @@ fn receive<'a>(device: &mut File, buffer: &'a mut [u8]) -> Result<Option<Event<'
     }
 }
 
-fn perform(device: &mut File, actions: Vec<Action>, connected: &mut bool) -> Result<(), Ended> {
+fn perform(device: &mut File, actions: Vec<Action>, connected: &mut Option<Instant>) -> Result<(), Ended> {
     for action in actions {
         match action {
             Action::Send(frame) => send(device, Request::Send(&frame))?,
@@ -103,7 +106,7 @@ fn perform(device: &mut File, actions: Vec<Action>, connected: &mut bool) -> Res
             }
             Action::Connected => {
                 send(device, Request::Connected)?;
-                *connected = true;
+                *connected = Some(Instant::now());
                 log("connected");
             }
             Action::Failed(why) => return Err(ended(format!("{why:?}"))),
@@ -113,7 +116,7 @@ fn perform(device: &mut File, actions: Vec<Action>, connected: &mut bool) -> Res
 }
 
 /// Find the network, join it and stay until something ends it. `Ok` when told to stop.
-fn session(device: &mut File, config: &Config, pmk: [u8; 32], failed: &[Mac]) -> Result<(), Ended> {
+fn session(device: &mut File, config: &Config, pmk: [u8; 32], failed: &mut Vec<Mac>) -> Result<(), Ended> {
     let mut buffer = [0; MAX];
     send(device, Request::Scan)?;
     let mut heard = Vec::new();
@@ -129,14 +132,18 @@ fn session(device: &mut File, config: &Config, pmk: [u8; 32], failed: &[Mac]) ->
         return Err(ended(format!("no WPA2 network named {} among {} heard", config.ssid, heard.len())));
     };
     let bssid = bss.bssid;
+    // Every one has failed: this is a new round.
+    if failed.contains(&bssid) {
+        failed.clear();
+    }
     log(&format!("joining {} at {} on channel {}", config.ssid, mac(bssid), bss.channel));
-    let mut connected = false;
+    let mut connected = None;
     send(device, Request::Join { bssid }).map_err(|e| Ended { bssid: Some(bssid), ..e })?;
     let result = stay(device, Station::new(own, bss.clone(), pmk), &mut connected);
-    result.map_err(|e| Ended { bssid: Some(bssid), was_connected: connected, ..e })
+    result.map_err(|e| Ended { bssid: Some(bssid), lasted: connected.map(|since| since.elapsed()), ..e })
 }
 
-fn stay(device: &mut File, mut station: Station, connected: &mut bool) -> Result<(), Ended> {
+fn stay(device: &mut File, mut station: Station, connected: &mut Option<Instant>) -> Result<(), Ended> {
     let start = Instant::now();
     let now = || start.elapsed().as_millis() as u64;
     let mut buffer = [0; MAX];
@@ -192,11 +199,14 @@ fn daemon() {
     let mut failed: Vec<Mac> = Vec::new();
     let mut wait = 1;
     while !utils::signalled() {
-        match session(&mut device, &config, pmk, &failed) {
+        match session(&mut device, &config, pmk, &mut failed) {
             Ok(()) => break,
             Err(end) => {
-                log(&end.why);
-                if end.was_connected {
+                match end.lasted {
+                    Some(lasted) => log(&format!("{} after {} s", end.why, lasted.as_secs())),
+                    None => log(&end.why),
+                }
+                if end.lasted.is_some_and(|l| l >= STABLE) {
                     failed.clear();
                     wait = 1;
                 } else {
