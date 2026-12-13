@@ -1,4 +1,4 @@
-//! Device filesystem: `/dev/console`, `null`, `zero`, `random`, `urandom`, `clock`, `netctl`,
+//! Device filesystem: `/dev/console`, `null`, `zero`, `random`, `urandom`, `clock`,
 //! `wlan`, `gpu`, `gpubuf`, `input`.
 
 use super::*;
@@ -17,8 +17,6 @@ enum Dev {
     /// The wall clock (root only): read the Unix time in nanoseconds; write `set NS` or
     /// `set NS rtc` (also write the hardware clock) to set it (`sntp`, ADR 0022).
     Clock,
-    /// Network controller experiments (`net::control`): write a command, read the log.
-    NetCtl,
     /// The wireless card (`wlan::open`): commands and the log, or the daemon's messages.
     Wlan,
     /// The display and drawing (`gpu`, ADR 0024): root only.
@@ -29,7 +27,7 @@ enum Dev {
     Input,
 }
 
-const DEVICES: [(&str, Dev); 12] = [
+const DEVICES: [(&str, Dev); 11] = [
     ("console", Dev::Console),
     ("null", Dev::Null),
     ("zero", Dev::Zero),
@@ -37,7 +35,6 @@ const DEVICES: [(&str, Dev); 12] = [
     ("urandom", Dev::Random),
     ("clock", Dev::Clock),
     ("ptmx", Dev::Ptmx),
-    ("netctl", Dev::NetCtl),
     ("wlan", Dev::Wlan),
     ("gpu", Dev::Gpu),
     ("gpubuf", Dev::GpuBuf),
@@ -106,7 +103,7 @@ impl Inode for CharDev {
         FileKind::Char
     }
     fn mode(&self) -> u32 {
-        if matches!(self.dev, Dev::NetCtl | Dev::Clock | Dev::Wlan | Dev::Gpu | Dev::Input) { 0o600 } else { 0o666 }
+        if matches!(self.dev, Dev::Clock | Dev::Wlan | Dev::Gpu | Dev::Input) { 0o600 } else { 0o666 }
     }
     fn read_at(&self, off: u64, buf: &mut [u8]) -> Result<usize> {
         match self.dev {
@@ -129,13 +126,6 @@ impl Inode for CharDev {
                 let from = (off as usize).min(text.len());
                 let n = buf.len().min(text.len() - from);
                 buf[..n].copy_from_slice(&text.as_bytes()[from..from + n]);
-                Ok(n)
-            }
-            Dev::NetCtl => {
-                let log = crate::net::log();
-                let from = (off as usize).min(log.len());
-                let n = buf.len().min(log.len() - from);
-                buf[..n].copy_from_slice(&log.as_bytes()[from..from + n]);
                 Ok(n)
             }
         }
@@ -162,10 +152,6 @@ impl Inode for CharDev {
                 let ns: u64 = ns.parse().map_err(|_| Errno::Inval)?;
                 crate::rtc::set_unix_ns(ns, write_hw).map_err(|_| Errno::Inval)?;
                 crate::info!("clock: set by a program ({text})");
-                Ok(buf.len())
-            }
-            Dev::NetCtl => {
-                crate::net::control(core::str::from_utf8(buf).map_err(|_| Errno::Inval)?)?;
                 Ok(buf.len())
             }
         }

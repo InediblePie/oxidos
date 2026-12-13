@@ -379,6 +379,7 @@ const PIE_PROGRAMS: &[&str] = &["pie"];
 /// hwtest / stress images), never in production.
 const TEST_ONLY: &[&str] = &[
     "stdtest", "pie", "dyntest", "dltest", "libcmix", "ctest-static", "ctest-dyn", "libplug.so", "libplug2.so", "libstdplug.so", "cfork-static", "cfork-dyn", "cxxtest",
+    "hello", "hello-std",
 ];
 
 /// Assemble target/initramfs.tar from `rootfs/` plus everything the packages build: programs in

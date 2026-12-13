@@ -230,7 +230,7 @@ Use the background mode so a session can inspect the VM without blocking:
 
 ## Program packages (ADR 0016)
 - `xtask/src/programs.rs` asks `cargo metadata` for the packages (`programs/std`, `programs/nostd`, `userstd`, `user/*`) and installs exactly what they declare: bins -> `/bin`, `cdylib` -> `/lib/lib<name>.so`, rlibs nothing; `[package.metadata.rustos]` `mode`/`links`. JSON is read by `xtask/src/json.rs`; host tests `cargo test -p xtask`.
-- Only test packages are subject to `TEST_ONLY` (left out of production images); everything in `programs/` ships everywhere. A name clash (including with a test program's name, e.g. `libplug.so`) is a build error.
+- Only test packages are subject to `TEST_ONLY` (left out of production images, `hello` and `hello-std` included); everything in `programs/` ships everywhere. A name clash (including with a test program's name, e.g. `libplug.so`) is a build error.
 - `programs/std` has its own lock file and a size-optimised profile (LTO, `opt-level = "s"`, strip); add its dependencies to `[workspace.dependencies]` there (root `Cargo.toml` for `nostd`).
 
 ## Terminal UI (ADR 0017)
@@ -251,7 +251,7 @@ Use the background mode so a session can inspect the VM without blocking:
 - `kernel/src/net/mod.rs`: `smoltcp` (Ethernet, IPv4, ICMP, DHCP), one `net` task woken by the NIC's MSI and at least every tick (ADR 0018; `nomsi` = tick only; `/sys/net` shows `interrupts msi N`), `STACK` is a sleeping mutex, status in `/sys/net` (includes NIC registers); `nonet` on the command line leaves the controller alone (loopback still works).
 - QEMU's network answers instantly and hides latency problems: add `-object filter-buffer,id=fb,netdev=ID,queue=tx,interval=1000` (the `-nic` needs `id=ID`) to reproduce a LAN round trip.
 - `kernel/src/net/e1000e.rs`: Intel e1000e (QEMU 82574L) and PCH I217/I218/I219. PCH quirks follow Linux's `e1000e` (MAC+PHY reset, link-up workarounds; `nophyreset` skips the PHY reset). QEMU exercises none of the PCH paths; the I219 works on the Latitude 7490, so test changes to them there. On it, nothing was transmitted until TCTL kept its reset bits (MULR) and PBA was set to 26 (which of the two mattered was not isolated). Real-hardware path (I219) is untested until the Latitude 7490 confirms it.
-- PCH gigabit setup is on trial at boot (`crates/linkguard`: gateway must answer ARP, else reset into the 100 Mbit/s setup); `nogigabit` skips it. `/dev/netctl` (root, temporary) pokes PHY/MAC registers and retries on a running machine; the log is in `/sys/net`.
+- PCH gigabit setup is on trial at boot (`crates/linkguard`: gateway must answer ARP, else reset into the 100 Mbit/s setup); `nogigabit` skips it. The log of it is in `/sys/net`.
 - xtask's QEMU has `-nic user,model=e1000e` (gateway 10.0.2.2); the selftest needs a DHCP lease and 200 pings, hwtest has two `net:` lines (skip without a cable).
 
 ## Sockets and services (ADR 0019, 0020, ABI v11)
@@ -276,7 +276,7 @@ Use the background mode so a session can inspect the VM without blocking:
 ## Wi-Fi (ADR 0023)
 - Intel 8265 on the Latitude 7490; WPA2-Personal only. It joins, gets an address and serves SSH there. `crates/wlan` (`cargo test -p wlan`) has the frames, handshakes, join state machine, `/dev/wlan` messages and `/etc/wlan.conf`. `crates/iwl` parses the firmware file (pinned in `tools/sources.toml`, installed in `/lib/firmware`).
 - `kernel/src/wlan/`: `iwl8265.rs` is the hardware (DMA, firmware load, command and data queues, everything polled), `mvm.rs` the sequence of firmware commands, the access point's contexts and keys and the frames both ways, `iwl::msg` their bytes (host-tested: `cargo test -p iwl`). It touches the card only on a write to `/dev/wlan`: text (`start`, `scan`, `stop`, `dump`, `csr OFF`, `prph ADDR`) or a `wlan::device::Request` (first byte below 0x20; some codes are white space, so never test for that). State, networks and log in `/sys/wlan`, with the firmware's error table after a failure.
-- `/bin/wlan` (`setup`, `daemon` = the `wlan` service, `scan`, `status`). The net stack uses the cable while it has a link, else Wi-Fi (`net::Stack::watch_link`); frames go through queues so the stack never takes the card's lock. `echo 'use wifi 60' > /dev/netctl` tries Wi-Fi with the cable in and reverts by itself.
+- `/bin/wlan` (`setup`, `daemon` = the `wlan` service, `scan`, `status`). The net stack uses the cable while it has a link, else Wi-Fi (`net::Stack::watch_link`); frames go through queues so the stack never takes the card's lock. To try Wi-Fi, unplug the cable.
 - QEMU has no such card: test on the laptop via `scp` + `kupdate`. Over SSH, run tests that move the network with output to a file (`sh test.sh > log`): the session over the cable may not survive.
 - Reference for registers and sequences: OpenBSD `sys/dev/pci/if_iwm.c` (ISC). DMA behind a PCIe bridge needs bus mastering on the bridge (`pci::Device::bridges`).
 
@@ -290,9 +290,9 @@ Use the background mode so a session can inspect the VM without blocking:
 - Shell quirk found on the way: in the rust_os shell `$?` after `r=$(cmd)` is 0, not the substitution's status.
 
 ## GUI and graphics (ADR 0024, docs/GUI.md)
-- `startgui` (= `programs/std/bin/guiserver`) takes `/dev/gpu` and `/dev/input`; apps `gterm`, `gdemo`, `gmon`; toolkit `programs/std/lib/gui` (immediate mode). `guictl` drives a running GUI from a shell or SSH (`screenshot`, `move`, `click`, `type`, `quit`): use it to test on the laptop. A GUI started over SSH ends with the session, so run test steps in one script.
+- `startgui` (= `programs/std/bin/guiserver`) takes `/dev/gpu` and `/dev/input`; apps `gterm`, `gmon` and more (below); toolkit `programs/std/lib/gui` (immediate mode). `guictl` drives a running GUI from a shell or SSH (`screenshot`, `move`, `click`, `type`, `quit`): use it to test on the laptop. A GUI started over SSH ends with the session, so run test steps in one script.
 - Kernel: `gpu/mod.rs` (layer: validates, clips, owns surfaces, falls back), `gpu/soft.rs`, `gpu/intel/` (Gen9 blitter via execlists, flips, cursor), `input.rs`, `mouse.rs`. Nothing is touched until a device is used. `/sys/gpu` (includes engine registers and a read-only probe), `/sys/input`, `nogpu`, `nomouse`. Ctrl-Alt-Esc (PS/2 and USB) takes the screen back.
-- QEMU has no supported GPU: it exercises the software backend only. The Intel driver is tested on the laptop (`gpubench present`).
+- QEMU has no supported GPU: it exercises the software backend only. The Intel driver is tested on the laptop.
 - `crates/gfxabi` (requests, events), `crates/igpu` (Gen9 formats). Host tests: `cargo test -p gfxabi -p igpu`; in `programs/std`: `cargo test --offline -p gui -p guiserver -p gterm -p guictl`.
 - QEMU's `sendkey`/`mouse_move` in the monitor reach the guest's USB keyboard and PS/2 mouse; small mouse steps avoid pointer acceleration (2 px each with ~10 ms between, or events are lost; `mouse_button` 1 = left, 2 = right). `screendump` writes PPM.
 - Desktop (ADR 0025): `gfiles`, `gtext`, `gview`, `gcalc`, `gsettings`, `gmon` (task manager); shared pieces in `lib/gui` (`ui`, `editor`, `chooser`, `prefs`, `icons`), `lib/syntax` (shared with rano) and `crates/picture` (PNG). The panel and Start menu are `guiserver/src/shell.rs`. Statistics: `/sys/{cpustat,gpustat,iostat,procstat}`; sensor MSRs only on real Intel (a missing MSR panics the kernel).

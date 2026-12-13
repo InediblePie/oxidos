@@ -61,8 +61,6 @@ pub trait Nic: Send {
     fn on_trial(&self) -> bool;
     /// Whether a transmit queue under trial has stopped moving.
     fn stalled(&mut self, now_ms: u64) -> bool;
-    /// Read or write a register for `/dev/netctl`: what happened, and whether anything changed.
-    fn debug(&mut self, words: &[&str]) -> Result<(String, bool), &'static str>;
     /// Signal received frames and link changes by message-signalled interrupt to `vector` on
     /// that CPU. False if the controller cannot.
     fn enable_interrupts(&mut self, apic_id: u32, vector: u8) -> bool;
@@ -107,8 +105,6 @@ pub struct Stack {
     /// The link of whatever carries the traffic, and the cable's own.
     link: Option<LinkState>,
     cable: Option<LinkState>,
-    /// Use Wi-Fi although the cable works, until this uptime (`/dev/netctl`).
-    air_until: Option<u64>,
     config: Option<Address>,
     /// When our own addresses were last put in the neighbour cache (entries expire).
     primed_ms: u64,
@@ -138,7 +134,7 @@ static STATUS: SpinLock<Option<Status>> = SpinLock::new(None);
 /// The driver's identification, fixed after `init` (empty without a controller).
 static INFO: SpinLock<String> = SpinLock::new(String::new());
 
-/// What happened to the link setup and what `/dev/netctl` answered, newest last.
+/// What happened to the link setup, newest last.
 static LOG: SpinLock<Vec<String>> = SpinLock::new(Vec::new());
 const LOG_LINES: usize = 40;
 
@@ -151,7 +147,7 @@ fn note(line: String) {
     log.push(alloc::format!("[{}s] {line}", crate::time::uptime_ms() / 1000));
 }
 
-/// The last lines about the link setup (`/dev/netctl`, `/sys/net`).
+/// The last lines about the link setup (`/sys/net`).
 pub fn log() -> String {
     LOG.lock().iter().flat_map(|l| [l.as_str(), "\n"]).collect()
 }
@@ -208,7 +204,6 @@ pub fn init(devs: &[pci::Device]) {
         table: Default::default(),
         link: None,
         cable: None,
-        air_until: None,
         config: None,
         primed_ms: 0,
         guard: None,
@@ -379,10 +374,7 @@ impl Stack {
             }
             self.cable = cable;
         }
-        if self.air_until.is_some_and(|t| crate::time::uptime_ms() >= t) {
-            self.air_until = None;
-        }
-        let air = crate::wlan::link().filter(|_| self.cable.is_none() || self.air_until.is_some());
+        let air = crate::wlan::link().filter(|_| self.cable.is_none());
         let mac = air.unwrap_or_else(|| self.phy.nic.as_ref().map_or(self.phy.mac, |n| n.mac()));
         if air.is_some() != self.phy.air || mac != self.phy.mac {
             self.switch(air.is_some(), mac);
@@ -457,65 +449,14 @@ pub fn configure(c: abi::NetConfig) -> Result<(), Errno> {
     Ok(())
 }
 
-/// `/dev/netctl` (root): try link setups and registers on a running machine. Whatever changes
-/// something is on trial, and undone by a reset if the gateway stops answering.
-///
-/// `gigabit` | `safe` | `renegotiate` | `phy PAGE REG [VALUE]` | `mac OFFSET [VALUE]`, and
-/// `use wifi SECONDS` | `use auto`: move to a connected Wi-Fi although the cable works, for a
-/// limited time, so that a session over the cable cannot lock itself out.
-pub fn control(command: &str) -> Result<(), Errno> {
-    control_timed(command, linkguard::TIMING)
-}
-
-pub fn control_timed(command: &str, timing: Timing) -> Result<(), Errno> {
-    let words: Vec<&str> = command.split_whitespace().collect();
+/// Put the gigabit setup on trial again on a running stack.
+#[cfg(feature = "selftest")]
+pub fn try_gigabit(timing: Timing) -> Result<(), Errno> {
     let mut guard = STACK.lock();
     let stack = guard.as_mut().ok_or(Errno::NetUnreach)?;
-    match words[..] {
-        ["use", "auto"] => {
-            stack.air_until = None;
-            stack.step();
-            return Ok(());
-        }
-        ["use", "wifi", seconds] => {
-            let seconds: u64 = seconds.parse().ok().filter(|s| (1..=3600).contains(s)).ok_or(Errno::Inval)?;
-            if crate::wlan::link().is_none() {
-                note("Wi-Fi is not connected".into());
-                return Err(Errno::NetUnreach);
-            }
-            stack.air_until = Some(crate::time::uptime_ms() + seconds * 1000);
-            note(alloc::format!("using Wi-Fi for {seconds} s"));
-            stack.step();
-            return Ok(());
-        }
-        _ => {}
-    }
-    let nic = stack.phy.nic.as_mut().ok_or(Errno::NoEnt)?;
-    match words[..] {
-        [] => return Ok(()),
-        ["gigabit"] => {
-            note("trying the gigabit setup".into());
-            stack.set_up_again(true);
-            stack.start_guard(timing);
-        }
-        ["safe"] => {
-            note("back to the safe setup".into());
-            stack.guard = None;
-            stack.set_up_again(false);
-        }
-        _ => match nic.debug(&words) {
-            Ok((result, changed)) => {
-                note(result);
-                if changed {
-                    stack.start_guard(timing);
-                }
-            }
-            Err(why) => {
-                note(alloc::format!("{command:?}: {why}"));
-                return Err(Errno::Inval);
-            }
-        },
-    }
+    note("trying the gigabit setup".into());
+    stack.set_up_again(true);
+    stack.start_guard(timing);
     Ok(())
 }
 

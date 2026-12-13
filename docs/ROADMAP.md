@@ -216,8 +216,10 @@ Plan and dependency survey: ADR 0009 (stages 18a-e). Suggested order: 18a on-tar
   (ADR 0018): the PHY's low-power-link-up and gigabit bits are rewritten after the reset, with a
   fallback to the 100 Mbit/s setup (`crates/linkguard`). The laptop links at 1000 Mbit/s with it
   (2026-12-11).
-- [ ] Clean-up after gigabit: remove `/dev/netctl` (a debugging tool for that problem) and decide
-  whether the transmit-diagnosis setups in `kernel/src/net/e1000e.rs` stay.
+- [x] `/dev/netctl` (a debugging tool for that problem) removed (2026-12-12), and with it the
+  timed `use wifi` override
+- [ ] Clean-up after gigabit: decide whether the transmit-diagnosis setups in
+  `kernel/src/net/e1000e.rs` stay.
 
 Later:
 - [x] MSI interrupts and larger TCP windows for the e1000e (ADR 0018); confirmed on the Latitude

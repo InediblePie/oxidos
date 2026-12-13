@@ -122,24 +122,18 @@ const TESTS: &[Test] = &[
         };
         let lease = crate::net::status().unwrap().config.unwrap();
         let gateway = lease.gateway.unwrap();
-        crate::net::control_timed("gigabit", short).unwrap();
+        crate::net::try_gigabit(short).unwrap();
         wait_for("setup confirmed");
         // A gateway nobody answers for: the trial fails and the card is set up again.
         let mut nowhere = abi::NetConfig { addr: lease.address.address().octets(), gateway: [10, 0, 2, 99], prefix: lease.address.prefix_len(), ..Default::default() };
         crate::net::configure(nowhere).unwrap();
-        crate::net::control_timed("gigabit", short).unwrap();
+        crate::net::try_gigabit(short).unwrap();
         wait_for("gave up the new setup (the gateway does not answer)");
         nowhere.gateway = gateway.octets();
         crate::net::configure(nowhere).unwrap();
         for i in 0..40 {
             assert!(crate::net::ping(gateway, 5000).is_some(), "ping {i} after falling back: {}", crate::net::report());
         }
-        // /dev/netctl: registers can be read, those that could aim the card's DMA not written.
-        crate::net::control_timed("phy 0 1", short).unwrap();
-        wait_for("phy 0 1: Some(");
-        assert!(crate::net::control_timed("mac 0x2800 0", short).is_err());
-        assert!(crate::net::control_timed("phy 800 1", short).is_err());
-        assert!(crate::net::control_timed("nonsense", short).is_err());
     }),
     ("hhdm is in the higher half", || {
         let hhdm = crate::boot::HHDM.get_response().expect("no HHDM response");

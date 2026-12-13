@@ -39,7 +39,6 @@ pub const APPS: &[Entry] = &[
     ("Calculator", Command::Run("gcalc"), Icon::Calculator),
     ("Task Manager", Command::Run("gmon"), Icon::Monitor),
     ("Settings", Command::Run("gsettings"), Icon::Gear),
-    ("Widgets Demo", Command::Run("gdemo"), Icon::Widgets),
 ];
 
 const SESSION: &[Entry] = &[

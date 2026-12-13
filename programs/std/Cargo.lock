@@ -493,13 +493,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gdemo"
-version = "0.1.0"
-dependencies = [
- "gui",
-]
-
-[[package]]
 name = "getrandom"
 version = "0.4.4"
 dependencies = [
@@ -539,14 +532,6 @@ dependencies = [
 [[package]]
 name = "gpt"
 version = "0.1.0"
-
-[[package]]
-name = "gpubench"
-version = "0.1.0"
-dependencies = [
- "gfxabi",
- "gui",
-]
 
 [[package]]
 name = "grep"

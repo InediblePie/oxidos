@@ -178,9 +178,6 @@ const IRQ_CAUSES: u32 = 1 << 2 | 1 << 4 | 1 << 6 | 1 << 7;
 /// A transmit queue that has not moved for this long is stuck.
 const STALL_MS: u64 = 5000;
 
-/// MAC registers that `/dev/netctl` may write: none of them can point the card's DMA anywhere.
-const WRITABLE: [u32; 9] = [CTRL, CTRL_EXT, FEXTNVM, FEXTNVM4, FEXTNVM6, PHY_CTRL, TIPG, FEXTNVM11, KMRNCTRLSTA];
-
 /// Which generation a device id belongs to; later ones need more care.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -877,64 +874,6 @@ impl Nic for E1000e {
             self.stall = (head, now_ms);
         }
         now_ms - self.stall.1 > STALL_MS
-    }
-
-    fn debug(&mut self, words: &[&str]) -> Result<(alloc::string::String, bool), &'static str> {
-        let number = |w: &str| match w.strip_prefix("0x") {
-            Some(hex) => u32::from_str_radix(hex, 16),
-            None => w.parse(),
-        };
-        let n = |w: &str| number(w).map_err(|_| "not a number");
-        match *words {
-            ["phy", page, reg, ref rest @ ..] if rest.len() <= 1 => {
-                let (page, reg) = (n(page)?, n(reg)?);
-                // Pages 1 to 767 and 800 are reached in other ways.
-                if !(page == 0 || (768..2048).contains(&page) && page != 800) || reg > 31 {
-                    return Err("page 0 or 768 and up (not 800), register 0 to 31");
-                }
-                let write = match rest.first() {
-                    Some(&v) => Some(u16::try_from(n(v)?).map_err(|_| "a PHY register has 16 bits")?),
-                    None => None,
-                };
-                if !self.acquire_phy() {
-                    return Err("the PHY semaphore is busy");
-                }
-                let before = self.phy_reg(page as u16, reg, None);
-                if write.is_some() {
-                    self.phy_reg(page as u16, reg, write);
-                }
-                let after = self.phy_reg(page as u16, reg, None);
-                self.release_phy();
-                Ok((alloc::format!("phy {page} {reg}: {before:x?} -> {after:x?}"), write.is_some()))
-            }
-            ["mac", reg, ref rest @ ..] if rest.len() <= 1 => {
-                let reg = n(reg)?;
-                if reg as u64 >= BAR_LEN || reg % 4 != 0 {
-                    return Err("no such register");
-                }
-                let before = self.rd(reg);
-                if let Some(&v) = rest.first() {
-                    if !WRITABLE.contains(&reg) {
-                        return Err("that register may not be written");
-                    }
-                    self.wr(reg, n(v)?);
-                    self.flush_writes();
-                }
-                Ok((alloc::format!("mac {reg:#x}: {before:#x} -> {:#x}", self.rd(reg)), !rest.is_empty()))
-            }
-            ["renegotiate"] => {
-                if !self.acquire_phy() {
-                    return Err("the PHY semaphore is busy");
-                }
-                let bmcr = self.phy_reg(0, PHY_BMCR, None);
-                if let Some(v) = bmcr {
-                    self.phy_reg(0, PHY_BMCR, Some(v | BMCR_ANENABLE | BMCR_ANRESTART));
-                }
-                self.release_phy();
-                Ok((alloc::format!("renegotiating (bmcr was {bmcr:x?})"), true))
-            }
-            _ => Err("unknown command"),
-        }
     }
 
     fn link(&self) -> Option<LinkState> {

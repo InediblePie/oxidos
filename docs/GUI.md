@@ -38,11 +38,7 @@ A session started from an SSH login ends when that login does.
 | `gmon [performance]` | task manager: processes (end, kill), and graphs for processor, memory, graphics, disk and network |
 | `gsettings [PAGE]` | appearance, date and time, units, display, mouse, network and Wi-Fi, services, about |
 | `gterm [-e PROGRAM...]` | terminal (colours, alternate screen, scrollback with the wheel) |
-| `gdemo` | the toolkit's widgets and an animation |
 | `guictl` | drive a running GUI: `guictl screenshot /tmp/a.png`, `guictl move 100 200 click`, `guictl type "ls\n"`, `guictl quit` |
-
-`gpubench [present]` (not part of the GUI) checks the graphics layer against a CPU model and
-times it.
 
 ## Settings
 They are kept in `/etc/gui.conf` (only root can change them) and apply at once: accent colour,

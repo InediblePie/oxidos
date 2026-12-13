@@ -42,13 +42,11 @@ image has to be flashed. So:
   requests. With no link after 20 s, no answer 30 s after something started sending, or a stuck
   transmit queue later on, the card is reset into the 100 Mbit/s setup, and `/sys/net` keeps the
   registers it had when it was given up. `nogigabit` skips the trial.
-- **`/dev/netctl`** (root) tries things on a running machine: `gigabit`, `safe`, `renegotiate`,
-  `phy PAGE REG [VALUE]`, `mac OFFSET [VALUE]`; reading it shows the log. Anything it changes is on
-  the same trial. It can write only MAC registers that cannot direct the card's DMA. It is a tool
-  for this problem and should go once gigabit works.
+- **`/dev/netctl`** was a root-only device for trying setups and registers on a running machine
+  while this problem was being solved. It was removed on 2026-12-12.
 
-Plugging the cable in after boot gets 100 Mbit/s (the trial has given up by then);
-`echo gigabit > /dev/netctl` tries again.
+Plugging the cable in after boot gets 100 Mbit/s (the trial has given up by then); rebooting with
+the cable in tries gigabit again.
 
 ## Interrupts (added 2026-12-12)
 On the laptop, receiving ran at 2-3 MB/s while sending did 38 MB/s: the peer filled the 32 KiB
