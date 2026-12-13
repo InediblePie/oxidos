@@ -45,8 +45,11 @@ image has to be flashed. So:
 - **`/dev/netctl`** was a root-only device for trying setups and registers on a running machine
   while this problem was being solved. It was removed on 2026-12-12.
 
-Plugging the cable in after boot gets 100 Mbit/s (the trial has given up by then); rebooting with
-the cable in tries gigabit again.
+A cable plugged in later starts the trial again (`linkguard::Replug`, 2026-12-12): at that moment
+the card is in the 100 Mbit/s setup, either because there was no cable to try gigabit on at boot
+or because the last one failed it. A link that returns within 5 s is a renegotiation, and one that
+returns within 20 s of our own reset is that reset; neither counts, so a setup that fails cannot
+start itself again.
 
 ## Interrupts (added 2026-12-12)
 On the laptop, receiving ran at 2-3 MB/s while sending did 38 MB/s: the peer filled the 32 KiB

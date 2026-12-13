@@ -131,6 +131,42 @@ impl Guard {
     }
 }
 
+/// How long a link must have been gone for its return to count as a cable being plugged in:
+/// longer than a renegotiation takes.
+pub const UNPLUGGED: u64 = 5_000;
+
+/// Notices a cable being plugged in, so that a setup that was given up (or never had a cable to
+/// be tried on) can be tried again. Resetting the card drops the link too, and that return must
+/// not count, or every fallback would start the next trial: after a reset the link has
+/// [`Timing::link`] to come back by itself.
+#[derive(Clone, Copy, Debug)]
+pub struct Replug {
+    /// Without a link since when, and how long that has to last to count.
+    down: Option<(u64, u64)>,
+}
+
+impl Replug {
+    /// The card has just been set up (or reset) and has no link yet.
+    pub fn new(now: u64) -> Replug {
+        Replug { down: Some((now, TIMING.link)) }
+    }
+
+    /// Feed it what the link does: true when a cable has just been plugged in.
+    pub fn poll(&mut self, now: u64, link: bool) -> bool {
+        match (link, self.down) {
+            (true, Some((since, needed))) => {
+                self.down = None;
+                now - since >= needed
+            }
+            (false, None) => {
+                self.down = Some((now, UNPLUGGED));
+                false
+            }
+            _ => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +229,33 @@ mod tests {
         assert_eq!(run(|_, _| Input::default()), (Action::GiveUp(Reason::NoLink), 20_000));
         let (action, _) = run(|now, _| Input { link: now % 2000 < 1500, sent: now / 100, gateway: true, ..Input::default() });
         assert_eq!(action, Action::GiveUp(Reason::Unstable));
+    }
+
+    #[test]
+    fn plugging_a_cable_in_counts() {
+        // Booted without one, plugged in a minute later.
+        let mut r = Replug::new(0);
+        assert!(!r.poll(30_000, false));
+        assert!(r.poll(60_000, true));
+        assert!(!r.poll(61_000, true));
+        // Pulled out and put back.
+        assert!(!r.poll(70_000, false));
+        assert!(!r.poll(74_000, false));
+        assert!(r.poll(76_000, true));
+    }
+
+    #[test]
+    fn a_renegotiation_or_our_own_reset_does_not_count() {
+        // The link of a card with its cable in, after boot.
+        let mut r = Replug::new(0);
+        assert!(!r.poll(4_000, true));
+        // A short drop.
+        assert!(!r.poll(10_000, false));
+        assert!(!r.poll(13_000, true));
+        // A reset, whose link takes a while to return.
+        r = Replug::new(20_000);
+        assert!(!r.poll(20_100, false));
+        assert!(!r.poll(32_000, true));
     }
 
     #[test]

@@ -864,6 +864,10 @@ impl Nic for E1000e {
         self.gigabit && self.is_pch()
     }
 
+    fn can_retry_gigabit(&self) -> bool {
+        !self.gigabit && self.is_pch() && !crate::boot::has_flag("nogigabit")
+    }
+
     fn stalled(&mut self, now_ms: u64) -> bool {
         if !self.on_trial() || self.link().is_none_or(|l| l.mbps != 1000) {
             self.stall = (0, 0);

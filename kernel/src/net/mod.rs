@@ -26,7 +26,7 @@ use abi::Errno;
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use linkguard::{Action, Guard, Timing};
+use linkguard::{Action, Guard, Replug, Timing};
 use phy::{Counters, Phy};
 use smoltcp::iface::{Config, Interface, SocketSet};
 use smoltcp::time::Instant;
@@ -59,6 +59,8 @@ pub trait Nic: Send {
     fn restart(&mut self, gigabit: bool) -> Result<(), &'static str>;
     /// Whether the current setup is one that has to prove itself.
     fn on_trial(&self) -> bool;
+    /// Whether the card runs the proven setup and has a gigabit one that could be tried.
+    fn can_retry_gigabit(&self) -> bool;
     /// Whether a transmit queue under trial has stopped moving.
     fn stalled(&mut self, now_ms: u64) -> bool;
     /// Signal received frames and link changes by message-signalled interrupt to `vector` on
@@ -111,6 +113,8 @@ pub struct Stack {
     /// A link setup on trial, and whether an address has been configured since it began.
     guard: Option<Guard>,
     leased: bool,
+    /// Watches for a cable being plugged in, to try gigabit again.
+    replug: Replug,
 }
 
 /// The controller's interrupt.
@@ -208,6 +212,7 @@ pub fn init(devs: &[pci::Device]) {
         primed_ms: 0,
         guard: None,
         leased: false,
+        replug: Replug::new(crate::time::uptime_ms()),
     };
     stack.apply(None);
     if stack.phy.nic.as_ref().is_some_and(|n| n.on_trial()) {
@@ -348,12 +353,20 @@ impl Stack {
         self.set_up_again(false);
     }
 
+    /// Set the card up for gigabit again, on trial.
+    fn try_gigabit_setup(&mut self, timing: Timing) {
+        note("trying the gigabit setup".into());
+        self.set_up_again(true);
+        self.start_guard(timing);
+    }
+
     fn set_up_again(&mut self, gigabit: bool) {
         let Some(nic) = self.phy.nic.as_mut() else { return };
         if let Err(why) = nic.restart(gigabit).or_else(|_| nic.restart(gigabit)) {
             note(alloc::format!("restarting the controller failed: {why}"));
         }
         // Whatever comes up now is a new link.
+        self.replug = Replug::new(crate::time::uptime_ms());
         self.cable = None;
         if !self.phy.air {
             self.link = None;
@@ -361,7 +374,13 @@ impl Stack {
     }
 
     fn watch_link(&mut self) {
-        let cable = self.phy.nic.as_mut().and_then(|n| n.link());
+        let mut cable = self.phy.nic.as_mut().and_then(|n| n.link());
+        // A cable plugged in after gigabit was given up, or was never there to try it on.
+        if self.replug.poll(crate::time::uptime_ms(), cable.is_some()) && self.phy.nic.as_ref().is_some_and(|n| n.can_retry_gigabit()) {
+            note("cable plugged in".into());
+            self.try_gigabit_setup(linkguard::TIMING);
+            cable = None;
+        }
         if cable != self.cable {
             if let Some(nic) = self.phy.nic.as_mut().filter(|_| cable.is_some()) {
                 nic.link_up();
@@ -454,9 +473,7 @@ pub fn configure(c: abi::NetConfig) -> Result<(), Errno> {
 pub fn try_gigabit(timing: Timing) -> Result<(), Errno> {
     let mut guard = STACK.lock();
     let stack = guard.as_mut().ok_or(Errno::NetUnreach)?;
-    note("trying the gigabit setup".into());
-    stack.set_up_again(true);
-    stack.start_guard(timing);
+    stack.try_gigabit_setup(timing);
     Ok(())
 }
 
