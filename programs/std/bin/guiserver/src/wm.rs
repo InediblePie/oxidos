@@ -30,6 +30,8 @@ pub struct Frame {
     pub content: Rect,
     pub resizable: bool,
     pub minimized: bool,
+    /// Its picture in the title bar and the panel.
+    pub icon: gui::Icon,
     /// The content rectangle to go back to while maximized.
     pub restore: Option<Rect>,
 }
@@ -145,6 +147,23 @@ impl Stack {
     }
 }
 
+/// Where a window dragged to the edge of the screen goes: halves at the sides, all of it at
+/// the top. The answer is for its content.
+pub fn snap(area: Rect, x: i32, y: i32) -> Option<Rect> {
+    // How near counts: a touchpad rarely reaches the very last pixel.
+    const NEAR: i32 = 8;
+    let full = Rect::new(area.x, area.y + TITLE, area.w, area.h - TITLE);
+    if y < area.y + NEAR / 2 {
+        Some(full)
+    } else if x < area.x + NEAR {
+        Some(Rect::new(full.x, full.y, full.w / 2, full.h))
+    } else if x >= area.right() - NEAR {
+        Some(Rect::new(full.x + full.w / 2, full.y, full.w - full.w / 2, full.h))
+    } else {
+        None
+    }
+}
+
 /// Keep enough of a window's title bar on the screen to get hold of it again.
 pub fn keep_reachable(content: Rect, area: Rect) -> Rect {
     let x = content.x.clamp(area.x - content.w + 100, area.right() - 100);
@@ -157,7 +176,7 @@ mod tests {
     use super::*;
 
     fn frame(id: u32, x: i32, y: i32) -> Frame {
-        Frame { id, content: Rect::new(x, y, 300, 200), resizable: true, minimized: false, restore: None }
+        Frame { id, content: Rect::new(x, y, 300, 200), resizable: true, minimized: false, icon: gui::Icon::Program, restore: None }
     }
 
     #[test]
@@ -177,6 +196,15 @@ mod tests {
         assert_eq!(s.at(250, 200), Some((1, Hit::Content)));
         s.get_mut(1).unwrap().minimized = true;
         assert_eq!(s.focused(), Some(2));
+    }
+
+    #[test]
+    fn edges_snap() {
+        let area = Rect::new(0, 0, 800, 600);
+        assert_eq!(snap(area, 400, 300), None);
+        assert_eq!(snap(area, 0, 300), Some(Rect::new(0, TITLE, 400, 600 - TITLE)));
+        assert_eq!(snap(area, 799, 300), Some(Rect::new(400, TITLE, 400, 600 - TITLE)));
+        assert_eq!(snap(area, 300, 0), Some(Rect::new(0, TITLE, 800, 600 - TITLE)));
     }
 
     #[test]

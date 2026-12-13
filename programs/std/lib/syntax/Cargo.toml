@@ -1,0 +1,7 @@
+[package]
+name = "syntax"
+description = "Per-line syntax highlighting, shared by the editors"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

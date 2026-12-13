@@ -24,19 +24,25 @@
 //! Drawing, fonts, widgets and the wire format work on any host, so they are tested there.
 
 pub mod canvas;
+pub mod chooser;
 pub mod client;
 #[cfg(target_os = "rustos")]
 pub mod device;
+pub mod editor;
 pub mod font;
+pub mod icons;
 pub mod keys;
+pub mod prefs;
 pub mod proto;
 mod raster;
+pub mod textbuf;
 pub mod theme;
 pub mod ui;
 
 pub use canvas::{Canvas, rgb, rgba};
-pub use client::{App, Waker, Window, run};
+pub use client::{App, Waker, Window, launch, run};
 pub use font::{Face, Fonts};
 pub use gfxabi::Rect;
-pub use keys::Key;
-pub use ui::{Input, Ui};
+pub use icons::Icon;
+pub use keys::{Key, Mods};
+pub use ui::{Item, ListEvent, Look, Menu, MenuEvent, Row, Scroll, Ui};

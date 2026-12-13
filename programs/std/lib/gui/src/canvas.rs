@@ -62,6 +62,12 @@ impl<'a> Canvas<'a> {
         self.clip
     }
 
+    /// Set the clip itself; [`Canvas::clipped`] is the way unless the drawing needs more than
+    /// the canvas.
+    pub(crate) fn set_clip(&mut self, clip: Rect) {
+        self.clip = clip.intersect(&self.bounds());
+    }
+
     /// Draw inside `rect` only (and inside the current clip) while `f` runs.
     pub fn clipped(&mut self, rect: Rect, f: impl FnOnce(&mut Canvas)) {
         let old = self.clip;
@@ -256,6 +262,45 @@ impl<'a> Canvas<'a> {
                 if c != 0 {
                     *p = over(*p, fade(color, u32::from(c)));
                 }
+            }
+        }
+    }
+
+    /// Draw a `w` x `h` image (`0xAARRGGBB`) stretched over `to`. Shrinking averages the
+    /// pixels that fall on one; enlarging keeps them square-edged.
+    pub fn image(&mut self, to: Rect, src: &[u32], w: usize, h: usize) {
+        let area = to.intersect(&self.clip);
+        if area.is_empty() || w == 0 || h == 0 || src.len() < w * h {
+            return;
+        }
+        // The source pixels behind destination column or row `i` of `len`.
+        let span = |i: i32, len: i32, side: usize| {
+            let from = (i as usize * side / len as usize).min(side - 1);
+            let to = (((i + 1) as usize * side).div_ceil(len as usize)).clamp(from + 1, side);
+            // Enough samples for a smooth picture, however far it shrinks.
+            (from, to, ((to - from) / 4).max(1))
+        };
+        for y in area.y..area.bottom() {
+            let (y0, y1, ys) = span(y - to.y, to.h, h);
+            for x in area.x..area.right() {
+                let (x0, x1, xs) = span(x - to.x, to.w, w);
+                let color = if x1 - x0 == 1 && y1 - y0 == 1 {
+                    src[y0 * w + x0]
+                } else {
+                    let (mut sum, mut n) = ([0u32; 4], 0u32);
+                    for sy in (y0..y1).step_by(ys) {
+                        for sx in (x0..x1).step_by(xs) {
+                            let p = src[sy * w + sx];
+                            for (c, total) in sum.iter_mut().enumerate() {
+                                *total += p >> (8 * c) & 0xFF;
+                            }
+                            n += 1;
+                        }
+                    }
+                    (0..4).fold(0, |out, c| out | (sum[c] / n) << (8 * c))
+                };
+                let p = &mut self.row(y, x, 1)[0];
+                *p = over(*p, color);
             }
         }
     }

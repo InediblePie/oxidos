@@ -283,6 +283,25 @@ impl Backend for Intel {
         }
     }
 
+    fn stats(&self, out: &mut String) {
+        let _ = writeln!(out, "busy_ns {}\nbatches {}\npresents {}\nvblanks {}", self.blitter.busy_ns(), self.blitter.batches(), self.presents, self.display.frames());
+        if let Some(_awake) = regs::Forcewake::get(Regs::map(self.mmio)) {
+            let (now, asked, low, high) = self.blitter.clocks();
+            let _ = writeln!(out, "freq_mhz {now}\nrequest_mhz {asked}\nmin_mhz {low}\nmax_mhz {high}");
+        }
+        let backlight = self.display.backlight();
+        if backlight > 0 {
+            let _ = writeln!(out, "backlight {backlight}");
+        }
+    }
+
+    fn backlight(&mut self, percent: u32) -> u32 {
+        if percent != 0 {
+            self.display.set_backlight(percent);
+        }
+        self.display.backlight()
+    }
+
     fn report(&self, out: &mut String) {
         let _ = writeln!(out, "intel-gen9: {} frames presented, {} batches, {} surfaces mapped", self.presents, self.blitter.batches(), self.attached.len());
         if !self.blitter.hang.is_empty() {

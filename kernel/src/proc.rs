@@ -53,6 +53,8 @@ pub struct Process {
     pub vmas: crate::sync::Mutex<crate::umem::Vmas>,
     /// Resident pages (frames in the page tables, not counting the shared zero page).
     pub rss: AtomicU64,
+    /// Processor time its threads have used (`/sys/procstat`), in nanoseconds.
+    pub cpu_ns: AtomicU64,
     /// Cap on the total size of `vmas` in bytes (`u64::MAX` = none); inherited by children.
     pub mem_limit: AtomicU64,
     /// What the running program was started with (`START_INFO`), and the absolute path of its
@@ -84,6 +86,12 @@ pub fn on_switch(next: &Arc<Task>) {
     }
     // FS base is only ever user-chosen (canonical, below USER_END), so this cannot fault.
     x86_64::registers::model_specific::FsBase::write(x86_64::VirtAddr::new(next.fs_base()));
+}
+
+impl Process {
+    pub fn thread_count(&self) -> usize {
+        self.threads.lock().len()
+    }
 }
 
 pub fn processes() -> Vec<Arc<Process>> {
@@ -528,6 +536,7 @@ pub fn spawn_as<I: ImageSource + ?Sized>(image: &I, spec: SpawnSpec, pgid: Optio
         exiting: AtomicBool::new(false),
         vmas: crate::sync::Mutex::new(vmas),
         rss: AtomicU64::new(0),
+        cpu_ns: AtomicU64::new(0),
         // Inherited here, not after `make_ready`: the child may run at once on another CPU.
         mem_limit: AtomicU64::new(parent.as_ref().map_or(abi::MEM_UNLIMITED, |p| p.mem_limit.load(Ordering::Relaxed))),
         start: Mutex::new(info),
@@ -609,6 +618,7 @@ pub fn fork(parent: &Arc<Process>, regs: &crate::syscall::SyscallFrame) -> Resul
         exiting: AtomicBool::new(false),
         vmas: crate::sync::Mutex::new(vmas),
         rss: AtomicU64::new(rss),
+        cpu_ns: AtomicU64::new(0),
         mem_limit: AtomicU64::new(parent.mem_limit.load(Ordering::Relaxed)),
         start: Mutex::new(*parent.start.lock()),
         exe: Mutex::new(parent.exe.lock().clone()),

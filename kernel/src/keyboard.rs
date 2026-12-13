@@ -80,6 +80,17 @@ fn extended_key(code: u8) -> &'static [u8] {
     }
 }
 
+/// A navigation key's sequence, with Shift and Ctrl as xterm sends them: `ESC [ 1 ; m A` for
+/// an arrow, `ESC [ 3 ; m ~` for the others, `m` being 1 plus 1 for Shift and 4 for Ctrl.
+fn push_navigation(sequence: &[u8], modifiers: u8) {
+    let push_all = |bytes: &[u8]| bytes.iter().for_each(|&b| push(b));
+    match sequence {
+        [0x1b, b'[', last] if modifiers > 1 => push_all(&[0x1b, b'[', b'1', b';', b'0' + modifiers, *last]),
+        [0x1b, b'[', number, b'~'] if modifiers > 1 => push_all(&[0x1b, b'[', *number, b';', b'0' + modifiers, b'~']),
+        _ => push_all(sequence),
+    }
+}
+
 /// The keypad without the 0xE0 prefix (scancodes 0x47..=0x53): digits and operators.
 const KEYPAD: [u8; 13] = *b"789-456+1230.";
 
@@ -116,9 +127,9 @@ pub fn scancode(code: u8) {
             CAPS.fetch_xor(true, Ordering::Relaxed);
         }
         _ if extended => {
-            for &b in extended_key(key) {
-                push(b);
-            }
+            let sequence = extended_key(key);
+            let modifiers = 1 + u8::from(SHIFT.load(Ordering::Relaxed)) + 4 * u8::from(CTRL.load(Ordering::Relaxed));
+            push_navigation(sequence, modifiers);
         }
         0x47..=0x53 => push(KEYPAD[(key - 0x47) as usize]),
         c if c < 58 => {

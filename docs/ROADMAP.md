@@ -305,8 +305,16 @@ is not secure. Order matters: each step needs the one before.
 - [x] GUI toolkit, display server (`startgui`), terminal, widget demo, system monitor
 - [ ] GPU and vblank interrupts instead of polling
 - [ ] A session for a normal user (who may take the screen)
-- [ ] Clipboard, keyboard layouts, touchpad gestures and scrolling
-- [ ] Mode setting, external displays, backlight
+- [ ] Keyboard layouts, touchpad gestures and scrolling
+- [ ] Mode setting, external displays
+
+## M22 - Desktop (ADR 0025)
+- [x] Files, text editor, image viewer, calculator, settings; task manager with processor, memory, graphics, disk and network views
+- [x] Start menu with power options, desktop icons, calendar, window snapping, screenshots, clipboard, units and time zone
+- [x] Kernel statistics (`/sys/cpustat`, `gpustat`, `iostat`, `procstat`), backlight control
+- [ ] Confirm sensors, graphics figures and backlight on the Latitude 7490
+- [ ] Battery indicator (needs an ACPI AML interpreter)
+- [ ] Web browser (its own project)
 
 ## Standing tasks
 - [ ] Keep `docs/DESIGN.md` and `docs/ABI.md` in sync with code

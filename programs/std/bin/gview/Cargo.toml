@@ -1,0 +1,12 @@
+[package]
+name = "gview"
+description = "The graphical image viewer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gui.workspace = true
+picture.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("rustos"))'] }

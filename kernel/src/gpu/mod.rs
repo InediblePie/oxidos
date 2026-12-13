@@ -99,6 +99,13 @@ pub trait Backend: Send {
     fn capture(&mut self, dst: &Surface) -> core::result::Result<(), Error>;
     /// Lines for `/sys/gpu`.
     fn report(&self, out: &mut String);
+    /// `key value` lines for `/sys/gpustat`.
+    fn stats(&self, _out: &mut String) {}
+    /// Set the panel's backlight (5 to 100 percent; 0 only asks). The answer is what it is,
+    /// 0 if it cannot be controlled.
+    fn backlight(&mut self, _percent: u32) -> u32 {
+        0
+    }
 }
 
 struct Owned {
@@ -364,6 +371,7 @@ impl Gpu {
                 }
                 self.backend.cursor_move(x, y, visible);
             }
+            Request::Backlight { percent } => return Ok(self.backend.backlight(percent).to_le_bytes().to_vec()),
             Request::Capture { id } => {
                 let s = self.full_screen(id)?;
                 if let Err(e) = self.backend.capture(&s) {
@@ -452,6 +460,27 @@ impl FileOps for BufFile {
     fn stat(&self) -> Result<Stat> {
         Ok(char_stat())
     }
+}
+
+/// `/sys/gpustat`: the numbers a monitor shows. Times and counts only grow.
+pub fn stat_report() -> String {
+    let mut out = String::new();
+    if let Some(d) = DISPLAY_DEVICES.lock().first() {
+        let _ = writeln!(out, "pci {:04x}:{:04x}", d.vendor, d.device);
+    }
+    if let Some(s) = screen() {
+        let _ = writeln!(out, "screen {}x{}", s.width, s.height);
+    }
+    let mut slot = GPU.lock();
+    let Some(g) = slot.as_mut() else {
+        out.push_str("backend none\n");
+        return out;
+    };
+    let bytes: u64 = g.surfaces.values().map(|o| o.surface.size()).sum();
+    let _ = writeln!(out, "backend {}\ncaps {}", g.backend.name(), g.backend.caps());
+    let _ = writeln!(out, "surfaces {}\nsurface_kib {}", g.surfaces.len(), bytes / 1024);
+    g.backend.stats(&mut out);
+    out
 }
 
 /// `/sys/gpu`: the backend in use and what the hardware says.

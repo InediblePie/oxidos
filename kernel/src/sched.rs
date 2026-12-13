@@ -157,6 +157,11 @@ pub struct CpuSched {
     current: IrqLock<Option<Arc<Task>>>,
     /// Runs when the queue is empty; never queued, never blocks.
     idle: spin::Once<Arc<Task>>,
+    /// Monotonic time up to which this CPU's time has been accounted (0 = not yet).
+    stamp: AtomicU64,
+    /// Time spent running a task, and in the idle task (`/sys/cpustat`).
+    busy_ns: AtomicU64,
+    idle_ns: AtomicU64,
 }
 
 impl CpuSched {
@@ -169,6 +174,9 @@ impl CpuSched {
             prev: AtomicPtr::new(core::ptr::null_mut()),
             current: IrqLock::new(None),
             idle: spin::Once::new(),
+            stamp: AtomicU64::new(0),
+            busy_ns: AtomicU64::new(0),
+            idle_ns: AtomicU64::new(0),
         }
     }
 
@@ -183,6 +191,30 @@ impl CpuSched {
     /// Runnable tasks including the one running.
     fn load(&self) -> usize {
         self.queued.load(Ordering::Relaxed) + self.busy.load(Ordering::Relaxed) as usize
+    }
+
+    /// (busy, idle) nanoseconds since the scheduler started on this CPU.
+    pub fn times(&self) -> (u64, u64) {
+        (self.busy_ns.load(Ordering::Relaxed), self.idle_ns.load(Ordering::Relaxed))
+    }
+
+    /// Charge the time since the last call to `cur`, the task that has been running. Every tick
+    /// comes through `schedule`, so a task that keeps its CPU is charged 100 times a second.
+    fn account(&self, cur: &Arc<Task>) {
+        let now = crate::time::monotonic_ns();
+        let then = self.stamp.swap(now, Ordering::Relaxed);
+        if then == 0 {
+            return;
+        }
+        let spent = now.saturating_sub(then);
+        if Arc::ptr_eq(cur, self.idle()) {
+            self.idle_ns.fetch_add(spent, Ordering::Relaxed);
+        } else {
+            self.busy_ns.fetch_add(spent, Ordering::Relaxed);
+            if let Some(p) = cur.process.lock().as_ref() {
+                p.cpu_ns.fetch_add(spent, Ordering::Relaxed);
+            }
+        }
     }
 
     /// Ask this CPU to reschedule at its next interrupt exit.
@@ -467,6 +499,7 @@ pub fn schedule() {
     let cs = &cpu.sched;
     let cur = cs.current();
     let idle = cs.idle();
+    cs.account(&cur);
 
     let mut next = {
         let mut rq = cs.rq.lock();
@@ -569,10 +602,13 @@ pub fn cancel_sleep(t: &Arc<Task>) {
     SLEEPERS.lock().retain(|(_, x)| !Arc::ptr_eq(x, t));
 }
 
+/// Sleeps this short end on time (by spinning at the end); longer ones end on a tick.
+const PRECISE_NS: u64 = 5_000_000;
+
 /// Sleep for at least `ns` nanoseconds. Whole ticks are slept in the scheduler (waking a tick
-/// early); the last ~2 ticks are covered by yielding until the monotonic clock reaches the
-/// deadline, which gives TSC precision at the price of some CPU time while nothing else runs.
-/// (A per-CPU one-shot timer would remove the spin; see docs/BACKLOG.md.)
+/// early). A short sleep then yields until the monotonic clock reaches the deadline, which gives
+/// TSC precision at the price of processor time; a long one blocks to the next tick and may be up
+/// to one tick late. (A per-CPU one-shot timer would give both; see docs/BACKLOG.md.)
 pub fn sleep_ns(ns: u64) {
     const TICK_NS: u64 = 1_000_000_000 / crate::time::TICK_HZ;
     let deadline = crate::time::monotonic_ns().saturating_add(ns);
@@ -585,9 +621,14 @@ pub fn sleep_ns(ns: u64) {
         let left = deadline - now;
         if left > 2 * TICK_NS {
             sleep_ticks(left / TICK_NS - 1);
-        } else {
+        } else if ns <= PRECISE_NS || left < TICK_NS / 10 {
             yield_now();
             core::hint::spin_loop();
+        } else {
+            // The end of a long sleep: waking at a tick (late by up to one) is better than
+            // keeping a processor busy, which a program that sleeps in a loop would do for
+            // much of its time.
+            sleep_ticks(1);
         }
     }
 }

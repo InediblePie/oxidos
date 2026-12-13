@@ -10,16 +10,20 @@ mod damage;
 mod keys;
 mod look;
 mod pointer;
+#[cfg(any(target_os = "rustos", test))]
+mod shell;
 #[cfg(target_os = "rustos")]
 mod server;
 mod wm;
 
 const USAGE: &str = "usage: startgui [PROGRAM...]
-Take over the screen and run a graphical session: the programs named, or else
-a terminal, a widget demo and a system monitor.
+Take over the screen and run a graphical session: a desktop, and the programs
+named, if any.
 
   Alt+Enter     new terminal          Alt+Tab       next window
   Alt+Q         close window          Alt+M         maximize window
+  Ctrl+Alt+T    new terminal          Ctrl+Alt+F    files
+  Ctrl+Alt+S    screenshot
   Ctrl+Alt+Q    end the session       Ctrl+Alt+Esc  give up (kills the server)
 ";
 

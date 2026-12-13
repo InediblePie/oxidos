@@ -55,7 +55,7 @@ source above. None of their code is linked into an OS image.
 
 crate | version | license (Cargo.toml) | license files in vendor/<crate>-<version>/ | used by
 addr2line | 0.27.1 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
-adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | LICENSE-0BSD, LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
+adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | LICENSE-0BSD, LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland; the Rust standard library (-Zbuild-std)
 aead | 0.6.1 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
 aes | 0.9.4 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools; std userland
 aes-gcm | 0.11.1 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | std userland
@@ -121,7 +121,7 @@ linked_list_allocator | 0.10.6 | Apache-2.0/MIT | LICENSE-APACHE, LICENSE-MIT | 
 lock_api | 0.4.14 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | kernel/no_std userland/host tools
 managed | 0.8.0 | 0BSD | LICENSE-0BSD.txt | kernel/no_std userland/host tools
 memchr | 2.8.3 | Unlicense OR MIT | COPYING, LICENSE-MIT, UNLICENSE | the Rust standard library (-Zbuild-std)
-miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | LICENSE, LICENSE-APACHE.md, LICENSE-MIT.md, LICENSE-ZLIB.md | the Rust standard library (-Zbuild-std)
+miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | LICENSE, LICENSE-APACHE.md, LICENSE-MIT.md, LICENSE-ZLIB.md | kernel/no_std userland/host tools; std userland; the Rust standard library (-Zbuild-std)
 moto-rt | 0.17.4 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)
 num-traits | 0.2.19 | MIT OR Apache-2.0 | LICENSE-APACHE, LICENSE-MIT | std userland
 object | 0.39.1 | Apache-2.0 OR MIT | LICENSE-APACHE, LICENSE-MIT | the Rust standard library (-Zbuild-std)

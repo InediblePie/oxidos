@@ -226,10 +226,12 @@ layout. `stty` shows the modes; `stty rows 50 cols 132` tells the system the siz
 terminal (it cannot find out by itself); `reset` repairs a terminal a program left in raw mode.
 
 ## The graphical session
-`startgui` (`sudo startgui` if you are not root) opens windows: a terminal, a widget
-demonstration and a system monitor. Alt+Enter opens another terminal, Alt+Q closes a window,
-Ctrl+Alt+Q returns to the console, and Ctrl+Alt+Esc forces the way back if the screen stops
-reacting. More in `docs/GUI.md` of the source tree.
+`startgui` (`sudo startgui` if you are not root) opens a desktop: a panel with a Start menu, and
+icons. There are programs for files, text editing, pictures, calculating, settings and a task
+manager. Ctrl+Alt+T opens a terminal, Ctrl+Alt+F the files, Ctrl+Alt+S saves a screenshot,
+Alt+Q closes a window, Ctrl+Alt+Q returns to the console, and Ctrl+Alt+Esc forces the way back
+if the screen stops reacting. Set your time zone in Settings. More in `docs/GUI.md` of the
+source tree.
 
 ## Installing on a disk
 

@@ -10,7 +10,28 @@ pub struct SysFs {
 
 type Gen = fn() -> String;
 
-const FILES: [(&str, Gen); 15] = [
+const FILES: [(&str, Gen); 19] = [
+    ("cpustat", crate::cpuinfo::stat_report),
+    ("gpustat", crate::gpu::stat_report),
+    ("iostat", || {
+        let (rx, tx) = crate::net::byte_counts();
+        let (read, written) = crate::storage::byte_counts();
+        format!("net_rx_bytes {rx}\nnet_tx_bytes {tx}\ndisk_read_bytes {read}\ndisk_write_bytes {written}\n")
+    }),
+    ("procstat", || {
+        let mut s = String::from("PID PPID UID THREADS CPU_NS RSS_KIB VM_KIB STATE NAME\n");
+        for p in crate::proc::processes() {
+            let zombie = p.exit.lock().is_some();
+            let (ppid, uid) = (p.ppid.load(core::sync::atomic::Ordering::Relaxed), p.real.lock().uid);
+            let cpu = p.cpu_ns.load(core::sync::atomic::Ordering::Relaxed);
+            let rss = p.rss.load(core::sync::atomic::Ordering::Relaxed) * 4;
+            let vm = if zombie { 0 } else { p.vmas.lock().bytes() / 1024 };
+            let state = if zombie { "zombie" } else { "running" };
+            let threads = p.thread_count();
+            let _ = writeln!(s, "{} {ppid} {uid} {threads} {cpu} {rss} {vm} {state} {}", p.pid, p.name.lock());
+        }
+        s
+    }),
     ("clock", || crate::time::describe() + &crate::rtc::describe()),
     ("disks", crate::storage::report),
     ("net", crate::net::report),

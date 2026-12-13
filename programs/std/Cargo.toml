@@ -17,6 +17,7 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 gui = { path = "lib/gui" }
 ruit = { path = "lib/ruit" }
 scpproto = { path = "lib/scpproto" }
+syntax = { path = "lib/syntax" }
 ssh = { path = "lib/ssh" }
 tls = { path = "lib/tls" }
 utils = { path = "lib/utils" }
@@ -30,6 +31,7 @@ gfxabi = { path = "../../crates/gfxabi" }
 gpt = { path = "../../crates/gpt" }
 http = { path = "../../crates/http" }
 lineedit = { path = "../../crates/lineedit" }
+picture = { path = "../../crates/picture" }
 rfs = { path = "../../crates/rfs" }
 rld = { path = "../../crates/rld" }
 shlang = { path = "../../crates/shlang" }

@@ -1,0 +1,8 @@
+[package]
+name = "picture"
+version.workspace = true
+edition.workspace = true
+description = "Reading PNG and PPM images and writing PNG (pure logic, host-tested)"
+
+[dependencies]
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }

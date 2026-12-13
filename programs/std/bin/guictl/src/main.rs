@@ -6,7 +6,7 @@ use gfxabi::input::{button, kind};
 use gui::proto::ToServer;
 
 const USAGE: &str = "usage: guictl COMMAND...
-  screenshot FILE     write what the screen shows (PPM)
+  screenshot FILE     write what the screen shows (PNG; PPM if FILE ends in .ppm)
   move X Y            put the pointer there
   click | rclick      press and release a button
   down | up           press or release the left button

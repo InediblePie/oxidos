@@ -75,11 +75,17 @@ fn special(usage: u8) -> &'static [u8] {
 
 /// What pressing `usage` sends with the modifier byte `mods` (empty = nothing).
 fn translate(usage: u8, mods: u8, caps: bool) -> Seq {
+    let shift = mods & (LSHIFT | RSHIFT) != 0;
     let nav = special(usage);
     if !nav.is_empty() {
-        return Seq::from(nav);
+        // Shift and Ctrl as xterm sends them: `ESC [ 1 ; m A`, `ESC [ 3 ; m ~`.
+        let m = b'1' + u8::from(shift) + 4 * u8::from(mods & (LCTRL | RCTRL) != 0);
+        return match *nav {
+            [0x1b, b'[', last] if m > b'1' => Seq::from(&[0x1b, b'[', b'1', b';', m, last]),
+            [0x1b, b'[', number, b'~'] if m > b'1' => Seq::from(&[0x1b, b'[', number, b';', m, b'~']),
+            _ => Seq::from(nav),
+        };
     }
-    let shift = mods & (LSHIFT | RSHIFT) != 0;
     let letter = (0x04..=0x1D).contains(&usage);
     let mut c = ascii(usage, shift ^ (caps && letter));
     if c == 0 {
@@ -190,6 +196,16 @@ mod tests {
         assert_eq!(k.update(&rep(0, &[0x04]), 0), b"a");
         assert_eq!(k.update(&rep(0, &[0x04, 0x05]), 1), b"b");
         assert_eq!(k.update(&rep(0, &[0x04, 0x05]), 2), b"");
+    }
+
+    #[test]
+    fn modified_navigation_keys() {
+        let mut k = Keyboard::new();
+        assert_eq!(k.update(&rep(LSHIFT, &[0x52]), 0), b"\x1b[1;2A");
+        assert_eq!(k.update(&rep(0, &[]), 1), b"");
+        assert_eq!(k.update(&rep(RCTRL, &[0x4F]), 2), b"\x1b[1;5C");
+        assert_eq!(k.update(&rep(0, &[]), 3), b"");
+        assert_eq!(k.update(&rep(LSHIFT | LCTRL, &[0x4C]), 4), b"\x1b[3;6~");
     }
 
     #[test]

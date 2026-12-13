@@ -4,6 +4,7 @@
 //! `smoltcp` has no loopback of its own, so the interface carries `127.0.0.1` next to the wired
 //! address and this layer turns frames the stack addresses to itself back into input.
 
+use core::sync::atomic::{AtomicU64, Ordering};
 use super::Nic;
 use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
 use smoltcp::phy::{Checksum, Device, DeviceCapabilities, Medium, RxToken, TxToken};
@@ -15,6 +16,10 @@ const RX_BUF: usize = 2048;
 const LOOP_FRAMES: usize = 256;
 /// The MAC of a machine without a network controller (locally administered).
 const NO_NIC_MAC: [u8; 6] = [0x02, 0, 0, 0, 0, 0x01];
+
+/// Bytes of frames received from and sent on the wire or air (`/sys/iostat`).
+pub static RX_BYTES: AtomicU64 = AtomicU64::new(0);
+pub static TX_BYTES: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Default)]
 pub struct Counters {
@@ -185,6 +190,7 @@ impl Phy {
             };
             let frame = &mut self.rx[..len];
             self.counters.rx_packets += 1;
+            RX_BYTES.fetch_add(len as u64, Ordering::Relaxed);
             self.counters.rx_for_us += frame.starts_with(&self.mac) as u64;
             self.counters.dhcp_replies += dhcp_reply(frame).is_some() as u64;
             let answered = arp(frame).is_some_and(|(op, _, to)| op == 2 && to == self.address && to != [0; 4]);
@@ -232,7 +238,10 @@ impl Tx<'_> {
         } else {
             let sent = if self.air { Some(crate::wlan::transmit(frame)) } else { self.nic.as_mut().map(|n| n.transmit(frame)) };
             match sent {
-                Some(true) => self.counters.tx_packets += 1,
+                Some(true) => {
+                    TX_BYTES.fetch_add(frame.len() as u64, Ordering::Relaxed);
+                    self.counters.tx_packets += 1;
+                }
                 Some(false) => self.counters.tx_dropped += 1,
                 None => {}
             }

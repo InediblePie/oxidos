@@ -7,11 +7,13 @@ pub struct Pointer {
     x: f32,
     y: f32,
     screen: Rect,
+    /// The user's speed setting as a factor.
+    scale: f32,
 }
 
 impl Pointer {
     pub fn new(screen: Rect) -> Pointer {
-        Pointer { x: screen.w as f32 / 2.0, y: screen.h as f32 / 2.0, screen }
+        Pointer { x: screen.w as f32 / 2.0, y: screen.h as f32 / 2.0, screen, scale: 1.0 }
     }
 
     pub fn at(&self) -> (i32, i32) {
@@ -23,10 +25,15 @@ impl Pointer {
         self.y = y.clamp(0, self.screen.h - 1) as f32;
     }
 
+    /// The speed setting, 1 to 5 (3 is as the device reports).
+    pub fn set_speed(&mut self, speed: u8) {
+        self.scale = [0.5, 0.75, 1.0, 1.4, 1.8][usize::from(speed.clamp(1, 5)) - 1];
+    }
+
     /// Movement as the device reports it: faster movements go further than slow ones.
     pub fn moved(&mut self, dx: i32, dy: i32) {
         let speed = ((dx * dx + dy * dy) as f32).sqrt();
-        let gain = 1.0 + ((speed - 3.0) / 12.0).clamp(0.0, 1.5);
+        let gain = (1.0 + ((speed - 3.0) / 12.0).clamp(0.0, 1.5)) * self.scale;
         self.x = (self.x + dx as f32 * gain).clamp(0.0, (self.screen.w - 1) as f32);
         self.y = (self.y + dy as f32 * gain).clamp(0.0, (self.screen.h - 1) as f32);
     }

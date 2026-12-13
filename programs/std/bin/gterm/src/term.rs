@@ -141,13 +141,13 @@ impl App for Terminal {
                 let (mut ink, mut paper) = colors(cell.style);
                 let at_cursor = self.screen.cursor_visible && self.back == 0 && (x, y) == (cx, cy);
                 if at_cursor && ui.input.focused {
-                    (ink, paper) = (BACKGROUND, theme::ACCENT);
+                    (ink, paper) = (BACKGROUND, theme::accent());
                 }
                 if paper != BACKGROUND {
                     ui.canvas.fill(Rect::new(left, top, cw, ch), paper);
                 }
                 if at_cursor && !ui.input.focused {
-                    ui.canvas.outline(Rect::new(left, top, cw, ch), 0, theme::ACCENT);
+                    ui.canvas.outline(Rect::new(left, top, cw, ch), 0, theme::accent());
                 }
                 if cell.style.underline {
                     ui.canvas.fill(Rect::new(left, top + ch - 2, cw, 1), ink);
@@ -180,7 +180,12 @@ pub fn run(args: Vec<String>) -> io::Result<()> {
         .args(rest)
         .env("TERM", "xterm")
         .env("HOME", &home)
-        .current_dir(if std::path::Path::new(&home).is_dir() { home.as_str() } else { "/" })
+        .env_remove("GTERM_DIR")
+        // Whoever started the terminal may want it somewhere else ("Terminal here").
+        .current_dir({
+            let wanted = std::env::var("GTERM_DIR").unwrap_or_else(|_| home.clone());
+            if std::path::Path::new(&wanted).is_dir() { wanted } else { "/".to_string() }
+        })
         .stdin(Stdio::from(slave.try_clone()?))
         .stdout(Stdio::from(slave.try_clone()?))
         .stderr(Stdio::from(slave))
@@ -210,7 +215,7 @@ pub fn run(args: Vec<String>) -> io::Result<()> {
         title: None,
         done: false,
     };
-    let mut window = Window::new("Terminal", 740, 460);
+    let mut window = Window::new("Terminal", 740, 460).icon(gui::Icon::Terminal);
     window.resizable = true;
     gui::run(window, terminal)
 }

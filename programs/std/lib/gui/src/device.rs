@@ -152,6 +152,13 @@ impl Gpu {
         self.send(&Request::CursorMove { x, y, visible })
     }
 
+    /// Set the panel's backlight to `percent` (0 only asks); the answer is what it is now, or
+    /// 0 if it cannot be changed. This does not need the screen to be ours.
+    pub fn backlight(&mut self, percent: u32) -> io::Result<u32> {
+        let reply = self.ask(&Request::Backlight { percent })?;
+        Ok(u32::from_le_bytes(reply.try_into().map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?))
+    }
+
     /// Copy what the screen shows (without a hardware cursor) into a screen-sized surface.
     pub fn capture(&mut self, surface: u32) -> io::Result<()> {
         self.send(&Request::Capture { id: surface })

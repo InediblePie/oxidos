@@ -40,6 +40,7 @@ pub struct Blitter {
     context_at: u32,
     tail: usize,
     seq: u32,
+    busy_ns: u64,
     /// The hardware has not loaded the context yet.
     fresh: bool,
     /// The registers as they were when a batch did not finish.
@@ -86,11 +87,24 @@ impl Blitter {
         regs.write(MI_MODE, 0x0100_0000); // let the ring run
         regs.write(HWS_PGA, status_at);
         regs.read(HWS_PGA);
-        Ok(Blitter { regs, status, context, ring, status_at, context_at, tail: 0, seq: 0, fresh: true, hang: String::new() })
+        Ok(Blitter { regs, status, context, ring, status_at, context_at, tail: 0, seq: 0, busy_ns: 0, fresh: true, hang: String::new() })
     }
 
     pub fn batches(&self) -> u32 {
         self.seq
+    }
+
+    /// How long batches have taken, all of them together.
+    pub fn busy_ns(&self) -> u64 {
+        self.busy_ns
+    }
+
+    /// (now, asked for, lowest, highest) clock in MHz. Call with the GT awake.
+    pub fn clocks(&self) -> (u32, u32, u32, u32) {
+        let limits = self.regs.read(FREQUENCY_LIMITS);
+        let now = (self.regs.read(FREQUENCY_NOW) >> 23) * 50 / 3;
+        let asked = (self.regs.read(FREQUENCY_REQUEST) >> 23) * 50 / 3;
+        (now, asked, (limits >> 16 & 0xFF) * 50, (limits & 0xFF) * 50)
     }
 
     /// Run `commands` (at most `MAX_BATCH` dwords) and wait until they have finished.
@@ -132,6 +146,7 @@ impl Blitter {
         let start = crate::time::monotonic_ns();
         loop {
             if self.status.read::<u32>(DONE) == self.seq {
+                self.busy_ns += crate::time::monotonic_ns() - start;
                 return Ok(());
             }
             let waited = crate::time::monotonic_ns() - start;

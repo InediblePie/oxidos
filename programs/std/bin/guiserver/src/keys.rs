@@ -7,6 +7,8 @@ pub enum Action {
     NextWindow,
     Close,
     Maximize,
+    Files,
+    Screenshot,
     Quit,
 }
 
@@ -22,7 +24,10 @@ fn shortcut(byte: u8) -> Option<Action> {
         b'\t' => Action::NextWindow,
         b'q' => Action::Close,
         b'm' => Action::Maximize,
-        // Ctrl+Alt+Q.
+        // With Ctrl: T, F, S and Q.
+        0x14 => Action::NewTerminal,
+        0x06 => Action::Files,
+        0x13 => Action::Screenshot,
         0x11 => Action::Quit,
         _ => return None,
     })

@@ -4,6 +4,24 @@ use crate::Ui;
 use crate::proto::{ANYWHERE, ToClient, ToServer};
 use std::time::Duration;
 
+/// Two presses this close in time and place are a double click.
+#[cfg_attr(not(target_os = "rustos"), allow(dead_code))]
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
+/// Run a program without waiting for it, so that it can be closed on its own. Its first window
+/// is placed by the server, not where this program's was.
+pub fn launch(program: &str, args: &[&str]) -> std::io::Result<()> {
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .env_remove("GUI_POSITION")
+        .stdin(std::process::Stdio::null())
+        .spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 /// What a window should be.
 #[derive(Clone, Debug)]
 pub struct Window {
@@ -13,11 +31,18 @@ pub struct Window {
     pub resizable: bool,
     /// Where its content goes; `None` leaves it to the server.
     pub position: Option<(i32, i32)>,
+    /// What stands for it in the panel and its title bar.
+    pub icon: crate::Icon,
 }
 
 impl Window {
     pub fn new(title: &str, width: u32, height: u32) -> Window {
-        Window { title: title.to_string(), width, height, resizable: true, position: None }
+        Window { title: title.to_string(), width, height, resizable: true, position: None, icon: crate::Icon::Program }
+    }
+
+    pub fn icon(mut self, icon: crate::Icon) -> Window {
+        self.icon = icon;
+        self
     }
 
     #[cfg_attr(not(target_os = "rustos"), allow(dead_code))]
@@ -34,7 +59,7 @@ impl Window {
                 (x, y, self.width, self.height)
             }
         };
-        ToServer::Create { width, height, resizable: self.resizable, x, y, title: self.title.clone() }
+        ToServer::Create { width, height, resizable: self.resizable, x, y, icon: self.icon.number(), title: self.title.clone() }
     }
 }
 
@@ -80,6 +105,10 @@ pub trait App {
     }
     /// False ends [`run`].
     fn running(&self) -> bool {
+        true
+    }
+    /// The user asked to close the window: false keeps it (to ask about unsaved work).
+    fn close_requested(&mut self) -> bool {
         true
     }
 }
@@ -142,8 +171,11 @@ mod imp {
                 let again = ui.repaint;
                 input.pressed = false;
                 input.released = false;
+                input.double = false;
+                input.right_pressed = false;
                 input.scroll = 0;
                 input.keys.clear();
+                input.paste = None;
                 self.dirty = true;
                 if !again {
                     break;
@@ -181,6 +213,9 @@ mod imp {
         let mut input = Input::default();
         let mut last_drawn = Instant::now();
         let mut left_over = None;
+        // The press before the last, to tell a double click.
+        let mut last_press: Option<(Instant, i32, i32)> = None;
+        crate::prefs::reload();
         while app.running() {
             // Sleep until something happens or a timed redraw is due.
             let busy = app.animating() && surfaces.as_ref().is_some_and(|s| !s.waiting);
@@ -224,7 +259,16 @@ mod imp {
                             frames.draw(&mut app, &mut input);
                         }
                         (input.x, input.y, input.inside) = (x, y, true);
+                        if button == gfxabi::input::button::RIGHT && down && surfaces.is_some() {
+                            input.right_pressed = true;
+                            frames.draw(&mut app, &mut input);
+                        }
                         if button == gfxabi::input::button::LEFT {
+                            if down {
+                                input.double = last_press.is_some_and(|(t, px, py)| t.elapsed() < DOUBLE_CLICK && (px - x).abs() <= 4 && (py - y).abs() <= 4);
+                                // A third press starts over.
+                                last_press = (!input.double).then(|| (Instant::now(), x, y));
+                            }
                             input.down = down;
                             input.pressed |= down;
                             input.released |= !down;
@@ -250,7 +294,20 @@ mod imp {
                         input.focused = on;
                         redraw = true;
                     }
-                    Event::Server(ToClient::Close) => return Ok(()),
+                    Event::Server(ToClient::Close) => {
+                        if app.close_requested() {
+                            return Ok(());
+                        }
+                        redraw = true;
+                    }
+                    Event::Server(ToClient::Clipboard(text)) => {
+                        input.paste = Some(text);
+                        redraw = true;
+                    }
+                    Event::Server(ToClient::Reload) => {
+                        crate::prefs::reload();
+                        redraw = true;
+                    }
                     Event::Server(ToClient::Done { .. }) => {}
                 }
                 next = rx.try_recv().ok();
@@ -260,12 +317,22 @@ mod imp {
                 left_over = next;
                 redraw = true;
             }
-            let Some(s) = surfaces.as_mut() else { continue };
+            let Some(waiting) = surfaces.as_ref().map(|s| s.waiting) else { continue };
             let due = app.refresh().is_some_and(|r| last_drawn.elapsed() >= r);
-            if redraw || due || (app.animating() && !s.waiting) {
+            if redraw || due || (app.animating() && !waiting) {
                 frames.draw(&mut app, &mut input);
                 last_drawn = Instant::now();
             }
+            if let Some(text) = frames.memory.copy.take() {
+                send(&mut stream, &ToServer::SetClipboard(text).encode())?;
+            }
+            if std::mem::take(&mut frames.memory.want_paste) {
+                send(&mut stream, &ToServer::GetClipboard.encode())?;
+            }
+            if std::mem::take(&mut frames.memory.prefs_changed) {
+                send(&mut stream, &ToServer::PrefsChanged.encode())?;
+            }
+            let Some(s) = surfaces.as_mut() else { continue };
             if frames.dirty && !s.waiting {
                 let buffer = 1 - s.front;
                 let map = &mut s.maps[buffer];

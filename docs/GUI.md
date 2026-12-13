@@ -1,37 +1,58 @@
 # The graphical session
 
 ## Starting and leaving
-`startgui` (as root; `sudo startgui` from a user's shell) takes the screen and starts a terminal,
-a widget demonstration and a system monitor. `startgui PROGRAM...` or `GUI_SESSION="a; b"` start
-other programs instead.
+`startgui` (as root; `sudo startgui` from a user's shell) takes the screen and shows the desktop.
+`startgui PROGRAM...` or `GUI_SESSION="a; b"` also start programs.
 
-Leave with **Start > Exit to console** or **Ctrl+Alt+Q**. If the screen stops reacting,
-**Ctrl+Alt+Esc** makes the kernel take it back.
+Leave with **Start > Log out to console** or **Ctrl+Alt+Q**; **Start** also restarts and shuts
+down (click twice). If the screen stops reacting, **Ctrl+Alt+Esc** makes the kernel take it back.
 
 | Keys | |
 |---|---|
-| Alt+Enter | new terminal |
+| Alt+Enter, Ctrl+Alt+T | new terminal |
+| Ctrl+Alt+F | files |
+| Ctrl+Alt+S | screenshot, saved as PNG in `~/Pictures` |
 | Alt+Tab | next window |
 | Alt+M | maximize, or restore |
 | Alt+Q | close window |
 | Ctrl+Alt+Q | end the session |
 
-With the pointer: drag a title bar to move, the right or bottom edge (or their corner) to resize,
+With the pointer: drag a title bar to move; drop it at the top of the screen to maximize, or at a
+side for half the screen. Drag the right or bottom edge (or their corner) to resize,
 double-click a title bar to maximize. The buttons at the right of a title bar minimize, maximize
-and close. The panel lists the windows; clicking the focused one minimizes it.
+and close.
+
+The panel has the Start menu, the pinned programs, the windows (clicking the focused one
+minimizes it), a graph of processor use, the network state and the clock with a calendar. The
+desktop has icons (double-click) and a menu on the right button.
 
 A session started from an SSH login ends when that login does.
 
 ## Programs
 | | |
 |---|---|
+| `gfiles [DIR]` | files: browse, open, copy, move, rename, delete, properties |
+| `gtext [FILE]` | text editor: undo, find, Rust highlighting |
+| `gview [FILE]` | PNG and PPM pictures; sets the wallpaper |
+| `gcalc` | calculator, with history |
+| `gmon [performance]` | task manager: processes (end, kill), and graphs for processor, memory, graphics, disk and network |
+| `gsettings [PAGE]` | appearance, date and time, units, display, mouse, network and Wi-Fi, services, about |
 | `gterm [-e PROGRAM...]` | terminal (colours, alternate screen, scrollback with the wheel) |
 | `gdemo` | the toolkit's widgets and an animation |
-| `gmon` | memory, processes, graphics backend |
-| `guictl` | drive a running GUI: `guictl screenshot /tmp/a.ppm`, `guictl move 100 200 click`, `guictl type "ls\n"`, `guictl quit` |
+| `guictl` | drive a running GUI: `guictl screenshot /tmp/a.png`, `guictl move 100 200 click`, `guictl type "ls\n"`, `guictl quit` |
 
 `gpubench [present]` (not part of the GUI) checks the graphics layer against a CPU model and
 times it.
+
+## Settings
+They are kept in `/etc/gui.conf` (only root can change them) and apply at once: accent colour,
+wallpaper, time zone (a fixed offset from UTC; no daylight saving), clock form, units and
+pointer speed.
+
+## Task manager figures
+The kernel counts in `/sys/cpustat`, `gpustat`, `iostat` and `procstat`. Processor temperature
+and power need a real Intel processor, and graphics use and clock need the Intel graphics
+driver: in a virtual machine those show as "—".
 
 ## Writing a program
 A package under `programs/std/bin/` that depends on `gui`:
@@ -56,8 +77,10 @@ fn main() -> std::io::Result<()> {
 
 `ui` draws the whole window and is called when something happens. `App` also has `animating`
 (draw every frame), `refresh` (draw periodically), `started`/`woken` (another thread has news) and
-`title`. Widgets: `heading`, `label`, `dim`, `colored`, `mono`, `button`, `checkbox`, `slider`,
-`progress`, `text_field`, `separator`, `space`, `row`, `area`; `ui.canvas` draws anything else
+`title` and `close_requested` (to ask about unsaved work). Widgets: `heading`, `label`, `dim`,
+`colored`, `mono`, `button`, `segmented`, `tabs_at`, `checkbox`, `slider`, `progress`,
+`text_field`, `list_at`, `menu`, `dialog`, `separator`, `space`, `row`, `area`; `gui::editor` is a
+text area, `gui::chooser` picks files, `gui::prefs` has the user's units; `ui.canvas` draws anything else
 (anti-aliased rounded rectangles, gradients, shadows, lines, circles) and `ui.fonts` text.
 
 ## How it fits together
@@ -82,11 +105,15 @@ optionally a cursor) and is selected in `gpu::start`.
 
 Host tests:
 `cargo test -p gfxabi -p igpu`, and in `programs/std`,
-`cargo test --offline -p gui -p guiserver -p gterm -p guictl`.
+`cargo test --offline -p gui -p guiserver -p gterm -p guictl -p gfiles -p gtext -p gview -p gcalc -p gmon -p gsettings`,
+and `cargo test -p picture`.
 
 ## Limits
-- One screen, in the mode the firmware set. No external displays, backlight or suspend.
+- One screen, in the mode the firmware set. No external displays or suspend. Backlight control
+  needs the Intel driver.
 - The session needs root and runs its programs as root.
 - Only fills and copies are accelerated; the driver polls instead of using interrupts.
-- No clipboard, no drag and drop, US keyboard layout; a terminal does not re-wrap on resize.
+- The clipboard holds text only; no drag and drop; US keyboard layout; a terminal does not
+  re-wrap on resize.
 - A touchpad is used as a PS/2 mouse: no gestures and no two-finger scrolling.
+- No battery indicator, no web browser.

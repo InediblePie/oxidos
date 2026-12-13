@@ -6,7 +6,6 @@
 #![cfg_attr(not(target_os = "rustos"), allow(dead_code))]
 
 mod editor;
-mod syntax;
 
 #[cfg(target_os = "rustos")]
 fn main() {

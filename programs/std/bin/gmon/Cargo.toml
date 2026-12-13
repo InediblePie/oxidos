@@ -1,6 +1,6 @@
 [package]
 name = "gmon"
-description = "A window with the system's state"
+description = "The graphical task manager"
 version.workspace = true
 edition.workspace = true
 

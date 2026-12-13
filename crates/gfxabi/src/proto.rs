@@ -32,6 +32,7 @@ const PRESENT: u32 = 6;
 const CURSOR_IMAGE: u32 = 7;
 const CURSOR_MOVE: u32 = 8;
 const CAPTURE: u32 = 9;
+const BACKLIGHT: u32 = 10;
 
 /// One drawing operation on surfaces (by id). Parts outside a surface are clipped away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +58,10 @@ pub enum Request {
     CursorMove { x: i32, y: i32, visible: bool },
     /// Copy what the screen shows (without the cursor) into the screen-sized surface `id`.
     Capture { id: u32 },
+    /// Set the panel's backlight to `percent` (5 to 100), or with 0 only ask for it. The reply
+    /// is the percentage as a word, 0 if the backlight cannot be controlled. Needs no
+    /// ownership of the screen.
+    Backlight { percent: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +152,7 @@ impl Request {
             Request::CursorImage { id, hot_x, hot_y } => put(&mut o, &[CURSOR_IMAGE, *id, *hot_x as u32, *hot_y as u32]),
             Request::CursorMove { x, y, visible } => put(&mut o, &[CURSOR_MOVE, *x as u32, *y as u32, u32::from(*visible)]),
             Request::Capture { id } => put(&mut o, &[CAPTURE, *id]),
+            Request::Backlight { percent } => put(&mut o, &[BACKLIGHT, *percent]),
         }
         o
     }
@@ -192,6 +198,7 @@ impl Request {
             CURSOR_IMAGE => Request::CursorImage { id: w.u32()?, hot_x: w.i32()?, hot_y: w.i32()? },
             CURSOR_MOVE => Request::CursorMove { x: w.i32()?, y: w.i32()?, visible: w.u32()? != 0 },
             CAPTURE => Request::Capture { id: w.u32()? },
+            BACKLIGHT => Request::Backlight { percent: w.u32()? },
             _ => return None,
         };
         w.0.is_empty().then_some(req)
@@ -249,6 +256,7 @@ mod tests {
             Request::CursorImage { id: 3, hot_x: 1, hot_y: 1 },
             Request::CursorMove { x: -5, y: 100, visible: true },
             Request::Capture { id: 4 },
+            Request::Backlight { percent: 60 },
         ];
         for r in all {
             assert_eq!(Request::decode(&r.encode()), Some(r));

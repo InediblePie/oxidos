@@ -1,6 +1,6 @@
 //! The editor: text, cursor, commands, undo, and how it is drawn with ruit.
 
-use crate::syntax::{Kind, Language, LexState};
+use syntax::{Kind, Language, LexState};
 use ruit::{Align, Color, Constraint::*, Frame, Input, InputEvent, Key, KeyHints, Line, Paragraph, Rect, Span, Style};
 use std::io::Write;
 

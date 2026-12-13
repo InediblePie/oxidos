@@ -21,6 +21,12 @@ const CUR_WM: u32 = 0x70140;
 const CUR_WM_TRANS: u32 = 0x70168;
 const CUR_BUF_CFG: u32 = 0x7017C;
 const FRAME_COUNT: u32 = 0x70040;
+/// The panel's backlight PWM in the chipset (not per pipe): enable, then period in the high half
+/// and duty cycle in the low half.
+const BACKLIGHT_CTL: u32 = 0xC8250;
+const BACKLIGHT_PWM: u32 = 0xC8254;
+/// The dimmest a program may set, so the screen cannot be turned black.
+const BACKLIGHT_FLOOR: u32 = 5;
 
 /// 64x64 cursor, premultiplied ARGB.
 const CURSOR_ARGB_64: u32 = 0x27;
@@ -178,7 +184,32 @@ impl Display {
         self.write(CUR_BASE, 0);
     }
 
+    /// Frames scanned out so far.
+    pub fn frames(&self) -> u32 {
+        self.read(FRAME_COUNT)
+    }
+
+    /// (period, duty) of the backlight, if the firmware drives it by this PWM.
+    fn pwm(&self) -> Option<(u32, u32)> {
+        let value = self.regs.read(BACKLIGHT_PWM);
+        let (period, duty) = (value >> 16, value & 0xFFFF);
+        (self.regs.read(BACKLIGHT_CTL) >> 31 == 1 && period != 0 && duty <= period).then_some((period, duty))
+    }
+
+    /// The backlight in percent; 0 if it cannot be controlled.
+    pub fn backlight(&self) -> u32 {
+        self.pwm().map_or(0, |(period, duty)| ((duty * 100 + period / 2) / period).max(1))
+    }
+
+    pub fn set_backlight(&self, percent: u32) {
+        if let Some((period, _)) = self.pwm() {
+            let duty = period * percent.clamp(BACKLIGHT_FLOOR, 100) / 100;
+            self.regs.write(BACKLIGHT_PWM, period << 16 | duty);
+        }
+    }
+
     pub fn report(&self, out: &mut alloc::string::String) {
+        let _ = core::fmt::Write::write_fmt(out, format_args!("backlight ctl {:#x} pwm {:#x}\n", self.regs.read(BACKLIGHT_CTL), self.regs.read(BACKLIGHT_PWM)));
         use core::fmt::Write;
         let underrun = self.regs.read(0x44408 + self.pipe / 0x100) >> 31;
         let _ = writeln!(

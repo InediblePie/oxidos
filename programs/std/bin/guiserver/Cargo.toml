@@ -7,6 +7,7 @@ edition.workspace = true
 [dependencies]
 gui.workspace = true
 gfxabi.workspace = true
+picture.workspace = true
 
 [package.metadata.rustos]
 links = ["startgui"]

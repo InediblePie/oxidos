@@ -118,6 +118,9 @@ any framebuffer, Intel Gen9 on the hardware). `/dev/input` hands the keyboard an
 program. The display server, `startgui`, is an ordinary program; windows talk to it over loopback
 TCP and share surfaces with it. See `docs/GUI.md`.
 
+The desktop's programs are toolkit programs sharing `/etc/gui.conf`; what they show about the
+machine comes from counters in `/sys` (ADR 0025).
+
 ## 5. Userland
 
 - **Rust `std` port:** add a target and `std::sys::<os>` platform layer (threads, fs, io, time, process, alloc, env, args). Needs a stable-enough ABI first, so milestone M9 follows the syscall design. Before that, userland is `no_std` + `libsys`.

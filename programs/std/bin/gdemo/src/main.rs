@@ -118,7 +118,7 @@ impl App for Demo {
             ui.slider(&mut self.speed);
         });
         let rate = if self.animate { format!("{:.0} frames a second", self.rate) } else { "paused".to_string() };
-        ui.progress(self.phase, &rate, theme::ACCENT);
+        ui.progress(self.phase, &rate, theme::accent());
 
         let (w, h) = (ui.available_width(), ui.available_height().max(60));
         let (area, hovered) = ui.area(w, h);
@@ -151,7 +151,7 @@ impl App for Demo {
 }
 
 fn main() {
-    let window = Window::new("Widgets", 520, 560);
+    let window = Window::new("Widgets", 520, 560).icon(gui::Icon::Widgets);
     if let Err(e) = gui::run(window, Demo::new()) {
         eprintln!("gdemo: {e}");
         std::process::exit(1);

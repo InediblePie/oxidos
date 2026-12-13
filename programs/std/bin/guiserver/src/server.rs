@@ -3,12 +3,14 @@
 
 use crate::damage::Damage;
 use crate::keys::{Action, Piece, Splitter};
-use crate::look::{self, PANEL, Panel, Spot, Task};
+use crate::look;
 use crate::pointer::{self, Pointer};
+use crate::shell::{self, Command as Desk, PANEL, Popup, Shell, Spot, Task};
 use crate::wm::{self, Frame, Hit, Stack, TITLE};
 use gfxabi::input::{Event, button, kind};
 use gfxabi::proto::{CURSOR_SIZE, Draw, caps};
 use gui::device::{Gpu, Input, Surface};
+use gui::prefs::{self, Prefs};
 use gui::proto::{ANYWHERE, ToClient, ToServer, receive, send};
 use gui::{Canvas, Fonts, Rect, theme};
 use std::collections::HashMap;
@@ -21,7 +23,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 const RUN_FILE: &str = "/run/gui.display";
 const LOG: &str = "/tmp/gui.log";
-const MENU: &[&str] = &["Terminal", "Widgets demo", "System monitor", "Exit to console"];
+/// How long a notification stays.
+const TOAST: Duration = Duration::from_secs(5);
+/// Time for a menu to leave the screen before it is photographed.
+const SETTLE: Duration = Duration::from_millis(250);
 /// Without page flips nothing else limits the frame rate.
 const FRAME: Duration = Duration::from_millis(16);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -64,7 +69,8 @@ impl Client {
 
 #[derive(Clone, Copy)]
 enum Grab {
-    Move { id: u32, dx: i32, dy: i32 },
+    /// `from` is where the drag began and `origin` the window then.
+    Move { id: u32, dx: i32, dy: i32, from: (i32, i32), origin: Rect },
     Resize { id: u32, from: (i32, i32), size: (i32, i32), right: bool, bottom: bool },
     /// The button went down in a window's content: the pointer is its until release.
     Client { id: u32 },
@@ -74,6 +80,8 @@ struct Server {
     gpu: Gpu,
     back: Surface,
     wallpaper: Surface,
+    /// The wallpaper without the desktop's icons, to draw them again on.
+    plain: Vec<u32>,
     /// The pointer's picture, if the hardware shows it.
     cursor: Option<Surface>,
     screen: Rect,
@@ -81,7 +89,7 @@ struct Server {
     damage: Damage,
     stack: Stack,
     clients: HashMap<u32, Client>,
-    panel: Panel,
+    shell: Shell,
     pointer: Pointer,
     drawn_pointer: Rect,
     splitter: Splitter,
@@ -92,8 +100,18 @@ struct Server {
     hover_spot: Option<Spot>,
     focus: Option<u32>,
     last_title_click: Option<(u32, Instant)>,
-    clock: String,
-    info: String,
+    clipboard: String,
+    /// Where the window being dragged would go if let go now.
+    snap: Option<Rect>,
+    last_icon_click: Option<(usize, Instant)>,
+    /// A screenshot the user asked for, once the menu is gone.
+    screenshot_due: Option<Instant>,
+    toast_until: Instant,
+    /// What to run once the screen has been given back: `reboot` or `poweroff`.
+    after: Option<&'static str>,
+    /// (busy, idle) processor time at the last reading, and when.
+    load_before: (u64, u64),
+    sampled: Instant,
     children: Vec<(String, Child)>,
     address: String,
     cookie: String,
@@ -108,9 +126,36 @@ fn random_cookie() -> io::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn clock_text() -> String {
-    let secs = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    format!("{:02}:{:02}:{:02} UTC", secs / 3600 % 24, secs / 60 % 60, secs % 60)
+fn epoch() -> i64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// The busy and idle time of all processors together, from `/sys/cpustat`.
+fn processor_time() -> (u64, u64) {
+    let text = std::fs::read_to_string("/sys/cpustat").unwrap_or_default();
+    let mut total = (0, 0);
+    for line in text.lines().filter(|l| l.starts_with("cpu ")) {
+        let mut words = line.split_whitespace();
+        while let Some(word) = words.next() {
+            match word {
+                "busy_ns" => total.0 += words.next().and_then(|v| v.parse().ok()).unwrap_or(0),
+                "idle_ns" => total.1 += words.next().and_then(|v| v.parse().ok()).unwrap_or(0),
+                _ => {}
+            }
+        }
+    }
+    total
+}
+
+/// Draw the chosen wallpaper: a built-in one, or an image file.
+fn paint_wallpaper(canvas: &mut Canvas, fonts: &Fonts, prefs: &Prefs) {
+    if prefs.wallpaper.starts_with('/') {
+        match std::fs::read(&prefs.wallpaper).map_err(|e| e.to_string()).and_then(|d| picture::decode(&d).map_err(|e| e.to_string())) {
+            Ok(image) => return look::picture(canvas, image.width, image.height, &image.pixels),
+            Err(e) => eprintln!("startgui: {}: {e}", prefs.wallpaper),
+        }
+    }
+    look::wallpaper(canvas, fonts, &prefs.wallpaper, PANEL);
 }
 
 fn client_thread(id: u32, mut stream: TcpStream, cookie: String, tx: Sender<Msg>) {
@@ -190,8 +235,7 @@ impl Server {
         let (w, h) = (gpu.info.width, gpu.info.height);
         let screen = Rect::new(0, 0, w as i32, h as i32);
         let back = gpu.create(w, h)?;
-        let mut wallpaper = gpu.create(w, h)?;
-        look::wallpaper(&mut wallpaper.map.canvas(), &fonts);
+        let wallpaper = gpu.create(w, h)?;
 
         let cursor = if gpu.info.caps & caps::CURSOR != 0 {
             let mut c = gpu.create(CURSOR_SIZE, CURSOR_SIZE)?;
@@ -217,7 +261,12 @@ impl Server {
         read_input(Input::open()?, tx);
 
         let info = format!("{}  {w}x{h}", gpu.info.name());
-        Ok(Server {
+        prefs::reload();
+        let mut shell = Shell::new(screen, prefs::current(), info);
+        shell.now = epoch();
+        let mut pointer = Pointer::new(screen);
+        pointer.set_speed(shell.prefs.pointer_speed);
+        let mut server = Server {
             back,
             wallpaper,
             cursor,
@@ -226,8 +275,9 @@ impl Server {
             damage: Damage::new(screen),
             stack: Stack::default(),
             clients: HashMap::new(),
-            panel: Panel { screen, menu_open: false, items: MENU },
-            pointer: Pointer::new(screen),
+            plain: Vec::new(),
+            shell,
+            pointer,
             drawn_pointer: Rect::default(),
             splitter: Splitter::default(),
             buttons: 0,
@@ -237,8 +287,14 @@ impl Server {
             hover_spot: None,
             focus: None,
             last_title_click: None,
-            clock: clock_text(),
-            info,
+            clipboard: String::new(),
+            snap: None,
+            last_icon_click: None,
+            screenshot_due: None,
+            toast_until: Instant::now(),
+            after: None,
+            load_before: processor_time(),
+            sampled: Instant::now(),
             children: Vec::new(),
             address,
             cookie,
@@ -246,7 +302,45 @@ impl Server {
             presented_at: Instant::now(),
             frames: 0,
             gpu,
-        })
+        };
+        server.new_wallpaper();
+        Ok(server)
+    }
+
+    fn new_wallpaper(&mut self) {
+        paint_wallpaper(&mut self.wallpaper.map.canvas(), &self.fonts, &self.shell.prefs);
+        self.plain = self.wallpaper.map.pixels().to_vec();
+        self.draw_icons();
+        self.damage.all();
+    }
+
+    /// The icons are part of the wallpaper's surface: draw them on a clean copy.
+    fn draw_icons(&mut self) {
+        self.wallpaper.map.pixels_mut().copy_from_slice(&self.plain);
+        self.shell.draw_icons(&mut self.wallpaper.map.canvas(), &self.fonts);
+        self.damage.add(Rect::new(0, 0, 240, self.screen.h - PANEL));
+    }
+
+    /// The preferences file has changed.
+    fn apply_prefs(&mut self) {
+        prefs::reload();
+        let new = prefs::current();
+        let repaint = new.wallpaper != self.shell.prefs.wallpaper;
+        self.shell.prefs = new;
+        self.pointer.set_speed(self.shell.prefs.pointer_speed);
+        if repaint {
+            self.new_wallpaper();
+        }
+        for c in self.clients.values() {
+            c.send(ToClient::Reload);
+        }
+        self.damage.all();
+    }
+
+    fn notify(&mut self, text: String) {
+        self.shell.toast = Some(text);
+        self.toast_until = Instant::now() + TOAST;
+        self.damage.add(self.shell.toast_area().inflate(24));
     }
 
     /// The screen without the panel.
@@ -257,8 +351,12 @@ impl Server {
     fn launch(&mut self, command: &str, position: Option<Rect>) {
         let mut words = command.split_whitespace();
         let Some(program) = words.next() else { return };
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
         let mut cmd = Command::new(program);
-        cmd.args(words).env("GUI_DISPLAY", &self.address).env("GUI_COOKIE", &self.cookie).stdin(Stdio::null());
+        cmd.args(words).env("GUI_DISPLAY", &self.address).env("GUI_COOKIE", &self.cookie).env("HOME", &home).stdin(Stdio::null());
+        if std::path::Path::new(&home).is_dir() {
+            cmd.current_dir(&home);
+        }
         match position {
             Some(r) => cmd.env("GUI_POSITION", format!("{},{},{},{}", r.x, r.y, r.w, r.h)),
             None => cmd.env_remove("GUI_POSITION"),
@@ -270,29 +368,18 @@ impl Server {
         };
         match cmd.spawn() {
             Ok(child) => self.children.push((command.to_string(), child)),
-            Err(e) => eprintln!("startgui: {program}: {e}"),
+            Err(e) => {
+                eprintln!("startgui: {program}: {e}");
+                self.notify(format!("Cannot start {program}: {e}"));
+            }
         }
     }
 
-    /// The default session, arranged to suit the screen.
+    /// Start what was asked for; with nothing named the desktop is left empty.
     fn start_session(&mut self, programs: Vec<String>) {
-        if !programs.is_empty() {
-            for p in programs {
-                self.launch(&p, None);
-            }
-            return;
+        for p in programs {
+            self.launch(&p, None);
         }
-        let area = self.work_area();
-        let (gap, top) = (24, TITLE + 24);
-        // The terminal takes the left part, the two others share the rest.
-        let left = (area.w * 55 / 100 - gap).min(920);
-        let right = (area.w - left - 3 * gap).min(560);
-        let height = area.h - top - gap;
-        let x = (area.w - left - right - gap) / 2;
-        let upper = (height - TITLE - gap) * 52 / 100;
-        self.launch("gmon", Some(Rect::new(x + left + gap, top + upper + TITLE + gap, right, height - upper - TITLE - gap)));
-        self.launch("gdemo", Some(Rect::new(x + left + gap, top, right, upper)));
-        self.launch("gterm", Some(Rect::new(x, top, left, height.min(640))));
     }
 
     fn damage_frame(&mut self, id: u32) {
@@ -302,7 +389,7 @@ impl Server {
     }
 
     fn damage_panel(&mut self) {
-        self.damage.add(self.panel.area());
+        self.damage.add(self.shell.panel());
     }
 
     /// Tell clients when the keyboard moves from one to another.
@@ -350,7 +437,8 @@ impl Server {
         let _ = tx.send(message.encode());
     }
 
-    fn create_window(&mut self, id: u32, w: u32, h: u32, resizable: bool, x: i32, y: i32, title: String) -> io::Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    fn create_window(&mut self, id: u32, w: u32, h: u32, resizable: bool, x: i32, y: i32, icon: u32, title: String) -> io::Result<()> {
         if self.stack.get(id).is_some() {
             return Ok(());
         }
@@ -364,7 +452,7 @@ impl Server {
         client.content = Some(content);
         client.title = title;
         let rect = wm::keep_reachable(Rect::new(x, y, w, h), area);
-        self.stack.add(Frame { id, content: rect, resizable, minimized: false, restore: None });
+        self.stack.add(Frame { id, content: rect, resizable, minimized: false, restore: None, icon: gui::Icon::from_number(icon) });
         self.damage_frame(id);
         self.update_focus();
         self.damage_panel();
@@ -514,6 +602,7 @@ impl Server {
             .map(|f| Task {
                 id: f.id,
                 title: self.clients.get(&f.id).map_or_else(String::new, |c| c.title.clone()),
+                icon: f.icon,
                 focused: self.focus == Some(f.id),
                 minimized: f.minimized,
             })
@@ -523,20 +612,28 @@ impl Server {
         tasks
     }
 
-    fn menu(&mut self, item: usize) {
-        match item {
-            0 => self.launch("gterm", None),
-            1 => self.launch("gdemo", None),
-            2 => self.launch("gmon", None),
-            _ => self.quit = true,
+    fn run_command(&mut self, command: Desk) {
+        match command {
+            Desk::Run(program) => self.launch(program, None),
+            Desk::Screenshot => self.screenshot_due = Some(Instant::now() + SETTLE),
+            Desk::LogOut => self.quit = true,
+            Desk::Restart => (self.after, self.quit) = (Some("reboot"), true),
+            Desk::ShutDown => (self.after, self.quit) = (Some("poweroff"), true),
         }
     }
 
-    fn close_menu(&mut self) {
-        if std::mem::take(&mut self.panel.menu_open) {
-            self.damage.add(self.panel.menu_area().inflate(24));
-            self.damage_panel();
+    fn set_popup(&mut self, popup: Popup) {
+        if popup == self.shell.popup {
+            return;
         }
+        self.damage.add(self.shell.popup_area());
+        self.shell.popup = popup;
+        self.damage.add(self.shell.popup_area());
+        self.damage_panel();
+    }
+
+    fn close_popup(&mut self) {
+        self.set_popup(Popup::None);
     }
 
     fn to_window(&self, id: u32, x: i32, y: i32) -> (i32, i32) {
@@ -546,8 +643,27 @@ impl Server {
     fn moved(&mut self) {
         let (x, y) = self.pointer.at();
         match self.grab {
-            Some(Grab::Move { id, dx, dy }) => {
+            Some(Grab::Move { id, mut dx, dy, from, origin: _ }) => {
                 let area = self.work_area();
+                // A maximized window comes loose once it is really dragged.
+                if let Some(f) = self.stack.get_mut(id)
+                    && let Some(back) = f.restore
+                {
+                    if (x - from.0).abs() + (y - from.1).abs() < 12 {
+                        return;
+                    }
+                    f.restore = None;
+                    let old = f.extent();
+                    // The pointer stays the same part of the way along the title bar.
+                    dx = (i64::from(dx) * i64::from(back.w) / i64::from(f.content.w.max(1))) as i32;
+                    (f.content.x, f.content.y) = (x - dx, y - dy);
+                    self.damage.add(old);
+                    self.damage_frame(id);
+                    self.resize(id, back.w, back.h);
+                    self.grab = Some(Grab::Move { id, dx, dy, from, origin: back });
+                }
+                let snap = self.stack.get(id).filter(|f| f.resizable).and_then(|_| wm::snap(area, x, y));
+                self.set_snap(snap);
                 if let Some(f) = self.stack.get_mut(id) {
                     let old = f.extent();
                     let to = wm::keep_reachable(Rect::new(x - dx, y - dy, f.content.w, f.content.h), area);
@@ -574,16 +690,24 @@ impl Server {
         }
     }
 
+    fn set_snap(&mut self, snap: Option<Rect>) {
+        if snap == self.snap {
+            return;
+        }
+        for r in [self.snap, snap].into_iter().flatten() {
+            self.damage.add(Rect::new(r.x, r.y - TITLE, r.w, r.h + TITLE));
+        }
+        self.snap = snap;
+    }
+
     /// The pointer moved with no button held: update what is highlighted.
     fn hover(&mut self, x: i32, y: i32) {
         let tasks = self.tasks();
-        let spot = self.panel.at(x, y, &tasks);
+        let spot = self.shell.at(x, y, &tasks);
         if spot != self.hover_spot {
             self.hover_spot = spot;
             self.damage_panel();
-            if self.panel.menu_open {
-                self.damage.add(self.panel.menu_area());
-            }
+            self.damage.add(self.shell.popup_area());
         }
         let under = if spot.is_some() { None } else { self.stack.at(x, y) };
         let lit = under.and_then(|(id, hit)| match hit {
@@ -619,34 +743,14 @@ impl Server {
     fn pressed(&mut self, code: u32) {
         let (x, y) = self.pointer.at();
         let tasks = self.tasks();
-        if let Some(spot) = self.panel.at(x, y, &tasks) {
-            if code != button::LEFT {
-                return;
-            }
-            match spot {
-                Spot::Launcher => {
-                    self.panel.menu_open = !self.panel.menu_open;
-                    self.damage.add(self.panel.menu_area().inflate(24));
-                    self.damage_panel();
-                }
-                Spot::Item(i) => {
-                    self.close_menu();
-                    self.menu(i);
-                }
-                Spot::Window(id) => {
-                    self.close_menu();
-                    if self.focus == Some(id) {
-                        self.minimize(id);
-                    } else {
-                        self.raise(id);
-                    }
-                }
-                Spot::Background => {}
+        if let Some(spot) = self.shell.at(x, y, &tasks) {
+            if code == button::LEFT {
+                self.clicked(spot);
             }
             return;
         }
-        self.close_menu();
-        let Some((id, hit)) = self.stack.at(x, y) else { return };
+        self.close_popup();
+        let Some((id, hit)) = self.stack.at(x, y) else { return self.desktop_pressed(code, x, y) };
         self.raise(id);
         match hit {
             Hit::Content => {
@@ -666,10 +770,8 @@ impl Server {
                     return self.maximize(id);
                 }
                 self.last_title_click = Some((id, Instant::now()));
-                if let Some(f) = self.stack.get(id)
-                    && f.restore.is_none()
-                {
-                    self.grab = Some(Grab::Move { id, dx: x - f.content.x, dy: y - f.content.y });
+                if let Some(f) = self.stack.get(id) {
+                    self.grab = Some(Grab::Move { id, dx: x - f.content.x, dy: y - f.content.y, from: (x, y), origin: f.content });
                 }
             }
             Hit::Resize { right, bottom } => {
@@ -677,6 +779,71 @@ impl Server {
                     self.grab = Some(Grab::Resize { id, from: (x, y), size: (f.content.w, f.content.h), right, bottom });
                 }
             }
+        }
+    }
+
+    /// A click on the panel or in a popup.
+    fn clicked(&mut self, spot: Spot) {
+        let toggle = |open: bool, popup: Popup| if open { Popup::None } else { popup };
+        match spot {
+            Spot::Launcher => {
+                let open = matches!(self.shell.popup, Popup::Start(_));
+                self.set_popup(toggle(open, Popup::Start(None)));
+            }
+            Spot::Clock => {
+                let open = matches!(self.shell.popup, Popup::Calendar(_));
+                self.set_popup(toggle(open, Popup::Calendar(0)));
+            }
+            Spot::CalendarTurn(by) => {
+                if let Popup::Calendar(offset) = self.shell.popup {
+                    self.set_popup(Popup::Calendar(offset + by));
+                }
+            }
+            Spot::Network => {
+                self.close_popup();
+                self.launch("gsettings network", None);
+            }
+            Spot::Cpu => {
+                self.close_popup();
+                self.launch("gmon performance", None);
+            }
+            Spot::Window(id) => {
+                self.close_popup();
+                if self.focus == Some(id) {
+                    self.minimize(id);
+                } else {
+                    self.raise(id);
+                }
+            }
+            Spot::Pinned(_) | Spot::App(_) | Spot::Session(_) | Spot::Context(_) => match self.shell.choose(spot) {
+                Some(command) => {
+                    self.close_popup();
+                    self.run_command(command);
+                }
+                // It asks to be clicked again.
+                None => self.damage.add(self.shell.popup_area()),
+            },
+            Spot::Background => {}
+        }
+    }
+
+    /// A press on the wallpaper: icons and the right button's menu.
+    fn desktop_pressed(&mut self, code: u32, x: i32, y: i32) {
+        if code == button::RIGHT {
+            return self.set_popup(Popup::Context(x, y));
+        }
+        if code != button::LEFT {
+            return;
+        }
+        let icon = self.shell.icon_at(x, y);
+        let again = icon.is_some_and(|i| self.last_icon_click.is_some_and(|(j, t)| i == j && t.elapsed() < DOUBLE_CLICK));
+        self.last_icon_click = icon.filter(|_| !again).map(|i| (i, Instant::now()));
+        if icon != self.shell.selected_icon {
+            self.shell.selected_icon = icon;
+            self.draw_icons();
+        }
+        if let Some(i) = icon.filter(|_| again) {
+            self.run_command(self.shell.icon_command(i));
         }
     }
 
@@ -689,6 +856,19 @@ impl Server {
             }
         }
         if self.buttons == 0 {
+            if let Some(Grab::Move { id, origin, .. }) = self.grab
+                && let Some(to) = self.snap
+            {
+                self.set_snap(None);
+                if let Some(f) = self.stack.get_mut(id) {
+                    let old = f.extent();
+                    f.restore = Some(origin);
+                    (f.content.x, f.content.y) = (to.x, to.y);
+                    self.damage.add(old);
+                    self.damage_frame(id);
+                    self.resize(id, to.w, to.h);
+                }
+            }
             self.grab = None;
             self.hover(x, y);
         }
@@ -714,6 +894,8 @@ impl Server {
                     self.maximize(id);
                 }
             }
+            Action::Files => self.launch("gfiles", None),
+            Action::Screenshot => self.screenshot_due = Some(Instant::now()),
             Action::Quit => self.quit = true,
         }
     }
@@ -723,8 +905,8 @@ impl Server {
             match p {
                 Piece::Do(a) => self.action(a),
                 Piece::Keys(k) => {
-                    if self.panel.menu_open && k == [0x1b] {
-                        self.close_menu();
+                    if self.shell.popup != Popup::None && k == [0x1b] {
+                        self.close_popup();
                     } else if let Some(c) = self.focus.and_then(|id| self.clients.get(&id)) {
                         c.send(ToClient::Key(k));
                     }
@@ -800,7 +982,14 @@ impl Server {
     fn client(&mut self, id: u32, m: ToServer) -> io::Result<()> {
         match m {
             ToServer::Hello { .. } => {}
-            ToServer::Create { width, height, resizable, x, y, title } => self.create_window(id, width, height, resizable, x, y, title)?,
+            ToServer::Create { width, height, resizable, x, y, icon, title } => self.create_window(id, width, height, resizable, x, y, icon, title)?,
+            ToServer::SetClipboard(text) => self.clipboard = text,
+            ToServer::GetClipboard => {
+                if let Some(c) = self.clients.get(&id) {
+                    c.send(ToClient::Clipboard(self.clipboard.clone()));
+                }
+            }
+            ToServer::PrefsChanged => self.apply_prefs(),
             ToServer::Commit { serial, buffer } => self.commit(id, serial, buffer),
             ToServer::Title(t) => {
                 if let Some(c) = self.clients.get_mut(&id) {
@@ -915,15 +1104,23 @@ impl Server {
         }
         self.gpu.draw(&ops)?;
 
-        let panel_area = self.panel.area();
-        if !panel_area.intersect(&rect).is_empty() {
-            let (panel, fonts, hover, clock, info) = (&self.panel, &self.fonts, self.hover_spot, &self.clock, &self.info);
-            self.back.map.canvas().clipped(rect, |c| panel.draw(c, fonts, &tasks, hover, clock, info));
-        }
-        if self.panel.menu_open && !self.panel.menu_area().inflate(24).intersect(&rect).is_empty() {
-            let (panel, fonts, hover) = (&self.panel, &self.fonts, self.hover_spot);
-            self.back.map.canvas().clipped(rect, |c| panel.draw_menu(c, fonts, hover));
-        }
+        let (shell, fonts, hover, snap) = (&self.shell, &self.fonts, self.hover_spot, self.snap);
+        self.back.map.canvas().clipped(rect, |c| {
+            if let Some(s) = snap {
+                let outline = Rect::new(s.x + 6, s.y - TITLE + 6, s.w - 12, s.h + TITLE - 12);
+                c.rounded(outline, 12, gui::canvas::fade(theme::accent(), 60));
+                c.outline(outline, 12, theme::accent());
+            }
+            if !shell.panel().intersect(&rect).is_empty() {
+                shell.draw_panel(c, fonts, &tasks, hover);
+            }
+            if !shell.popup_area().intersect(&rect).is_empty() {
+                shell.draw_popup(c, fonts, hover);
+            }
+            if !shell.toast_area().inflate(24).intersect(&rect).is_empty() {
+                shell.draw_toast(c, fonts);
+            }
+        });
         if self.cursor.is_none() {
             let at = self.pointer.at();
             draw_pointer(&mut self.back.map.canvas(), rect, at);
@@ -931,44 +1128,102 @@ impl Server {
         Ok(())
     }
 
-    /// Write what the screen shows to a PPM file.
-    fn screenshot(&mut self, path: &str) -> io::Result<()> {
+    /// What the screen shows, as (width, height, pixels).
+    fn picture_of_screen(&mut self) -> io::Result<(usize, usize, Vec<u32>)> {
         let mut shot = self.gpu.create(self.screen.w as u32, self.screen.h as u32)?;
-        let result = self.gpu.capture(shot.id).and_then(|()| {
+        let result = self.gpu.capture(shot.id).map(|()| {
             // The hardware's pointer is not in the picture: draw it.
             if self.cursor.is_some() {
                 let at = self.pointer.at();
                 draw_pointer(&mut shot.map.canvas(), self.screen, at);
             }
             let (w, h, stride) = (self.screen.w as usize, self.screen.h as usize, shot.map.stride);
-            let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
-            out.reserve(w * h * 3);
+            let mut out = Vec::with_capacity(w * h);
             for row in shot.map.pixels().chunks(stride).take(h) {
-                for &p in &row[..w] {
-                    out.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8]);
-                }
+                out.extend_from_slice(&row[..w]);
             }
-            File::create(path)?.write_all(&out)
+            (w, h, out)
         });
         self.gpu.destroy(shot)?;
         result
     }
 
-    fn tick(&mut self) {
-        let now = clock_text();
-        if now != self.clock {
-            self.clock = now;
-            self.damage.add(self.panel.clock_area());
+    /// Write what the screen shows to a file: PPM if it is named `.ppm`, else PNG.
+    fn screenshot(&mut self, path: &str) -> io::Result<()> {
+        let (w, h, pixels) = self.picture_of_screen()?;
+        write_picture(path, w, h, &pixels)
+    }
+
+    /// The screenshot the user asked for, saved among their pictures. Packing it takes a while,
+    /// so another thread does that.
+    fn save_screenshot(&mut self) {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+        let dir = format!("{home}/Pictures");
+        let t = self.shell.prefs.local(epoch());
+        let path = format!("{dir}/screenshot-{:04}-{:02}-{:02}-{:02}{:02}{:02}.png", t.year, t.month, t.day, t.hour, t.minute, t.second);
+        match std::fs::create_dir_all(&dir).and_then(|()| self.picture_of_screen()) {
+            Ok((w, h, pixels)) => {
+                self.notify(format!("Screenshot saved in {dir}"));
+                std::thread::spawn(move || {
+                    if let Err(e) = write_picture(&path, w, h, &pixels) {
+                        eprintln!("startgui: {path}: {e}");
+                    }
+                });
+            }
+            Err(e) => self.notify(format!("Screenshot failed: {e}")),
         }
+    }
+
+    fn tick(&mut self) -> io::Result<()> {
+        let now = epoch();
+        if now != self.shell.now {
+            let p = &self.shell.prefs;
+            let changed = p.time_of_day(&p.local(now)) != p.time_of_day(&p.local(self.shell.now));
+            self.shell.now = now;
+            if changed {
+                self.damage.add(self.shell.tray_area());
+                if let Popup::Calendar(_) = self.shell.popup {
+                    self.damage.add(self.shell.popup_area());
+                }
+            }
+        }
+        if self.sampled.elapsed() >= Duration::from_secs(1) {
+            self.sampled = Instant::now();
+            let total = processor_time();
+            let (busy, idle) = (total.0.saturating_sub(self.load_before.0), total.1.saturating_sub(self.load_before.1));
+            self.load_before = total;
+            self.shell.load.push_back(busy as f32 / (busy + idle).max(1) as f32);
+            if self.shell.load.len() > shell::HISTORY {
+                self.shell.load.pop_front();
+            }
+            self.shell.network = shell::network(&std::fs::read_to_string("/sys/net").unwrap_or_default());
+            self.damage.add(self.shell.tray_area());
+        }
+        if self.shell.toast.is_some() && Instant::now() >= self.toast_until {
+            self.damage.add(self.shell.toast_area().inflate(24));
+            self.shell.toast = None;
+        }
+        if self.screenshot_due.is_some_and(|t| Instant::now() >= t) {
+            self.screenshot_due = None;
+            // What has just changed is part of the picture.
+            self.compose()?;
+            self.save_screenshot();
+        }
+        let mut failed = None;
         self.children.retain_mut(|(name, child)| match child.try_wait() {
             Ok(Some(status)) => {
                 if !status.success() {
                     eprintln!("startgui: {name}: {status} (see {LOG})");
+                    failed = Some(format!("{name} stopped with an error (see {LOG})"));
                 }
                 false
             }
             _ => true,
         });
+        if let Some(text) = failed {
+            self.notify(text);
+        }
+        Ok(())
     }
 
     fn serve(&mut self, rx: &Receiver<Msg>) -> io::Result<()> {
@@ -1006,7 +1261,7 @@ impl Server {
                 }
                 next = rx.try_recv().ok();
             }
-            self.tick();
+            self.tick()?;
         }
         Ok(())
     }
@@ -1029,6 +1284,20 @@ impl Server {
         }
         let _ = std::fs::remove_file(RUN_FILE);
     }
+}
+
+fn write_picture(path: &str, w: usize, h: usize, pixels: &[u32]) -> io::Result<()> {
+    let data = if path.ends_with(".ppm") {
+        let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+        out.reserve(w * h * 3);
+        for &p in pixels {
+            out.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, p as u8]);
+        }
+        out
+    } else {
+        picture::encode(pixels, w, h, w)
+    };
+    File::create(path)?.write_all(&data)
 }
 
 fn draw_pointer(c: &mut Canvas, clip: Rect, (x, y): (i32, i32)) {
@@ -1054,5 +1323,11 @@ pub fn run(programs: Vec<String>) -> io::Result<()> {
     server.start_session(session);
     let result = server.serve(&rx);
     server.end_session();
+    let after = server.after;
+    // The screen goes back to the console before the machine goes down.
+    drop(server);
+    if let Some(program) = after {
+        Command::new(program).status()?;
+    }
     result
 }

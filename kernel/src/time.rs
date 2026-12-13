@@ -212,6 +212,7 @@ pub fn init() {
             let now = TICKS.fetch_add(1, Ordering::Relaxed) + 1;
             crate::sched::on_tick(now);
         }
+        crate::cpuinfo::tick();
         crate::sched::tick_local();
     });
     start_local_timer();

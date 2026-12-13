@@ -572,6 +572,11 @@ pub fn diagnose() -> Option<String> {
     Some(text)
 }
 
+/// (received, sent) bytes on the wire or air since boot.
+pub fn byte_counts() -> (u64, u64) {
+    (phy::RX_BYTES.load(Ordering::Relaxed), phy::TX_BYTES.load(Ordering::Relaxed))
+}
+
 /// `/sys/net`.
 pub fn report() -> String {
     let Some(s) = status() else { return String::from("no ethernet controller\n") };

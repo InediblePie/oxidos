@@ -11,7 +11,7 @@
 use std::io::{self, Read, Write};
 
 /// Longest message.
-pub const MAX: usize = 64 * 1024;
+pub const MAX: usize = 1024 * 1024;
 /// "Put the window where you like."
 pub const ANYWHERE: i32 = i32::MIN;
 
@@ -20,7 +20,8 @@ pub enum ToServer {
     /// First, always.
     Hello { cookie: String },
     /// Open the window (`x`, `y` of its content, or [`ANYWHERE`]).
-    Create { width: u32, height: u32, resizable: bool, x: i32, y: i32, title: String },
+    /// `icon` is an [`crate::Icon`]'s number.
+    Create { width: u32, height: u32, resizable: bool, x: i32, y: i32, icon: u32, title: String },
     /// Surface `buffer` (0 or 1) of configuration `serial` holds a finished frame.
     Commit { serial: u32, buffer: u32 },
     Title(String),
@@ -31,6 +32,11 @@ pub enum ToServer {
     Inject { kind: u32, code: u32, x: i32, y: i32 },
     /// End the GUI.
     Quit,
+    SetClipboard(String),
+    /// Answered by [`ToClient::Clipboard`].
+    GetClipboard,
+    /// The preferences file has changed: tell everyone.
+    PrefsChanged,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +56,9 @@ pub enum ToClient {
     /// The user wants the window gone.
     Close,
     Done { ok: bool, message: String },
+    Clipboard(String),
+    /// Read the preferences again and draw.
+    Reload,
 }
 
 struct Fields<'a>(&'a [u8]);
@@ -115,14 +124,17 @@ impl ToServer {
     pub fn encode(&self) -> Vec<u8> {
         match self {
             ToServer::Hello { cookie } => Message::new(1).bytes(cookie.as_bytes()),
-            ToServer::Create { width, height, resizable, x, y, title } => {
-                Message::new(2).u32(*width).u32(*height).flag(*resizable).i32(*x).i32(*y).bytes(title.as_bytes())
+            ToServer::Create { width, height, resizable, x, y, icon, title } => {
+                Message::new(2).u32(*width).u32(*height).flag(*resizable).i32(*x).i32(*y).u32(*icon).bytes(title.as_bytes())
             }
             ToServer::Commit { serial, buffer } => Message::new(3).u32(*serial).u32(*buffer),
             ToServer::Title(t) => Message::new(4).bytes(t.as_bytes()),
             ToServer::Screenshot(path) => Message::new(5).bytes(path.as_bytes()),
             ToServer::Inject { kind, code, x, y } => Message::new(6).u32(*kind).u32(*code).i32(*x).i32(*y),
             ToServer::Quit => Message::new(7),
+            ToServer::SetClipboard(t) => Message::new(8).bytes(t.as_bytes()),
+            ToServer::GetClipboard => Message::new(9),
+            ToServer::PrefsChanged => Message::new(10),
         }
         .end()
     }
@@ -133,12 +145,15 @@ impl ToServer {
         let mut f = Fields(rest);
         Some(match kind {
             1 => ToServer::Hello { cookie: f.text() },
-            2 => ToServer::Create { width: f.u32()?, height: f.u32()?, resizable: f.flag()?, x: f.i32()?, y: f.i32()?, title: f.text() },
+            2 => ToServer::Create { width: f.u32()?, height: f.u32()?, resizable: f.flag()?, x: f.i32()?, y: f.i32()?, icon: f.u32()?, title: f.text() },
             3 => ToServer::Commit { serial: f.u32()?, buffer: f.u32()? },
             4 => ToServer::Title(f.text()),
             5 => ToServer::Screenshot(f.text()),
             6 => ToServer::Inject { kind: f.u32()?, code: f.u32()?, x: f.i32()?, y: f.i32()? },
             7 => ToServer::Quit,
+            8 => ToServer::SetClipboard(f.text()),
+            9 => ToServer::GetClipboard,
+            10 => ToServer::PrefsChanged,
             _ => return None,
         })
     }
@@ -159,6 +174,8 @@ impl ToClient {
             ToClient::Focus(on) => Message::new(8).flag(*on),
             ToClient::Close => Message::new(9),
             ToClient::Done { ok, message } => Message::new(10).flag(*ok).bytes(message.as_bytes()),
+            ToClient::Clipboard(t) => Message::new(11).bytes(t.as_bytes()),
+            ToClient::Reload => Message::new(12),
         }
         .end()
     }
@@ -177,6 +194,8 @@ impl ToClient {
             8 => ToClient::Focus(f.flag()?),
             9 => ToClient::Close,
             10 => ToClient::Done { ok: f.flag()?, message: f.text() },
+            11 => ToClient::Clipboard(f.text()),
+            12 => ToClient::Reload,
             _ => return None,
         })
     }
@@ -214,12 +233,15 @@ mod tests {
     fn round_trips() {
         let up = [
             ToServer::Hello { cookie: "c0ffee".into() },
-            ToServer::Create { width: 10, height: 20, resizable: true, x: ANYWHERE, y: -3, title: "t ü".into() },
+            ToServer::Create { width: 10, height: 20, resizable: true, x: ANYWHERE, y: -3, icon: 4, title: "t ü".into() },
             ToServer::Commit { serial: 1, buffer: 1 },
             ToServer::Title("x".into()),
             ToServer::Screenshot("/tmp/a.ppm".into()),
             ToServer::Inject { kind: 2, code: 0, x: -1, y: 1 },
             ToServer::Quit,
+            ToServer::SetClipboard("a\nb".into()),
+            ToServer::GetClipboard,
+            ToServer::PrefsChanged,
         ];
         for m in up {
             assert_eq!(ToServer::decode(&body(m.encode())), Some(m));
@@ -235,6 +257,8 @@ mod tests {
             ToClient::Focus(true),
             ToClient::Close,
             ToClient::Done { ok: false, message: "no".into() },
+            ToClient::Clipboard("c".into()),
+            ToClient::Reload,
         ];
         for m in down {
             assert_eq!(ToClient::decode(&body(m.encode())), Some(m));

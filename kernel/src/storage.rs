@@ -3,6 +3,7 @@
 use crate::{ahci::Ahci, nvme::Nvme, pci, sync::Mutex, usb::UsbDisk, virtio_blk::VirtioBlk};
 use alloc::{sync::Arc, vec::Vec};
 use blockcache::{Block, BlockDevice, IoError};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 pub enum AnyDisk {
     Virtio(VirtioBlk),
@@ -33,14 +34,24 @@ macro_rules! each {
     };
 }
 
+/// Bytes moved to and from every disk since boot (`/sys/iostat`).
+static READ_BYTES: AtomicU64 = AtomicU64::new(0);
+static WRITTEN_BYTES: AtomicU64 = AtomicU64::new(0);
+
+pub fn byte_counts() -> (u64, u64) {
+    (READ_BYTES.load(Ordering::Relaxed), WRITTEN_BYTES.load(Ordering::Relaxed))
+}
+
 impl BlockDevice for AnyDisk {
     fn block_count(&self) -> u64 {
         each!(self, d => d.block_count())
     }
     fn read_block(&mut self, n: u64, buf: &mut Block) -> Result<(), IoError> {
+        READ_BYTES.fetch_add(buf.len() as u64, Ordering::Relaxed);
         each!(self, d => d.read_block(n, buf))
     }
     fn write_block(&mut self, n: u64, buf: &Block) -> Result<(), IoError> {
+        WRITTEN_BYTES.fetch_add(buf.len() as u64, Ordering::Relaxed);
         each!(self, d => d.write_block(n, buf))
     }
     fn flush(&mut self) -> Result<(), IoError> {

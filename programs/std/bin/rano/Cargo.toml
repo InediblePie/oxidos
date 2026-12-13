@@ -6,6 +6,7 @@ edition.workspace = true
 
 [dependencies]
 ruit.workspace = true
+syntax.workspace = true
 
 # Only the OS build needs these (error text and the console); the editor itself also tests on the host.
 [target.'cfg(target_os = "rustos")'.dependencies]
