@@ -23,10 +23,12 @@ socket, so `send`/`recv` need no special case in the C library.
 
 **Cycles are prevented at send time, not collected.** A queued handle keeps its file open, so a
 socket queued into itself (directly or through others) would never be freed. Linux garbage
-collects this; we refuse it with `Loop`: a local socket may be passed only while its own queue
-holds no handles, and never into its own queue. Every "holds" edge is then made towards a node
-with no edges, which cannot close a cycle. Programs that pass a socket before using it (WebKit,
-and the usual hand-over of a fresh connection) are unaffected.
+collects this; we refuse it with `Loop`: before a message with handles is queued, the sockets
+passed, and whatever their queues hold in turn, are searched for the endpoint it is queued for.
+Only a sender adds such a link and senders take one lock, so no cycle can close. The first rule
+here (pass only sockets whose queue holds no handles) was cheaper but too strict: WebKit passes
+connections that already have shared memory queued, and every such hand-over failed, which hung
+page loads.
 
 A chain of sockets each holding the next can be as long as a process likes, so queued files are
 released from a list, not by recursion on the 96 KiB kernel stack.

@@ -3,14 +3,13 @@
 //! connect to: a pair is made, and ends travel by inheritance or in a message.
 //!
 //! Passing a file in a message keeps it open while the message is queued. To keep a socket from
-//! holding itself open for ever, a local socket may only be passed while its own queue holds no
-//! files, and never into its own queue: every "holds" link is then made with a target that holds
-//! nothing, so no cycle can close.
+//! holding itself open for ever, a message is refused if it would close a loop: if the endpoint
+//! it is queued for is among the sockets passed, or is held by their queues, however deeply.
 
 use super::*;
 use crate::sync::{IrqLock, SpinLock, WaitQueue};
 use abi::sock;
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeSet, VecDeque};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Bytes a direction holds before the sender waits (also the largest message).
@@ -69,6 +68,9 @@ pub struct UnixSocket {
     rcv_timeout_ms: AtomicU64,
     snd_timeout_ms: AtomicU64,
 }
+
+/// Most sockets one message's check will look through before giving up and refusing it.
+const MAX_WALK: usize = 1024;
 
 /// Serialises messages that carry files, so the check for cycles and the insertion are one step.
 static PASSING: SpinLock<()> = SpinLock::new(());
@@ -147,9 +149,11 @@ impl UnixSocket {
             let want = if p.seqpacket { data.len() + PACKET_COST } else { PACKET_COST + 1 };
             {
                 let passing = files.as_ref().is_some_and(|f| !f.is_empty());
+                // Declared before the lock, so that what the check held is let go after it.
+                let mut held = Vec::new();
                 let _order = passing.then(|| PASSING.lock());
                 if passing {
-                    self.check_passable(files.as_deref().unwrap_or_default())?;
+                    self.check_passable(files.as_deref().unwrap_or_default(), &mut held)?;
                 }
                 let mut q = p.queue[to].lock();
                 if q.refused {
@@ -186,14 +190,28 @@ impl UnixSocket {
         }
     }
 
-    /// Refuse files that would let a socket keep itself open (see the top of this file).
-    fn check_passable(&self, files: &[Arc<dyn FileOps>]) -> Result<()> {
-        for f in files {
-            if let Some(s) = f.unix() {
-                let into_itself = Arc::ptr_eq(&s.pair, &self.pair) && s.side == self.peer();
-                if into_itself || s.pair.queue[s.side].lock().packets.iter().any(|p| !p.files.is_empty()) {
+    /// Refuse files that would let a socket keep itself open (see the top of this file). The
+    /// sockets found in queues are left in `held` for the caller to drop outside the locks.
+    /// Only a sender adds to what a queue holds, and it has `PASSING`, so the answer stays true.
+    fn check_passable(&self, files: &[Arc<dyn FileOps>], held: &mut Vec<Arc<dyn FileOps>>) -> Result<()> {
+        let to = (Arc::as_ptr(&self.pair), self.peer());
+        let mut seen = BTreeSet::new();
+        held.extend(files.iter().filter(|f| f.unix().is_some()).cloned());
+        let mut next = 0;
+        while next < held.len() {
+            let file = held[next].clone();
+            next += 1;
+            let Some(s) = file.unix() else { continue };
+            let end = (Arc::as_ptr(&s.pair), s.side);
+            if end == to {
+                return Err(Errno::Loop);
+            }
+            if seen.insert(end) {
+                if seen.len() > MAX_WALK {
                     return Err(Errno::Loop);
                 }
+                let q = s.pair.queue[s.side].lock();
+                held.extend(q.packets.iter().flat_map(|p| &p.files).filter(|f| f.unix().is_some()).cloned());
             }
         }
         Ok(())

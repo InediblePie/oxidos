@@ -82,7 +82,7 @@ fn parse(args: &[String]) -> Option<Vec<Step>> {
 #[cfg(target_os = "rustos")]
 fn run(steps: Vec<Step>) -> std::io::Result<()> {
     use gui::proto::{ToClient, receive, send};
-    let mut server = gui::client::connect()?;
+    let mut server = gui::client::connect_control()?;
     for step in steps {
         match step {
             Step::Sleep(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),

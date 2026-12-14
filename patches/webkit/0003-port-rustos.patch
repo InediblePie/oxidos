@@ -23,6 +23,23 @@ diff -ruN a/Source/CMakeLists.txt b/Source/CMakeLists.txt
  if (ENABLE_WEBDRIVER)
      add_subdirectory(WebDriver)
  endif ()
+diff -ruN a/Source/WTF/wtf/RedBlackTree.h b/Source/WTF/wtf/RedBlackTree.h
+--- a/Source/WTF/wtf/RedBlackTree.h
++++ b/Source/WTF/wtf/RedBlackTree.h
+@@ -286,6 +286,13 @@
+         } else if (y->color() == Black)
+             removeFixup(x, xParent);
+ 
++        // The node leaves the tree: it must not go on holding its former neighbours. The
++        // links are CheckedPtrs, so a neighbour destroyed first would be left as a zeroed
++        // zombie, and dropping the link later would crash.
++        z->setLeft(nullptr);
++        z->setRight(nullptr);
++        z->setParent(nullptr);
++
+         return z;
+     }
+     
 diff -ruN a/Source/WebCore/CMakeLists.txt b/Source/WebCore/CMakeLists.txt
 --- a/Source/WebCore/CMakeLists.txt
 +++ b/Source/WebCore/CMakeLists.txt

@@ -10,6 +10,7 @@
 #include "BrowserView.h"
 #include "Gui.h"
 #include "Keys.h"
+#include "Privileges.h"
 #include <cairo.h>
 #include <chrono>
 #include <cmath>
@@ -123,13 +124,18 @@ void appendUTF8(std::string& out, char32_t c)
 
 class Window final : public Client {
 public:
-    int run(const std::string& url)
+    bool connect()
     {
         std::string error;
         if (!m_gui.open(error)) {
             fprintf(stderr, "browser: %s\n", error.c_str());
-            return 1;
+            return false;
         }
+        return true;
+    }
+
+    int run(const std::string& url)
+    {
         createWindow();
         m_view = View::create(*this, m_width, m_height - toolbarHeight);
         if (url.empty()) {
@@ -653,8 +659,12 @@ private:
 
 int runWindow(const std::string& url)
 {
-    initialize();
     static Window window;
+    // The desktop's secret is read as whoever started the browser; then root is given up,
+    // before the engine reads or writes anything.
+    if (!window.connect() || !leaveRoot())
+        return 1;
+    initialize();
     return window.run(url);
 }
 

@@ -587,6 +587,31 @@ static void spawn_race_tests(const char *self) {
     close(p[1]);
 }
 
+/* MAP_FIXED replaces what is mapped at the address, and only that. */
+static void fixed_map_tests(void) {
+    const size_t page = 4096;
+    char *a = mmap(NULL, 4 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(a != MAP_FAILED);
+    memset(a, 'x', 4 * page);
+    char *b = mmap(a + page, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    CHECK(b == a + page);
+    if (b == a + page) {
+        CHECK(a[page - 1] == 'x' && b[0] == 0 && b[2 * page - 1] == 0 && a[3 * page] == 'x');
+        b[0] = 'y';
+        CHECK(b[0] == 'y');
+    }
+    /* A reservation without access, made usable piece by piece. */
+    char *r = mmap(NULL, 4 * page, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(r != MAP_FAILED);
+    CHECK(mmap(r + 2 * page, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == r + 2 * page);
+    r[2 * page] = 1;
+    /* Without MAP_FIXED a taken address is only a wish. */
+    char *c = mmap(a, page, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(c != MAP_FAILED && c != a && a[0] == 'x');
+    CHECK(mmap(a + 1, page, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED);
+    CHECK(munmap(a, 4 * page) == 0 && munmap(r, 4 * page) == 0 && munmap(c, page) == 0);
+}
+
 static void ipc_tests(void) {
     int s[2], q[2], fds[4], n, got, fl;
     char b[64];
@@ -661,6 +686,31 @@ static void ipc_tests(void) {
     CHECK(send_fds(u[0], "x", 1, &t[0], 1) == 1);       /* u[1] holds t[0] */
     CHECK(send_fds(t[1], "x", 1, &u[1], 1) == -1 && errno == ELOOP);
     close(t[0]); close(t[1]); close(u[0]); close(u[1]);
+
+    /* one that already has a file queued can still be handed on (a new connection often has) */
+    CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, t) == 0);
+    CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, u) == 0);
+    CHECK(pipe(q) == 0);
+    CHECK(send_fds(t[0], "p", 1, &q[1], 1) == 1);       /* queued for t[1] */
+    CHECK(send_fds(u[0], "s", 1, &t[1], 1) == 1);
+    close(t[1]); close(q[1]);
+    n = 1;
+    CHECK(recv_fds(u[1], b, sizeof b, fds, &n, 0, &fl) == 1 && n == 1);
+    int handed = fds[0];
+    n = 1;
+    CHECK(recv_fds(handed, b, sizeof b, fds, &n, 0, &fl) == 1 && n == 1);
+    CHECK(write(fds[0], "!", 1) == 1 && read(q[0], b, 1) == 1 && b[0] == '!');
+    close(fds[0]); close(handed); close(q[0]); close(t[0]); close(u[0]); close(u[1]);
+
+    /* but no loop closes through a chain: t[1] holds u[1], which holds v[1] */
+    int v[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, t) == 0);
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, u) == 0);
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, v) == 0);
+    CHECK(send_fds(t[0], "x", 1, &u[1], 1) == 1);
+    CHECK(send_fds(u[0], "x", 1, &v[1], 1) == 1);
+    CHECK(send_fds(v[0], "x", 1, &t[1], 1) == -1 && errno == ELOOP);
+    close(t[0]); close(t[1]); close(u[0]); close(u[1]); close(v[0]); close(v[1]);
 
     /* a long chain of sockets inside sockets is taken apart without recursion */
     int outer[2], inner[2];
@@ -822,6 +872,7 @@ int main(int argc, char **argv, char **envp) {
     lookup_tests();
     ipc_tests();
     self_path_tests(argv[0]);
+    fixed_map_tests();
 
     /* setjmp/longjmp, errno, TLS */
     int r = setjmp(jb);

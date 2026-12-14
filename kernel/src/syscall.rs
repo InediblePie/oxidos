@@ -724,7 +724,7 @@ fn sys_poll(ptr: u64, count: u64, timeout_ms: i64) -> SysResult {
 fn sys_mmap(me: &Proc, a: [u64; 6]) -> SysResult {
     let [handle, offset, len, prot, flags, hint] = a;
     let prot = prot as u32;
-    if len == 0 || len > (1 << 40) || offset % 4096 != 0 || prot & !7 != 0 {
+    if len == 0 || len > (1 << 40) || offset % 4096 != 0 || prot & !(7 | abi::prot::FIXED) != 0 {
         return Err(Errno::Inval);
     }
     let shared = flags as u32 & abi::mmap::SHARED != 0;
@@ -745,8 +745,7 @@ fn sys_mmap(me: &Proc, a: [u64; 6]) -> SysResult {
         max_prot: abi::prot::READ | abi::prot::EXEC | if shared && oflags & abi::open::WRITE == 0 { 0 } else { abi::prot::WRITE },
     };
     let mut vmas = me.vmas.lock();
-    me.charge_check(&vmas, len)?;
-    let base = me.place(&vmas, len, hint)?;
-    vmas.insert(base, len, prot, crate::umem::Back::File(map)).map_err(|_| Errno::Inval)?;
+    let base = me.make_room(&mut vmas, len, prot, hint)?;
+    vmas.insert(base, len, prot & !abi::prot::FIXED, crate::umem::Back::File(map)).map_err(|_| Errno::Inval)?;
     Ok(base)
 }

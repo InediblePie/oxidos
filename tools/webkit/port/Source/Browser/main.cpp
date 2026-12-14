@@ -9,12 +9,14 @@
 
 #include "BrowserView.h"
 #include "Crash.h"
+#include "Privileges.h"
 #include "Window.h"
 
 #include <cairo.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <string>
 #include <unistd.h>
 
@@ -22,7 +24,7 @@ namespace {
 
 class Screenshot final : public Browser::Client {
 public:
-    Screenshot(const char* file, int width, int height)
+    Screenshot(FILE* file, int width, int height)
         : m_file(file)
         , m_width(width)
         , m_height(height)
@@ -61,8 +63,13 @@ private:
         auto* context = cairo_create(surface);
         m_view->paint(context, 0, 0, m_width, m_height);
         cairo_destroy(context);
-        auto status = cairo_surface_write_to_png(surface, m_file);
+        auto write = [](void* file, const unsigned char* data, unsigned length) {
+            return fwrite(data, 1, length, static_cast<FILE*>(file)) == length ? CAIRO_STATUS_SUCCESS : CAIRO_STATUS_WRITE_ERROR;
+        };
+        auto status = cairo_surface_write_to_png_stream(surface, write, m_file);
         cairo_surface_destroy(surface);
+        if (fclose(m_file) && status == CAIRO_STATUS_SUCCESS)
+            status = CAIRO_STATUS_WRITE_ERROR;
 
         auto state = m_view->state();
         printf("title \"%s\"\nurl %s\n", state.title.c_str(), state.url.c_str());
@@ -74,7 +81,7 @@ private:
         _exit(status == CAIRO_STATUS_SUCCESS && m_error.empty() ? 0 : 1);
     }
 
-    const char* m_file;
+    FILE* m_file;
     int m_width;
     int m_height;
     bool m_finished { false };
@@ -98,11 +105,21 @@ int main(int argc, char** argv)
     if (status >= 0)
         return status;
 
+    Browser::reapChildren();
     if (argc >= 4 && !strcmp(argv[1], "--screenshot")) {
         int width = argc > 4 ? atoi(argv[4]) : 900;
         int height = argc > 5 ? atoi(argv[5]) : 600;
+        // Opened with the rights of whoever asked for it, before those are given up.
+        FILE* file = fopen(argv[3], "wb");
+        if (!file) {
+            perror(argv[3]);
+            return 1;
+        }
+        fcntl(fileno(file), F_SETFD, FD_CLOEXEC);
+        if (!Browser::leaveRoot())
+            return 1;
         Browser::initialize();
-        return Screenshot(argv[3], width, height).run(Browser::addressFromInput(argv[2]));
+        return Screenshot(file, width, height).run(Browser::addressFromInput(argv[2]));
     }
 
     if (argc > 2 || (argc == 2 && argv[1][0] == '-')) {

@@ -856,6 +856,9 @@ pub mod prot {
     pub const READ: u32 = 1;
     pub const WRITE: u32 = 2;
     pub const EXEC: u32 = 4;
+    /// Added to the protection argument of `map` and `mmap`: the area goes exactly at the
+    /// (page-aligned) hint, replacing whatever is mapped there.
+    pub const FIXED: u32 = 0x100;
 }
 
 #[repr(u32)]

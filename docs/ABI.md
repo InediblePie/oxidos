@@ -102,7 +102,7 @@ Small integers per process, referring to open file descriptions (files, director
 - `spawn` loads an ELF from the VFS. The child gets only the handles listed in `SpawnArgs.handles` as `(parent_handle, child_handle)` pairs, inherits the cwd, and starts with a fresh address space. There is no `fork`.
 - `wait` returns `Child` if there are no children, `Intr` if the caller was killed meanwhile. Exited processes stay zombies until waited for; orphans are adopted by pid 1.
 - `kill` is unconditional termination (no signals, no handlers): the target exits with status -9 the next time it would return to user mode, and blocking calls are interrupted. pid 1 cannot be killed.
-- `map` places the pages at `hint` if that range is page-aligned, at or above `0x0000_1000_0000_0000` and free; otherwise at the lowest free address (first fit over the process's VMA map, so address space freed by `unmap` is reused). Pages are zeroed and allocated lazily on first touch (a first read maps a shared zero page). A fault outside any mapping, or against its protection, kills the process (139). `unmap` accepts any sub-range of mapped areas (splitting them) and ignores unmapped parts. `mprotect(addr, len, prot)` (42) needs the whole range mapped (`NoMem` otherwise).
+- `map` places the pages at `hint` if that range is page-aligned, at or above `0x0000_1000_0000_0000` and free; otherwise at the lowest free address (first fit over the process's VMA map, so address space freed by `unmap` is reused). With `abi::prot::FIXED` added to `prot` (`map` and `mmap`, v12) the area goes exactly at `hint` (page-aligned, at or above that address, else `Inval`), replacing whatever is mapped there. Pages are zeroed and allocated lazily on first touch (a first read maps a shared zero page). A fault outside any mapping, or against its protection, kills the process (139). `unmap` accepts any sub-range of mapped areas (splitting them) and ignores unmapped parts. `mprotect(addr, len, prot)` (42) needs the whole range mapped (`NoMem` otherwise).
 - Blocking reads on pipes and the console are interruptible only by `kill`.
 - Errors: `Errno` values follow Linux numbering where an equivalent exists (`Again` = 11, `TimedOut` = 110).
 
@@ -240,8 +240,10 @@ A local socket works with `read`, `write`, `close`, `dup`, `poll`, `fcntl`, `fst
 `setsockopt` (timeouts). A `write` or `read` on a `SEQPACKET` socket is one packet. Each
 direction holds 64 KiB. There are no names to `bind` or `connect` to.
 
-A queued handle keeps its file open. So that no socket can keep itself open, a local socket may
-only be passed while its own queue holds no handles, and never into its own queue (`Loop`).
+A queued handle keeps its file open. So that no socket can keep itself open, `sendmsg` fails with
+`Loop` if it would close a cycle: the endpoint the message is queued for is one of the sockets
+passed, or is held by their queues, directly or through further sockets. A socket that merely has
+handles queued may be passed.
 
 The handle limit is 1024 per process.
 

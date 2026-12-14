@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>hop</title>
+<p>Moves from one site to the next: each gets a page process of its own.</p>
+<script>
+const n = +(location.hash.slice(1) || 0);
+if (n < 12)
+    setTimeout(() => { location = `http://h${n % 4}.test:${location.port}/hop.html#${n + 1}`; }, 500);
+else
+    fetch('/typed?hopped');
+</script>

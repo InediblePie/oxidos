@@ -50,7 +50,11 @@ bool Connection::open(std::string& error)
     }
     server.sin_port = htons(atoi(address.c_str() + colon + 1));
 
-    m_socket = socket(AF_INET, SOCK_STREAM, 0);
+    // Neither the connection nor the secret is for the processes that show web content.
+    unsetenv("GUI_COOKIE");
+    unsetenv("GUI_DISPLAY");
+
+    m_socket = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (m_socket < 0 || connect(m_socket, reinterpret_cast<sockaddr*>(&server), sizeof server)) {
         error = std::string("cannot connect to the GUI: ") + strerror(errno);
         return false;

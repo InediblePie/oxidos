@@ -114,6 +114,7 @@ struct Server {
     sampled: Instant,
     children: Vec<(String, Child)>,
     address: String,
+    /// What programs started here are given.
     cookie: String,
     quit: bool,
     presented_at: Instant,
@@ -158,16 +159,27 @@ fn paint_wallpaper(canvas: &mut Canvas, fonts: &Fonts, prefs: &Prefs) {
     look::wallpaper(canvas, fonts, &prefs.wallpaper, PANEL);
 }
 
-fn client_thread(id: u32, mut stream: TcpStream, cookie: String, tx: Sender<Msg>) {
+/// The two secrets a client can present.
+#[derive(Clone)]
+struct Cookies {
+    /// Given to the programs the desktop starts.
+    apps: String,
+    /// In the run file, which only root can read (`guictl`): may also drive the desktop.
+    control: String,
+}
+
+fn client_thread(id: u32, mut stream: TcpStream, cookies: Cookies, tx: Sender<Msg>) {
     let Ok(Some(hello)) = receive(&mut stream) else { return };
-    match ToServer::decode(&hello) {
-        Some(ToServer::Hello { cookie: c }) if c == cookie => {}
+    let control = match ToServer::decode(&hello) {
+        Some(ToServer::Hello { cookie: c }) if c == cookies.control => true,
+        Some(ToServer::Hello { cookie: c }) if c == cookies.apps => false,
         _ => return,
-    }
+    };
     // Writing has a thread of its own, so a client that does not read cannot stop the server.
     let (out, rx) = channel::<Vec<u8>>();
     let Ok(mut writer) = stream.try_clone() else { return };
     let Ok(handle) = stream.try_clone() else { return };
+    let refuse = out.clone();
     std::thread::spawn(move || {
         while let Ok(m) = rx.recv() {
             if send(&mut writer, &m).is_err() {
@@ -180,6 +192,14 @@ fn client_thread(id: u32, mut stream: TcpStream, cookie: String, tx: Sender<Msg>
     }
     while let Ok(Some(body)) = receive(&mut stream) {
         let Some(m) = ToServer::decode(&body) else { break };
+        // A program may show windows, but not type into other programs' windows, write
+        // files as the desktop's user (root) or end the session: it may be running what
+        // came from the network.
+        if !control && matches!(m, ToServer::Inject { .. } | ToServer::Screenshot(_) | ToServer::Quit) {
+            let refused = ToClient::Done { ok: false, message: "only guictl, run as root, may do that".into() };
+            let _ = refuse.send(refused.encode());
+            continue;
+        }
         if tx.send(Msg::Client(id, m)).is_err() {
             return;
         }
@@ -187,15 +207,15 @@ fn client_thread(id: u32, mut stream: TcpStream, cookie: String, tx: Sender<Msg>
     let _ = tx.send(Msg::Gone(id));
 }
 
-fn listen(cookie: String, tx: Sender<Msg>) -> io::Result<String> {
+fn listen(cookies: Cookies, tx: Sender<Msg>) -> io::Result<String> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let address = listener.local_addr()?.to_string();
     std::thread::spawn(move || {
         for (id, stream) in (1u32..).zip(listener.incoming()) {
             let Ok(stream) = stream else { continue };
             let _ = stream.set_nodelay(true);
-            let (cookie, tx) = (cookie.clone(), tx.clone());
-            std::thread::spawn(move || client_thread(id, stream, cookie, tx));
+            let (cookies, tx) = (cookies.clone(), tx.clone());
+            std::thread::spawn(move || client_thread(id, stream, cookies, tx));
         }
     });
     Ok(address)
@@ -251,13 +271,15 @@ impl Server {
             None
         };
 
-        let cookie = random_cookie()?;
-        let address = listen(cookie.clone(), tx.clone())?;
+        let cookies = Cookies { apps: random_cookie()?, control: random_cookie()? };
+        let cookie = cookies.apps.clone();
+        let control = cookies.control.clone();
+        let address = listen(cookies, tx.clone())?;
         // Root can attach from a login elsewhere (guictl).
         // Closed to others before the secret is in it.
         File::create(RUN_FILE)?;
         std::os::rustos::fs::chmod(RUN_FILE, 0o600)?;
-        std::fs::write(RUN_FILE, format!("{address} {cookie}\n"))?;
+        std::fs::write(RUN_FILE, format!("{address} {control}\n"))?;
         read_input(Input::open()?, tx);
 
         let info = format!("{}  {w}x{h}", gpu.info.name());

@@ -528,7 +528,9 @@ const MAP_ANONYMOUS: c_int = 0x20;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) -> *mut c_void {
-    let hint = if flags & MAP_FIXED != 0 || !addr.is_null() { addr as u64 } else { 0 };
+    // Without MAP_FIXED the address is only a wish; with it, what is there gets replaced.
+    let hint = addr as u64;
+    let prot = prot as u32 | if flags & MAP_FIXED != 0 { abi::prot::FIXED } else { 0 };
     let r = if flags & MAP_ANONYMOUS != 0 {
         call(nr::MAP, [len as u64, prot as u64, hint, 0, 0, 0])
     } else {

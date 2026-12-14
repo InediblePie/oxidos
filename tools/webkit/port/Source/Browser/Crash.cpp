@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
+#include <pthread.h>
 #include <signal.h>
 #include <ucontext.h>
 #include <unistd.h>
@@ -44,9 +45,19 @@ void crashed(int number, siginfo_t*, void* context)
     auto start = reinterpret_cast<uintptr_t>(__ehdr_start);
     auto end = reinterpret_cast<uintptr_t>(etext);
     auto* stack = reinterpret_cast<const uintptr_t*>(registers->rsp);
-    // The top of the stack may be closer than this; a fault then ends the program, with what
-    // was found already written.
-    for (int i = 0, found = 0; i < 8192 && found < 48; ++i) {
+    // Not past the top of this thread's stack.
+    uintptr_t top = registers->rsp + 0x10000;
+    pthread_attr_t attributes;
+    if (!pthread_getattr_np(pthread_self(), &attributes)) {
+        void* base = nullptr;
+        size_t size = 0;
+        uintptr_t end_of_stack = 0;
+        if (!pthread_attr_getstack(&attributes, &base, &size))
+            end_of_stack = reinterpret_cast<uintptr_t>(base) + size;
+        if (end_of_stack > registers->rsp && end_of_stack < top)
+            top = end_of_stack;
+    }
+    for (int i = 0, found = 0; registers->rsp + (i + 1) * sizeof(uintptr_t) <= top && found < 48; ++i) {
         uintptr_t word = stack[i];
         if (word <= start || word >= end)
             continue;

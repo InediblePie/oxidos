@@ -533,14 +533,26 @@ pub fn webkit_browser_test() {
         std::env::set_var("RUSTOS_BOOT_TIMEOUT", "600");
     }
     let esp = crate::image(false, "");
-    let img = crate::rootimg::disk_with("webkit-browser-disk.img", &esp, false, None, crate::rootimg::install_browser);
+    let img = crate::rootimg::disk_with("webkit-browser-disk.img", &esp, false, None, |stage| {
+        crate::rootimg::install_browser(stage);
+        // Four names for this host, so that the pages there are four different sites.
+        let hosts = stage.join("etc/hosts");
+        let mut text = fs::read_to_string(&hosts).unwrap_or_default();
+        text.push_str("10.0.2.2 h0.test h1.test h2.test h3.test\n");
+        fs::write(&hosts, text).unwrap();
+        // Run by the desktop, so with what it gives to programs. Without the file that only
+        // root reads, `guictl` has nothing but that to show.
+        let probe = "mv /run/gui.display /run/gui.hidden\nguictl type x\necho probe status $?\nmv /run/gui.hidden /run/gui.display\n";
+        fs::write(stage.join("root/probe.sh"), probe).unwrap();
+    });
     let cmd = crate::qemu_base(&esp, &img);
     let site = format!("http://10.0.2.2:{port}");
     let network = format!("browser --screenshot {site}/moved /root/net.png");
     let drawing = format!("browser --screenshot {site}/render-test.html /root/page.png 900 520");
     // The window: opened on the desktop, then the page's field (where the desktop puts its first
     // window) is clicked and typed into, which the page reports to the server.
-    let window = format!("startgui \"browser {site}/network-test.html\" &");
+    let window = format!("startgui \"browser {site}/network-test.html\" \"sh /root/probe.sh\" &");
+    let hopping = format!("startgui \"browser {site}/hop.html\" &");
     let commands = [
         "sleep 3",
         &network,
@@ -553,8 +565,16 @@ pub fn webkit_browser_test() {
         "sleep 3",
         "guictl screenshot /root/window.png",
         "sleep 2",
+        "ps",
         "guictl quit",
         "sleep 2",
+        "cat /tmp/gui.log",
+        "rm /tmp/gui.log",
+        &hopping,
+        "sleep 30",
+        "guictl quit",
+        "sleep 2",
+        "cat /tmp/gui.log",
         "sync",
         "poweroff",
     ];
@@ -564,15 +584,26 @@ pub fn webkit_browser_test() {
     need(
         &clean,
         "webkit-browser-test",
-        &["title \"fetched 42 cookie true storage value module 42\"", "network status 0", "title \"scripts ran\"", "drawing status 0"],
+        &["title \"fetched 42 cookie true storage value module 42\"", "network status 0", "title \"scripts ran\"", "drawing status 0", "only guictl, run as root, may do that"],
     );
+    // `ps` lines of the browser: PID PPID USER STATE NAME. It gives up root (uid 900).
+    let users: Vec<&str> = clean.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).filter(|w| w.len() == 5 && w[4] == "browser").map(|w| w[2]).collect();
+    if users.len() < 3 || users.iter().any(|u| *u != "900") {
+        die(&format!("webkit-browser-test: the browser's three processes should run as user 900, found {users:?}"));
+    }
+    if clean.contains("crash: signal") {
+        die("webkit-browser-test: a browser process crashed (console: target/webkit-browser-test.console.log)");
+    }
     if !reported.lines().any(|l| l == "typed hello") {
         die(&format!("webkit-browser-test: what was typed in the window did not reach the page (console: target/webkit-browser-test.console.log); the server heard: {reported:?}"));
+    }
+    if !reported.lines().any(|l| l == "typed hopped") {
+        die(&format!("webkit-browser-test: moving from site to site stopped short; the server heard: {reported:?}"));
     }
     for (file, name) in [("/root/net.png", "browser-network.png"), ("/root/page.png", "browser-page.png"), ("/root/window.png", "browser-window.png")] {
         save_picture(&img, file, &root().join("target/webkit").join(name), "webkit-browser-test");
     }
-    println!("xtask: webkit-browser-test PASSED (pages load over HTTP and run on rustos, and the window takes clicks and keys; pictures in target/webkit/)");
+    println!("xtask: webkit-browser-test PASSED (pages load over HTTP and run on rustos without root, the window takes clicks and keys and moves between sites; pictures in target/webkit/)");
 }
 
 /// Copy a PNG out of a test disk, failing if there is none worth the name.

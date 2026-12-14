@@ -16,13 +16,51 @@ last two looking as they do elsewhere. JavaScript runs with all JIT tiers; `fetc
 215 MiB (window 9, page 172, network 29) and use about 1 % of the four virtual CPUs when idle.
 
 **On the laptop** (2026-12-13, put there over SSH, cable network, Intel graphics): pages load over
-HTTPS, the window takes clicks, keys and the wheel (driven by `guictl`), back works, a Wikipedia
-article loads and is saved as a picture in about 4 s, 40 launches in a row succeeded. Not tried
-there: the laptop's own touchpad and keyboard, how smooth scrolling feels, Wi-Fi. Nothing is
-committed.
+HTTPS, the window takes clicks, keys and the wheel (driven by `guictl`), back works, 40 launches
+in a row succeeded. After the fixes noted under "Porting notes", one session went through Wikipedia, GitHub, Hacker
+News, DuckDuckGo, YouTube and copy.sh/v86 and back to Wikipedia with no error. Not tried there:
+the laptop's own touchpad and keyboard, how smooth scrolling feels, Wi-Fi.
 
-**Next:** run the page and network processes without root (below), then the other gaps under
-"What the browser still lacks".
+**It does not run as root.** `startgui` needs root, so the window process connects to the desktop
+and then, like a screenshot run, switches to user 900 with its home in `/var/browser`
+(`Browser/Privileges.cpp`) before WebKit starts. Its desktop cookie cannot type, click, take
+screenshots or quit (`docs/GUI.md`). This is one unprivileged user for all three processes, not a
+sandbox between them.
+
+**Next:** the items under "Known issues", then the gaps under "What the browser still lacks".
+
+## Known issues
+
+To be fixed or explained; missing features are listed further down.
+
+**Pages**
+- [ ] YouTube's home page stays at grey placeholders (seen on the laptop). The user also saw it crash
+      with the first build; no crash there since the fixes below, but no cause was tied to that
+      report. Not diagnosed. A first step would be to print the page's console messages (WebKit's
+      `LogsPageMessagesToSystemConsole` preference) and look for a JavaScript error or a missing API.
+- [ ] copy.sh/v86: the machine list shows, but booting the Linux image in the emulator stopped at
+      "Booting the kernel" with 0.0 mIPS (seen in QEMU before the `Loop` fix; not retried since).
+      Not diagnosed.
+- [ ] Seen once on the laptop, before the `Loop` fix: "Error sending IPC message: bad file
+      descriptor", then every further site showed "WebKit encountered an internal error"
+      (`internallyFailedLoadTimerFired`). It may have followed from that bug; the cause was never
+      shown. If it returns, find which connection was closed while still in use.
+- [ ] Emoji show as boxes, for example on Wikipedia's donation banner.
+
+**Security**
+- [ ] No sandbox between the three processes: they all run as user 900, so a page that takes over
+      its page process can reach the cookies and storage of every site.
+- [ ] Everyone who starts the browser from the desktop shares one profile, `/var/browser`.
+- [ ] Started as root, `file://` addresses open only what user 900 can read, so not files in
+      `/root` or in a closed home directory. A file chooser or downloads will need a way around it.
+
+**Testing**
+- [ ] `webkit-browser-test` does not cover a long session or a cache left by an earlier run, where
+      the tree crash and the `Loop` hang (see "Porting notes") showed up. `user/ctest` covers the
+      kernel's side of the hang and of `MAP_FIXED`.
+- [ ] On the laptop, not tried: its own touchpad and keyboard, scrolling smoothness, Wi-Fi.
+
+**System limits that affect it** are under "Known gaps in rust_os" (no AVX, one locale, no IPv6).
 
 ## Using it
 
@@ -33,12 +71,10 @@ committed.
   Addresses get `https://`, numbered ones and `localhost` get `http://`.
 - Ctrl-L address bar, Ctrl-R reload, Ctrl-W or Ctrl-Q close, Alt-Left/Right back and forward.
 - Without a window: `browser --screenshot ADDRESS FILE.png [WIDTH HEIGHT]`.
-- Cookies and site storage are in `~/.local/share/browser`, the cache in `~/.cache/browser`.
+- Cookies and site storage are in `~/.local/share/browser`, the cache in `~/.cache/browser`; started
+  as root, `~` is `/var/browser`, and a screenshot file is still written where root asked.
 
 ## What the browser still lacks
-- **No sandbox, and it runs as root from the desktop.** `startgui` needs root and its programs
-  inherit it, so a flaw in WebKit that a page can reach gives the page the machine. The page and
-  network processes should switch to an unprivileged user.
 - Drop-down menus (`<select>`), context menus, JavaScript dialogs, file choosers, downloads.
 - Copy and paste with the desktop's clipboard; tabs and more than one window; bookmarks, history.
 - A certificate error shows curl's message on an error page; there is no way to see the
@@ -183,6 +219,14 @@ Kernel (ABI v12, ADR 0027): `socketpair`, `sendmsg`/`recvmsg` with handle passin
   (`pthread_getattr_np`).
 
 ## Porting notes
+- A process may pass a connection that already has handles queued on it. The kernel refused that
+  with `Loop` (to prevent cycles), WebKit printed "Error sending IPC message: error" and the load
+  hung: mostly with a warm cache, when answers are queued before the other end is handed over. The
+  kernel now refuses only real cycles.
+- bmalloc (WebAssembly memory) needs `MAP_FIXED` to replace what is there: rlibc treated the
+  address as a hint. `prot::FIXED` does it now.
+- WTF's `RedBlackTree::remove` leaves links in the removed node; with `CheckedPtr` links the
+  browser process aborted after many page loads. Patched to clear them.
 - `posix_spawn` in rlibc listed the open descriptors and then passed them by number: one closed
   by another thread in between made the launch fail (`EBADF`; about 4 launches in 10 on the laptop,
   rare in QEMU, and the browser then waited forever). It now uses `spawn2`'s `INHERIT`. A launch

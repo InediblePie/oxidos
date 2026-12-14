@@ -91,13 +91,36 @@ impl Process {
     }
 
     /// Reserve `len` bytes of lazily zero-filled memory. With a non-zero `hint` that is free the
-    /// area goes exactly there, otherwise at the lowest free address (first fit).
+    /// area goes exactly there, otherwise at the lowest free address (first fit). With
+    /// `prot::FIXED` it goes to `hint` in any case.
     pub fn map_region(&self, len: u64, prot: u32, hint: u64) -> Result<u64, Errno> {
         let mut vmas = self.vmas.lock();
-        self.charge_check(&vmas, len)?;
-        let base = self.place(&vmas, len, hint)?;
-        vmas.insert(base, len, prot, Back::Anon).map_err(|_| Errno::Inval)?;
+        let base = self.make_room(&mut vmas, len, prot, hint)?;
+        vmas.insert(base, len, prot & !abi::prot::FIXED, Back::Anon).map_err(|_| Errno::Inval)?;
         Ok(base)
+    }
+
+    /// Where a new area of `len` bytes goes. With `prot::FIXED` that is `hint`, after whatever
+    /// was mapped there has been removed (under the same lock: nothing else can take it).
+    pub(crate) fn make_room(&self, vmas: &mut Vmas, len: u64, prot: u32, hint: u64) -> Result<u64, Errno> {
+        if prot & abi::prot::FIXED == 0 {
+            self.charge_check(vmas, len)?;
+            return self.place(vmas, len, hint);
+        }
+        if !user_range_ok(hint, len) {
+            return Err(Errno::Inval);
+        }
+        self.remove_areas(vmas, hint, len)?;
+        self.charge_check(vmas, len)?;
+        Ok(hint)
+    }
+
+    fn remove_areas(&self, vmas: &mut Vmas, addr: u64, len: u64) -> Result<(), Errno> {
+        for v in vmas.remove(addr, len).map_err(|_| Errno::Inval)? {
+            self.writeback_area(&v);
+            self.free_pages(v.start, v.end);
+        }
+        Ok(())
     }
 
     pub(crate) fn place(&self, vmas: &Vmas, len: u64, hint: u64) -> Result<u64, Errno> {
@@ -123,12 +146,7 @@ impl Process {
             return Err(Errno::Inval);
         }
         let len = mm::align_up(len, 4096);
-        let mut vmas = self.vmas.lock();
-        for v in vmas.remove(addr, len).map_err(|_| Errno::Inval)? {
-            self.writeback_area(&v);
-            self.free_pages(v.start, v.end);
-        }
-        Ok(())
+        self.remove_areas(&mut self.vmas.lock(), addr, len)
     }
 
     /// Change the protection of a fully mapped range.

@@ -41,6 +41,10 @@ A session started from an SSH login ends when that login does.
 | `gterm [-e PROGRAM...]` | terminal (colours, alternate screen, scrollback with the wheel) |
 | `guictl` | drive a running GUI: `guictl screenshot /tmp/a.png`, `guictl move 100 200 click`, `guictl type "ls\n"`, `guictl quit` |
 
+Programs the desktop starts get a cookie that opens windows only. Typing, clicking, screenshots
+and quitting need the other cookie in `/run/gui.display`, which only root can read, so a program
+that gave up root (the browser) cannot drive the desktop.
+
 ## Settings
 They are kept in `/etc/gui.conf` (only root can change them) and apply at once: accent colour,
 wallpaper, time zone (a fixed offset from UTC; no daylight saving), clock form, units and

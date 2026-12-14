@@ -125,18 +125,33 @@ mod imp {
     use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
     use std::time::Instant;
 
+    /// Where the server is and its secret for control, which only root can read.
+    fn run_file() -> Option<(String, String)> {
+        let text = std::fs::read_to_string("/run/gui.display").ok()?;
+        let mut words = text.split_whitespace();
+        Some((words.next()?.to_string(), words.next()?.to_string()))
+    }
+
+    /// What a program started by the server was given.
+    fn environment() -> Option<(String, String)> {
+        Some((std::env::var("GUI_DISPLAY").ok()?, std::env::var("GUI_COOKIE").ok()?))
+    }
+
     /// Open a connection to the display server and say hello.
     pub fn connect() -> io::Result<TcpStream> {
-        let (address, cookie) = match (std::env::var("GUI_DISPLAY"), std::env::var("GUI_COOKIE")) {
-            (Ok(a), Ok(c)) => (a, c),
-            // Not started by the server (a login over the network): root may still read where
-            // it is.
-            _ => {
-                let text = std::fs::read_to_string("/run/gui.display").map_err(|_| io::Error::other("no GUI is running (start one with startgui)"))?;
-                let mut words = text.split_whitespace();
-                (words.next().unwrap_or_default().to_string(), words.next().unwrap_or_default().to_string())
-            }
-        };
+        // Not started by the server (a login over the network): root may still read where
+        // it is.
+        hello(environment().or_else(run_file))
+    }
+
+    /// A connection that may also drive the desktop (`guictl`): root's, also from a terminal
+    /// on the desktop. Without the right to it, an ordinary one, which the server limits.
+    pub fn connect_control() -> io::Result<TcpStream> {
+        hello(run_file().or_else(environment))
+    }
+
+    fn hello(display: Option<(String, String)>) -> io::Result<TcpStream> {
+        let (address, cookie) = display.ok_or_else(|| io::Error::other("no GUI is running (start one with startgui)"))?;
         let mut stream = TcpStream::connect(&address)?;
         send(&mut stream, &ToServer::Hello { cookie }.encode())?;
         Ok(stream)
@@ -353,7 +368,7 @@ mod imp {
 }
 
 #[cfg(target_os = "rustos")]
-pub use imp::{connect, run};
+pub use imp::{connect, connect_control, run};
 
 /// Windows exist only on rust_os.
 #[cfg(not(target_os = "rustos"))]
