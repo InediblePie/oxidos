@@ -503,3 +503,17 @@ pub unsafe extern "C" fn vswprintf(out: *mut WChar, cap: usize, fmt: *const WCha
 pub unsafe extern "C" fn swprintf(out: *mut WChar, cap: usize, fmt: *const WChar, args: ...) -> c_int {
     unsafe { vswprintf(out, cap, fmt, args) }
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mbstowcs(dst: *mut WChar, src: *const c_char, len: usize) -> usize {
+    let mut p = src;
+    // SAFETY: standard contract; `p` is a local copy of the string pointer.
+    unsafe { mbsrtowcs(dst, &mut p, len, core::ptr::null_mut()) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wcstombs(dst: *mut c_char, src: *const WChar, len: usize) -> usize {
+    let mut p = src;
+    // SAFETY: standard contract; `p` is a local copy of the string pointer.
+    unsafe { wcsrtombs(dst, &mut p, len, core::ptr::null_mut()) }
+}

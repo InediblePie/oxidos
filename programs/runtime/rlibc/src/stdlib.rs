@@ -94,6 +94,11 @@ pub extern "C" fn _Exit(code: c_int) -> ! {
 #[unsafe(no_mangle)]
 pub extern "C" fn abort() -> ! {
     crate::stdio::flush_all();
+    // `SIGABRT` first, so a handler can say where the program was. Should it return, or the
+    // signal be ignored or blocked, the program ends all the same.
+    crate::posix::raise(6);
+    crate::posix::signal(6, 0);
+    crate::posix::raise(6);
     sys::exit(134)
 }
 

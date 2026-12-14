@@ -14,6 +14,7 @@ mod cpuinfo;
 mod cpustate;
 mod kstack;
 mod futex;
+mod ipc;
 mod gdt;
 mod gpu;
 mod idt;

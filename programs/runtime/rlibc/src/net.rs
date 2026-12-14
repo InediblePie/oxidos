@@ -4,7 +4,7 @@
 use crate::alloc::{free, malloc};
 use crate::sys::{call, errno, set_errno};
 use abi::{SockAddr, sock, sys as nr};
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr;
 
 type socklen_t = u32;
@@ -49,6 +49,7 @@ const ENOPROTOOPT: c_int = 92;
 const EPROTONOSUPPORT: c_int = 93;
 const EOPNOTSUPP: c_int = 95;
 const EAFNOSUPPORT: c_int = 97;
+const AF_INET6: c_int = 10;
 
 fn fail(e: c_int) -> c_int {
     set_errno(e);
@@ -470,40 +471,75 @@ pub extern "C" fn inet_ntoa(a: u32) -> *mut c_char {
     }
 }
 
-/// IPv4 only: `AF_INET6` fails with `EAFNOSUPPORT`.
+/// The text forms of both families. (There are no IPv6 sockets, but programs parse addresses to
+/// judge them, and take any answer but 0 and 1 for success.)
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn inet_pton(family: c_int, p: *const c_char, out: *mut [u8; 4]) -> c_int {
-    if family != AF_INET {
+pub unsafe extern "C" fn inet_pton(family: c_int, p: *const c_char, out: *mut u8) -> c_int {
+    if family != AF_INET && family != AF_INET6 {
         return fail(EAFNOSUPPORT);
     }
-    // SAFETY: C string and the caller's `in_addr`.
+    // SAFETY: C string and the caller's `in_addr` (4 bytes) or `in6_addr` (16).
     unsafe {
-        match dns::parse_ipv4(text(p)) {
-            Some(a) => {
-                *out = a;
-                1
-            }
-            None => 0,
+        let text = text(p);
+        if family == AF_INET {
+            let Some(a) = dns::parse_ipv4(text) else { return 0 };
+            ptr::copy_nonoverlapping(a.as_ptr(), out, 4);
+        } else {
+            let Ok(a) = text.parse::<core::net::Ipv6Addr>() else { return 0 };
+            ptr::copy_nonoverlapping(a.octets().as_ptr(), out, 16);
         }
     }
+    1
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn inet_ntop(family: c_int, src: *const [u8; 4], out: *mut c_char, size: socklen_t) -> *const c_char {
-    if family != AF_INET {
-        set_errno(EAFNOSUPPORT);
-        return ptr::null();
+pub unsafe extern "C" fn inet_ntop(family: c_int, src: *const u8, out: *mut c_char, size: socklen_t) -> *const c_char {
+    let mut buffer = Text::default();
+    match family {
+        // SAFETY: the caller's `in_addr`.
+        AF_INET => buffer.len = dotted(unsafe { *src.cast::<[u8; 4]>() }, (&mut buffer.bytes[..16]).try_into().unwrap()),
+        AF_INET6 => {
+            // SAFETY: the caller's `in6_addr`.
+            let a = core::net::Ipv6Addr::from(unsafe { *src.cast::<[u8; 16]>() });
+            let _ = core::fmt::Write::write_fmt(&mut buffer, format_args!("{a}"));
+        }
+        _ => {
+            set_errno(EAFNOSUPPORT);
+            return ptr::null();
+        }
     }
-    let mut buffer = [0u8; 16];
-    // SAFETY: the caller's `in_addr`.
-    let n = dotted(unsafe { *src }, &mut buffer);
+    let n = buffer.len;
     if n >= size as usize {
         set_errno(ENOSPC);
         return ptr::null();
     }
     // SAFETY: `size` bytes at `out`, and `n + 1` fit.
-    unsafe { ptr::copy_nonoverlapping(buffer.as_ptr(), out as *mut u8, n + 1) };
+    unsafe {
+        ptr::copy_nonoverlapping(buffer.bytes.as_ptr(), out as *mut u8, n);
+        *out.add(n) = 0;
+    }
     out
+}
+
+/// Room for the longest address as text.
+struct Text {
+    bytes: [u8; 46],
+    len: usize,
+}
+
+impl Default for Text {
+    fn default() -> Text {
+        Text { bytes: [0; 46], len: 0 }
+    }
+}
+
+impl core::fmt::Write for Text {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let end = self.len + s.len();
+        self.bytes.get_mut(self.len..end).ok_or(core::fmt::Error)?.copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
 }
 
 // ---- netdb.h -----------------------------------------------------------------------------------
@@ -518,6 +554,7 @@ const AI_NUMERICSERV: c_int = 0x400;
 
 const EAI_BADFLAGS: c_int = -1;
 const EAI_NONAME: c_int = -2;
+const EAI_OVERFLOW: c_int = -12;
 const EAI_AGAIN: c_int = -3;
 const EAI_FAIL: c_int = -4;
 const EAI_FAMILY: c_int = -6;
@@ -656,7 +693,11 @@ fn resolve(host: &str) -> Result<Addresses, c_int> {
     Err(EAI_AGAIN)
 }
 
-/// A port number, or one of a few well-known service names (there is no `/etc/services`).
+/// The service names known here (there is no `/etc/services`), all over TCP except `domain`,
+/// which is UDP too.
+const SERVICES: [(&CStr, u16); 7] = [(c"domain", 53), (c"ftp", 21), (c"http", 80), (c"https", 443), (c"smtp", 25), (c"ssh", 22), (c"telnet", 23)];
+
+/// A port number, or one of the well-known service names.
 fn port_of(service: &str, numeric_only: bool) -> Option<u16> {
     if !service.is_empty() && service.bytes().all(|b| b.is_ascii_digit()) {
         return service.parse().ok();
@@ -664,10 +705,196 @@ fn port_of(service: &str, numeric_only: bool) -> Option<u16> {
     if numeric_only {
         return None;
     }
-    [("domain", 53), ("ftp", 21), ("http", 80), ("https", 443), ("smtp", 25), ("ssh", 22), ("telnet", 23)]
-        .into_iter()
-        .find(|(name, _)| *name == service)
-        .map(|(_, port)| port)
+    SERVICES.into_iter().find(|(name, _)| name.to_bytes() == service.as_bytes()).map(|(_, port)| port)
+}
+
+#[repr(C)]
+pub struct servent {
+    name: *const c_char,
+    aliases: *mut *mut c_char,
+    /// Network byte order.
+    port: c_int,
+    proto: *const c_char,
+}
+
+#[thread_local]
+static mut NO_ALIASES: [*mut c_char; 1] = [ptr::null_mut()];
+#[thread_local]
+static mut SERVENT: servent = servent { name: ptr::null(), aliases: ptr::null_mut(), port: 0, proto: ptr::null() };
+
+/// The `SERVICES` entry as a `servent`, if it is offered over `proto` (`NULL`: any).
+unsafe fn service_entry(name: &'static CStr, port: u16, proto: *const c_char) -> *mut servent {
+    // SAFETY: an optional C string.
+    let proto = (!proto.is_null()).then(|| unsafe { text(proto) });
+    let proto = match proto {
+        None | Some("tcp") => c"tcp",
+        Some("udp") if port == 53 => c"udp",
+        Some(_) => return ptr::null_mut(),
+    };
+    // SAFETY: thread-local results, valid until the next call on this thread.
+    unsafe {
+        let entry = &raw mut SERVENT;
+        entry.write(servent { name: name.as_ptr(), aliases: &raw mut NO_ALIASES as *mut *mut c_char, port: c_int::from(port.to_be()), proto: proto.as_ptr() });
+        entry
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn getservbyname(name: *const c_char, proto: *const c_char) -> *mut servent {
+    // SAFETY: C strings.
+    unsafe {
+        let name = text(name);
+        match SERVICES.into_iter().find(|(n, _)| n.to_bytes() == name.as_bytes()) {
+            Some((n, port)) => service_entry(n, port, proto),
+            None => ptr::null_mut(),
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn getservbyport(port: c_int, proto: *const c_char) -> *mut servent {
+    let port = u16::from_be(port as u16);
+    match SERVICES.into_iter().find(|(_, p)| *p == port) {
+        // SAFETY: an optional C string.
+        Some((n, port)) => unsafe { service_entry(n, port, proto) },
+        None => ptr::null_mut(),
+    }
+}
+
+#[repr(C)]
+pub struct hostent {
+    name: *mut c_char,
+    aliases: *mut *mut c_char,
+    addrtype: c_int,
+    length: c_int,
+    addr_list: *mut *mut c_char,
+}
+
+#[thread_local]
+static mut H_ERRNO: c_int = 0;
+#[thread_local]
+static mut HOSTENT: hostent = hostent { name: ptr::null_mut(), aliases: ptr::null_mut(), addrtype: 0, length: 0, addr_list: ptr::null_mut() };
+#[thread_local]
+static mut HOST_NAME: [u8; 256] = [0; 256];
+#[thread_local]
+static mut HOST_ADDRS: [[u8; 4]; dns::MAX_ADDRS] = [[0; 4]; dns::MAX_ADDRS];
+#[thread_local]
+static mut HOST_LIST: [*mut c_char; dns::MAX_ADDRS + 1] = [ptr::null_mut(); dns::MAX_ADDRS + 1];
+
+const HOST_NOT_FOUND: c_int = 1;
+const TRY_AGAIN: c_int = 2;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __h_errno_location() -> *mut c_int {
+    &raw mut H_ERRNO
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gethostbyname(name: *const c_char) -> *mut hostent {
+    // SAFETY: C string.
+    let name = unsafe { text(name) };
+    let found = match aton(name) {
+        Some(a) => Ok(Addresses::one(a)),
+        None if name.is_empty() || name.len() > 255 => Err(EAI_NONAME),
+        None => resolve(name),
+    };
+    // SAFETY: thread-local results, valid until the next call on this thread; `n` is at most
+    // `MAX_ADDRS` and the name fits.
+    unsafe {
+        let found = match found {
+            Ok(f) => f,
+            Err(e) => {
+                H_ERRNO = if e == EAI_AGAIN { TRY_AGAIN } else { HOST_NOT_FOUND };
+                return ptr::null_mut();
+            }
+        };
+        let text = &raw mut HOST_NAME as *mut u8;
+        ptr::copy_nonoverlapping(name.as_ptr(), text, name.len());
+        *text.add(name.len()) = 0;
+        let addresses = &raw mut HOST_ADDRS as *mut [u8; 4];
+        let list = &raw mut HOST_LIST as *mut *mut c_char;
+        for (i, &a) in found.list[..found.n].iter().enumerate() {
+            *addresses.add(i) = a;
+            *list.add(i) = addresses.add(i) as *mut c_char;
+        }
+        *list.add(found.n) = ptr::null_mut();
+        let entry = &raw mut HOSTENT;
+        entry.write(hostent { name: text as *mut c_char, aliases: &raw mut NO_ALIASES as *mut *mut c_char, addrtype: AF_INET, length: 4, addr_list: list });
+        entry
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hstrerror(e: c_int) -> *const c_char {
+    match e {
+        HOST_NOT_FOUND => c"unknown host",
+        TRY_AGAIN => c"host name lookup failure",
+        _ => c"unknown name resolution error",
+    }
+    .as_ptr()
+}
+
+const NI_NUMERICSERV: c_int = 0x2;
+const NI_NAMEREQD: c_int = 0x8;
+const NI_DGRAM: c_int = 0x10;
+
+/// Copy a name and its NUL into a buffer of `size` bytes.
+unsafe fn give_name(name: &[u8], out: *mut c_char, size: socklen_t) -> Result<(), c_int> {
+    if name.len() >= size as usize {
+        return Err(EAI_OVERFLOW);
+    }
+    // SAFETY: `size` bytes at `out`, and the name and its NUL fit.
+    unsafe {
+        ptr::copy_nonoverlapping(name.as_ptr(), out as *mut u8, name.len());
+        *(out as *mut u8).add(name.len()) = 0;
+    }
+    Ok(())
+}
+
+/// There is no reverse lookup: the host is always the dotted address.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn getnameinfo(sa: *const c_void, salen: socklen_t, host: *mut c_char, hostlen: socklen_t, serv: *mut c_char, servlen: socklen_t, flags: c_int) -> c_int {
+    // SAFETY: the caller's address.
+    let a = match unsafe { address(sa, salen) } {
+        Ok(a) => a,
+        Err(_) => return EAI_FAMILY,
+    };
+    if !host.is_null() && hostlen > 0 {
+        if flags & NI_NAMEREQD != 0 {
+            return EAI_NONAME;
+        }
+        let mut buffer = [0u8; 16];
+        let n = dotted(a.addr, &mut buffer);
+        // SAFETY: the caller's buffer of `hostlen` bytes.
+        if let Err(e) = unsafe { give_name(&buffer[..n], host, hostlen) } {
+            return e;
+        }
+    }
+    if !serv.is_null() && servlen > 0 {
+        let known = SERVICES.into_iter().find(|&(_, p)| p == a.port && flags & NI_NUMERICSERV == 0 && (flags & NI_DGRAM == 0 || p == 53));
+        let mut digits = [0u8; 5];
+        let name: &[u8] = match known {
+            Some((name, _)) => name.to_bytes(),
+            None => {
+                let mut port = a.port;
+                let mut at = digits.len();
+                loop {
+                    at -= 1;
+                    digits[at] = b'0' + (port % 10) as u8;
+                    port /= 10;
+                    if port == 0 {
+                        break;
+                    }
+                }
+                &digits[at..]
+            }
+        };
+        // SAFETY: the caller's buffer of `servlen` bytes.
+        if let Err(e) = unsafe { give_name(name, serv, servlen) } {
+            return e;
+        }
+    }
+    0
 }
 
 #[unsafe(no_mangle)]

@@ -25,14 +25,14 @@ pub fn hwtest_img_path() -> PathBuf {
 }
 
 /// Build `target/rustos-installer.img`: the production installer, no test code or test programs.
-pub fn build_image(size_mib: Option<u64>) -> PathBuf {
-    build_variant(size_mib, false)
+pub fn build_image(size_mib: Option<u64>, browser: bool) -> PathBuf {
+    build_variant(size_mib, false, browser)
 }
 
 /// Build `target/rustos-hwtest-installer.img`: the same installer, but its kernel (and the system
 /// it installs) has the on-hardware test suite built in and runs it at every boot.
-pub fn build_hwtest_image(size_mib: Option<u64>) -> PathBuf {
-    build_variant(size_mib, true)
+pub fn build_hwtest_image(size_mib: Option<u64>, browser: bool) -> PathBuf {
+    build_variant(size_mib, true, browser)
 }
 
 /// The stick's greeting (its `/etc/motd`). The normal one moves to `/etc/installer/motd`,
@@ -45,7 +45,7 @@ const MOTD: &str = "Welcome to rust_os.\n\n\
                     \x20                    root's password and your user account\n\
                     \x20                    (--no-toolchain: without rustc/cargo)\n";
 
-fn build_variant(size_mib: Option<u64>, hwtest: bool) -> PathBuf {
+fn build_variant(size_mib: Option<u64>, hwtest: bool, browser: bool) -> PathBuf {
     let toolchain = rootimg::toolchain_wanted(true);
     if toolchain {
         rootimg::require_compilers(if hwtest { "the hardware-test installer" } else { "the installer" });
@@ -57,6 +57,9 @@ fn build_variant(size_mib: Option<u64>, hwtest: bool) -> PathBuf {
     );
     let esp_dir = image(true, if hwtest { "hwtest" } else { "" });
     let stage = rootimg::stage(&esp_dir, toolchain);
+    if browser {
+        rootimg::install_browser(&stage);
+    }
     let mut motd = String::from(MOTD);
     if hwtest {
         motd.push_str("\nTEST BUILD: the hardware tests ran at boot. Report: less /var/log/hwtest-report.txt\nThe system `install` writes also contains the tests and runs them at every boot.\n");
@@ -122,7 +125,7 @@ pub fn hwtest_report(path: Option<&str>) {
 
 /// Build the test image, boot it in QEMU, and check the suite ran and produced a clean report.
 pub fn hwtest_test() {
-    let img = build_hwtest_image(None);
+    let img = build_hwtest_image(None, false);
     println!("xtask: boot the test image in QEMU");
     let cmd = usb::qemu_cmd_disks(&[(&img, "usb".into())], "ovmf_vars_hwtest.fd");
     let log = usb::boot_answering(cmd, &[("Press any key to continue", "")], &["cat /var/log/hwtest-report.txt", "poweroff"]);
@@ -177,7 +180,7 @@ pub fn test() {
         // SAFETY: single-threaded at this point. Building a cargo project takes a while.
         unsafe { std::env::set_var("RUSTOS_BOOT_TIMEOUT", "400") };
     }
-    let img = build_image(None);
+    let img = build_image(None, false);
     let stick_mib = fs::metadata(&img).unwrap().len() >> 20;
     let target = blank_target(1024);
     println!("xtask: boot the installer, run `install disk0` on a blank 1 GiB SATA disk");

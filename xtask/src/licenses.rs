@@ -155,6 +155,29 @@ pub fn notice_text() -> String {
             "/usr/share/fonts/dejavu/LICENSE on the system".into(),
         ),
         (
+            "Mozilla's root certificates (/etc/ssl/certs/ca-certificates.crt, as published by curl)".into(),
+            ver("cacert"),
+            "MPL-2.0".into(),
+            "https://curl.se/docs/caextract.html".into(),
+        ),
+        (
+            "WebKit, in /bin/browser (images that include the web browser; docs/BROWSER.md), with patches/webkit and tools/webkit/port".into(),
+            format!("{} ({})", ver("webkit"), src("webkit").get("commit").unwrap_or("")),
+            "LGPL-2.1 and BSD-2-Clause (file by file); ported files are BSD-2-Clause".into(),
+            "licenses/browser/webkit/".into(),
+        ),
+        (
+            "Libraries linked into /bin/browser: ICU, zlib, libpng, libjpeg-turbo, libwebp, Brotli, FreeType, HarfBuzz, libxml2, SQLite, OpenSSL, curl, nghttp2, libpsl, pixman, fontconfig, cairo".into(),
+            [
+                "icu", "zlib", "libpng", "libjpeg-turbo", "libwebp", "brotli", "freetype", "harfbuzz", "libxml2", "sqlite", "openssl", "curl", "nghttp2", "libpsl", "pixman",
+                "fontconfig", "cairo",
+            ]
+            .map(|n| format!("{n} {}", ver(n)))
+            .join(", "),
+            "each project's own (ICU, zlib, libpng, IJG and BSD, BSD, MIT, FreeType License, MIT, MIT, public domain, Apache-2.0, curl, MIT, MIT, MIT, MIT, LGPL-2.1 or MPL-1.1)".into(),
+            "licenses/browser/".into(),
+        ),
+        (
             "Intel 8265 Wi-Fi firmware (/lib/firmware; a binary by Intel, not built here)".into(),
             ver("iwlwifi-8265"),
             "Intel's redistribution license: binary form, unmodified, no reverse engineering".into(),
@@ -247,6 +270,32 @@ fn copy_dir(from: &Path, to: &Path) {
 /// The LLVM source the LLVM-derived parts were built from (tools/llvm/src.sh).
 fn llvm_src() -> PathBuf {
     std::env::var_os("RUSTOS_LLVM_SRC").map(PathBuf::from).unwrap_or_else(|| root().join("target/llvm/src"))
+}
+
+/// The license texts of what is linked into the web browser, under `dir/browser`.
+pub fn install_browser(dir: &Path) {
+    let webkit = root().join("target/webkit");
+    let dir = dir.join("browser");
+    for part in ["WebCore", "JavaScriptCore", "WebKit", "WTF", "bmalloc", "ThirdParty/unifdef"] {
+        let files = license_files(&webkit.join("src/Source").join(part));
+        if !files.is_empty() {
+            copy_files(&files, &dir.join("webkit").join(part.replace('/', "-")));
+        }
+    }
+    copy_files(&license_files(&webkit.join("icu")), &dir.join("icu"));
+    // SQLite has no license file: it is in the public domain.
+    for name in ["zlib", "libpng", "libjpeg-turbo", "libwebp", "brotli", "freetype", "harfbuzz", "libxml2", "openssl", "curl", "nghttp2", "libpsl", "pixman", "fontconfig", "cairo"] {
+        let mut files = license_files(&webkit.join("deps-src").join(name));
+        // Two projects name theirs differently.
+        files.extend(["LICENSE.TXT", "Copyright"].iter().map(|f| webkit.join("deps-src").join(name).join(f)).filter(|p| p.is_file()));
+        files.sort();
+        files.dedup();
+        if files.is_empty() {
+            missing(&format!("no license file of {name} under {}", webkit.join("deps-src").display()));
+        } else {
+            copy_files(&files, &dir.join(name));
+        }
+    }
 }
 
 /// Copy the license texts of an image's contents into `dir`.

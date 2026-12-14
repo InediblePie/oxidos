@@ -12,8 +12,10 @@ extern "C" {
 #define MAP_PRIVATE 2
 #define MAP_FIXED 0x10
 #define MAP_ANONYMOUS 0x20
+#define MAP_FILE 0
 #define MAP_ANON MAP_ANONYMOUS
 #define MAP_FAILED ((void *)-1)
+#define MS_ASYNC 1
 #define MS_SYNC 4
 #define MADV_NORMAL 0
 #define MADV_RANDOM 1
@@ -25,8 +27,12 @@ int munmap(void *, size_t);
 int mprotect(void *, size_t, int);
 int msync(void *, size_t, int);
 int madvise(void *, size_t, int);
+/* Shared memory without a name: there is no namespace of named objects. */
+#define SHM_ANON ((const char *)1)
+#define MFD_CLOEXEC 1u
 int shm_open(const char *, int, mode_t);
 int shm_unlink(const char *);
+int memfd_create(const char *, unsigned int);
 #ifdef __cplusplus
 }
 #endif

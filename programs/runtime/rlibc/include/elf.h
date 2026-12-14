@@ -22,6 +22,8 @@ typedef struct {
     Elf64_Xword p_memsz;
     Elf64_Xword p_align;
 } Elf64_Phdr;
+typedef struct { Elf64_Word n_namesz, n_descsz, n_type; } Elf64_Nhdr;
+#define NT_GNU_BUILD_ID 3
 #define PT_NULL 0
 #define PT_LOAD 1
 #define PT_DYNAMIC 2

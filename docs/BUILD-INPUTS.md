@@ -79,3 +79,39 @@ patch.
   with `-Zbuild-std` too would remove the last prebuilt code from OS images; it is a build change
   with a (small) code-generation difference, so it is left for a later ADR.
 - Debian's gcc/binutils build the host clang; no Debian code is linked into OS images.
+
+## The web browser port (docs/BROWSER.md)
+
+Built by `tools/webkit/build.sh`, not part of `tools/docker/build.sh` and not in any image yet
+(except `cacert`, the root certificates, which every image carries). All are `tools/sources.toml`
+entries.
+
+| Input | Version | How the hash was checked |
+|---|---|---|
+| `webkit` | WPE WebKit 2.54.4 | git commit of the tag `wpewebkit-2.54.4` (sparse checkout; the release tarball lacks the curl backend) |
+| `icu` | 79.1 | `SHASUM512.txt` of the release |
+| `zlib` | 1.4 | computed from the download (GitHub release asset) |
+| `libpng` | 1.6.59 | computed from the download (SourceForge) |
+| `libjpeg-turbo` | 3.2.1 | computed from the download (GitHub release asset) |
+| `libwebp` | 1.6.0 | computed from the download |
+| `freetype` | 2.15.0 | computed from the download (SourceForge) |
+| `harfbuzz` | 15.2.0 | computed from the download (GitHub release asset) |
+| `libxml2` | 2.15.4 | `libxml2-2.15.4.sha256sum` of the release |
+| `sqlite` | 3.55.0 | SHA3-256 on sqlite.org/download.html |
+| `openssl` | 3.5.10 | `openssl-3.5.10.tar.gz.sha256` of the release |
+| `curl` | 8.24.0 | computed from the download |
+| `nghttp2` | 1.71.0 | computed from the download (GitHub release asset) |
+| `brotli` | 1.2.0 | git commit of the tag |
+| `libpsl` | 0.21.5 | computed from the download (GitHub release asset) |
+| `pixman` | 0.46.4 | `.sha512` of the release |
+| `cairo` | 1.18.6 | `.sha256sum` of the release |
+| `fontconfig` | 2.16.0 | computed from the download |
+| `cacert` | 2026-12-03 | `cacert-2026-12-03.pem.sha256` on curl.se |
+
+The hashes marked "computed" pin what was downloaded; their upstream signatures were not checked.
+
+The build container is `tools/webkit/Dockerfile`: `ubuntu:26.04` by digest, packages from
+`snapshot.ubuntu.com` at a fixed time (clang 21, which the pinned LLVM 23 libc++ needs; the Debian
+image of the main build has clang 19). The exact package versions are recorded in the image
+(`/usr/share/rustos-webkit-versions.txt`) but not listed in the repository.
+

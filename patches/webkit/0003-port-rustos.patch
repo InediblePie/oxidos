@@ -1,0 +1,828 @@
+diff -ruN a/Source/CMakeLists.txt b/Source/CMakeLists.txt
+--- a/Source/CMakeLists.txt
++++ b/Source/CMakeLists.txt
+@@ -64,6 +64,10 @@
+     add_subdirectory(WebCore)
+ endif ()
+ 
++if (PORT STREQUAL "RustOS" AND ENABLE_WEBCORE)
++    add_subdirectory(RenderPage)
++endif ()
++
+ if (ENABLE_WEBKIT_LEGACY)
+     add_subdirectory(WebKitLegacy)
+ endif ()
+@@ -72,6 +76,10 @@
+     add_subdirectory(WebKit)
+ endif ()
+ 
++if (PORT STREQUAL "RustOS" AND ENABLE_WEBKIT)
++    add_subdirectory(Browser)
++endif ()
++
+ if (ENABLE_WEBDRIVER)
+     add_subdirectory(WebDriver)
+ endif ()
+diff -ruN a/Source/WebCore/CMakeLists.txt b/Source/WebCore/CMakeLists.txt
+--- a/Source/WebCore/CMakeLists.txt
++++ b/Source/WebCore/CMakeLists.txt
+@@ -2263,6 +2263,8 @@
+     )
+ elseif (USE_LIBEPOXY)
+     list(APPEND WebCore_LIBRARIES Epoxy::Epoxy)
++elseif (PORT STREQUAL "RustOS")
++    # There is no OpenGL: everything is painted on the CPU.
+ else ()
+     list(APPEND WebCore_LIBRARIES OpenGL::GLES)
+ 
+diff -ruN a/Source/WebCore/accessibility/AXCoreObject.h b/Source/WebCore/accessibility/AXCoreObject.h
+--- a/Source/WebCore/accessibility/AXCoreObject.h
++++ b/Source/WebCore/accessibility/AXCoreObject.h
+@@ -81,7 +81,7 @@
+ 
+ typedef WebCore::AccessibilityObjectAtspi AccessibilityObjectWrapper;
+ 
+-#elif PLATFORM(PLAYSTATION) || PLATFORM(HAIKU)
++#elif PLATFORM(PLAYSTATION) || PLATFORM(HAIKU) || PLATFORM(RUSTOS)
+ class AccessibilityObjectWrapper : public RefCounted<AccessibilityObjectWrapper> { };
+ #else
+ class AccessibilityObjectWrapper;
+@@ -1505,7 +1505,7 @@
+     RetainPtr<WebAccessibilityObjectWrapper> m_wrapper;
+ #elif PLATFORM(WIN)
+     COMPtr<AccessibilityObjectWrapper> m_wrapper;
+-#elif PLATFORM(PLAYSTATION) || PLATFORM(HAIKU)
++#elif PLATFORM(PLAYSTATION) || PLATFORM(HAIKU) || PLATFORM(RUSTOS)
+     RefPtr<AccessibilityObjectWrapper> m_wrapper;
+ #elif USE(ATSPI)
+     RefPtr<AccessibilityObjectAtspi> m_wrapper;
+diff -ruN a/Source/WebCore/crypto/openssl/CryptoKeyRSAOpenSSL.cpp b/Source/WebCore/crypto/openssl/CryptoKeyRSAOpenSSL.cpp
+--- a/Source/WebCore/crypto/openssl/CryptoKeyRSAOpenSSL.cpp
++++ b/Source/WebCore/crypto/openssl/CryptoKeyRSAOpenSSL.cpp
+@@ -37,7 +37,7 @@
+ 
+ namespace WebCore {
+ 
+-static size_t getRSAModulusLength(RSA* rsa)
++static size_t getRSAModulusLength(const RSA* rsa)
+ {
+     if (!rsa)
+         return 0;
+@@ -164,7 +164,7 @@
+ 
+ size_t CryptoKeyRSA::keySizeInBits() const
+ {
+-    RSA* rsa = EVP_PKEY_get0_RSA(m_platformKey.get());
++    const RSA* rsa = EVP_PKEY_get0_RSA(m_platformKey.get());
+     if (!rsa)
+         return 0;
+ 
+@@ -297,7 +297,7 @@
+ 
+ auto CryptoKeyRSA::algorithm() const -> KeyAlgorithm
+ {
+-    RSA* rsa = EVP_PKEY_get0_RSA(platformKey());
++    const RSA* rsa = EVP_PKEY_get0_RSA(platformKey());
+ 
+     // FIXME: `CryptoRsaKeyAlgorithm` stores `modulusLength` as an `unsigned` requiring us to cast below. We should find a way to remove the need for a cast / ensure the cast is safe and doesn't overflow.
+ 
+@@ -330,7 +330,7 @@
+ 
+ std::unique_ptr<CryptoKeyRSAComponents> CryptoKeyRSA::exportData() const
+ {
+-    RSA* rsa = EVP_PKEY_get0_RSA(platformKey());
++    const RSA* rsa = EVP_PKEY_get0_RSA(platformKey());
+     if (!rsa)
+         return nullptr;
+ 
+diff -ruN a/Source/WebCore/editing/libwpe/EditorLibWPE.cpp b/Source/WebCore/editing/libwpe/EditorLibWPE.cpp
+--- a/Source/WebCore/editing/libwpe/EditorLibWPE.cpp
++++ b/Source/WebCore/editing/libwpe/EditorLibWPE.cpp
+@@ -26,7 +26,7 @@
+ #include "config.h"
+ #include "Editor.h"
+ 
+-#if USE(LIBWPE)
++#if USE(LIBWPE) || PLATFORM(RUSTOS)
+ 
+ #include "DocumentFragment.h"
+ #include "FrameDestructionObserverInlines.h"
+@@ -102,4 +102,4 @@
+ 
+ } // namespace WebCore
+ 
+-#endif // USE(LIBWPE)
++#endif // USE(LIBWPE) || PLATFORM(RUSTOS)
+diff -ruN a/Source/WebCore/loader/EmptyClients.h b/Source/WebCore/loader/EmptyClients.h
+--- a/Source/WebCore/loader/EmptyClients.h
++++ b/Source/WebCore/loader/EmptyClients.h
+@@ -174,7 +174,7 @@
+     void AXFinishFrameLoad() final { }
+ #endif
+ 
+-#if PLATFORM(PLAYSTATION) || PLATFORM(HAIKU)
++#if PLATFORM(PLAYSTATION) || PLATFORM(HAIKU) || PLATFORM(RUSTOS)
+     void postAccessibilityNotification(AccessibilityObject&, AXNotification) final { }
+     void postAccessibilityNodeTextChangeNotification(AccessibilityObject*, AXTextChange, unsigned, const String&) final { }
+     void postAccessibilityFrameLoadingEventNotification(AccessibilityObject*, AXLoadingEvent) final { }
+diff -ruN a/Source/WebCore/page/ChromeClient.h b/Source/WebCore/page/ChromeClient.h
+--- a/Source/WebCore/page/ChromeClient.h
++++ b/Source/WebCore/page/ChromeClient.h
+@@ -590,7 +590,7 @@
+     virtual void AXFinishFrameLoad() = 0;
+ #endif
+ 
+-#if PLATFORM(PLAYSTATION) || PLATFORM(HAIKU)
++#if PLATFORM(PLAYSTATION) || PLATFORM(HAIKU) || PLATFORM(RUSTOS)
+     virtual void postAccessibilityNotification(AccessibilityObject&, AXNotification) = 0;
+     virtual void postAccessibilityNodeTextChangeNotification(AccessibilityObject*, AXTextChange, unsigned, const String&) = 0;
+     virtual void postAccessibilityFrameLoadingEventNotification(AccessibilityObject*, AXLoadingEvent) = 0;
+diff -ruN a/Source/WebCore/platform/Pasteboard.h b/Source/WebCore/platform/Pasteboard.h
+--- a/Source/WebCore/platform/Pasteboard.h
++++ b/Source/WebCore/platform/Pasteboard.h
+@@ -107,7 +107,7 @@
+     bool canSmartCopyOrDelete;
+     String text;
+     String markup;
+-#elif USE(LIBWPE)
++#elif USE(LIBWPE) || PLATFORM(RUSTOS)
+     String text;
+     String markup;
+ #endif
+diff -ruN a/Source/WebCore/platform/PasteboardStrategy.h b/Source/WebCore/platform/PasteboardStrategy.h
+--- a/Source/WebCore/platform/PasteboardStrategy.h
++++ b/Source/WebCore/platform/PasteboardStrategy.h
+@@ -97,7 +97,7 @@
+     virtual void writeToClipboard(const String& pasteboardName, SelectionData&&) = 0;
+     virtual void clearClipboard(const String& pasteboardName) = 0;
+     virtual int64_t changeCount(const String& pasteboardName) = 0;
+-#elif USE(LIBWPE)
++#elif USE(LIBWPE) || PLATFORM(RUSTOS)
+     virtual void getTypes(Vector<String>& types) = 0;
+     virtual void writeToPasteboard(const PasteboardWebContent&) = 0;
+     virtual void writeToPasteboard(const String& pasteboardType, const String&) = 0;
+diff -ruN a/Source/WebCore/platform/PlatformPasteboard.h b/Source/WebCore/platform/PlatformPasteboard.h
+--- a/Source/WebCore/platform/PlatformPasteboard.h
++++ b/Source/WebCore/platform/PlatformPasteboard.h
+@@ -64,7 +64,7 @@
+ class PlatformPasteboard {
+ public:
+     WEBCORE_EXPORT explicit PlatformPasteboard(const String& pasteboardName);
+-#if PLATFORM(IOS_FAMILY) || USE(LIBWPE)
++#if PLATFORM(IOS_FAMILY) || USE(LIBWPE) || PLATFORM(RUSTOS)
+     WEBCORE_EXPORT PlatformPasteboard();
+     WEBCORE_EXPORT void updateSupportedTypeIdentifiers(const Vector<String>& types);
+ #endif
+@@ -126,6 +126,9 @@
+ #if PLATFORM(IOS_FAMILY)
+     RetainPtr<AbstractPasteboard> m_pasteboard;
+ #endif
++#if PLATFORM(RUSTOS)
++    int64_t m_changeCount { 0 };
++#endif
+ #if USE(LIBWPE)
+     struct wpe_pasteboard* m_pasteboard;
+     int64_t m_changeCount { 0 };
+diff -ruN a/Source/WebCore/platform/libwpe/PasteboardLibWPE.cpp b/Source/WebCore/platform/libwpe/PasteboardLibWPE.cpp
+--- a/Source/WebCore/platform/libwpe/PasteboardLibWPE.cpp
++++ b/Source/WebCore/platform/libwpe/PasteboardLibWPE.cpp
+@@ -26,7 +26,7 @@
+ #include "config.h"
+ #include "Pasteboard.h"
+ 
+-#if USE(LIBWPE)
++#if USE(LIBWPE) || PLATFORM(RUSTOS)
+ 
+ #include "NotImplemented.h"
+ #include "PasteboardStrategy.h"
+diff -ruN a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
+--- a/Source/WebCore/platform/network/curl/CurlContext.cpp
++++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
+@@ -460,22 +460,16 @@
+ 
+ void CurlHandle::appendRequestHeader(const String& header)
+ {
++    // Set the list again after every header: since 8.24, libcurl copies it when it is set, and
++    // would otherwise send only the first one.
+     if (startsWithLettersIgnoringASCIICase(header, "proxy-"_s)) {
+-        bool needToEnable = m_proxyRequestHeaders.isEmpty();
+-
+         m_proxyRequestHeaders.append(header);
+-
+-        if (needToEnable)
+-            enableProxyRequestHeaders();
++        enableProxyRequestHeaders();
+         return;
+     }
+ 
+-    bool needToEnable = m_requestHeaders.isEmpty();
+-
+     m_requestHeaders.append(header);
+-
+-    if (needToEnable)
+-        enableRequestHeaders();
++    enableRequestHeaders();
+ }
+ 
+ void CurlHandle::enableRequestHeaders()
+diff -ruN a/Source/WebCore/rendering/PlatformRenderTheme.h b/Source/WebCore/rendering/PlatformRenderTheme.h
+--- a/Source/WebCore/rendering/PlatformRenderTheme.h
++++ b/Source/WebCore/rendering/PlatformRenderTheme.h
+@@ -25,6 +25,6 @@
+ #include <WebCore/RenderThemeMac.h>
+ #elif USE(THEME_ADWAITA)
+ #include <WebCore/RenderThemeAdwaita.h>
+-#elif PLATFORM(PLAYSTATION)
++#elif PLATFORM(PLAYSTATION) || PLATFORM(RUSTOS)
+ #include <WebCore/RenderThemePlayStation.h>
+ #endif
+diff -ruN a/Source/WebCore/rendering/RenderTheme.h b/Source/WebCore/rendering/RenderTheme.h
+--- a/Source/WebCore/rendering/RenderTheme.h
++++ b/Source/WebCore/rendering/RenderTheme.h
+@@ -60,7 +60,7 @@
+ class RenderThemeIOS;
+ #elif USE(THEME_ADWAITA)
+ class RenderThemeAdwaita;
+-#elif PLATFORM(PLAYSTATION)
++#elif PLATFORM(PLAYSTATION) || PLATFORM(RUSTOS)
+ class RenderThemePlayStation;
+ #endif
+ 
+@@ -88,7 +88,7 @@
+     WEBCORE_EXPORT static RenderThemeIOS& singleton();
+ #elif USE(THEME_ADWAITA)
+     WEBCORE_EXPORT static RenderThemeAdwaita& singleton();
+-#elif PLATFORM(PLAYSTATION)
++#elif PLATFORM(PLAYSTATION) || PLATFORM(RUSTOS)
+     WEBCORE_EXPORT static RenderThemePlayStation& singleton();
+ #else
+     WEBCORE_EXPORT static RenderTheme& singleton();
+diff -ruN a/Source/WebKit/CMakeLists.txt b/Source/WebKit/CMakeLists.txt
+--- a/Source/WebKit/CMakeLists.txt
++++ b/Source/WebKit/CMakeLists.txt
+@@ -835,13 +835,16 @@
+     )
+     set(WebKit_INTERFACE_DEPENDENCIES "")
+ endif ()
+-set(WebKit_INTERFACE_LINK_DEPENDS
+-    $<TARGET_FILE:NetworkProcess>
+-    $<TARGET_FILE:WebProcess>
+-)
++# The rust_os browser is one program that runs as each of the processes.
++if (NOT PORT STREQUAL "RustOS")
++    set(WebKit_INTERFACE_LINK_DEPENDS
++        $<TARGET_FILE:NetworkProcess>
++        $<TARGET_FILE:WebProcess>
++    )
+ 
+-WEBKIT_EXECUTABLE_DECLARE(WebProcess)
+-WEBKIT_EXECUTABLE_DECLARE(NetworkProcess)
++    WEBKIT_EXECUTABLE_DECLARE(WebProcess)
++    WEBKIT_EXECUTABLE_DECLARE(NetworkProcess)
++endif ()
+ 
+ if (ENABLE_GPU_PROCESS)
+     WEBKIT_EXECUTABLE_DECLARE(GPUProcess)
+@@ -1483,13 +1486,15 @@
+     target_sources(WebKit PRIVATE $<TARGET_OBJECTS:WebKitARC>)
+ endif ()
+ 
+-list(APPEND WebProcess_PRIVATE_INCLUDE_DIRECTORIES $<TARGET_PROPERTY:WebKit,INCLUDE_DIRECTORIES>)
+-WEBKIT_EXECUTABLE(WebProcess)
+-WEBKIT_REUSE_PREFIX_HEADER(WebProcess WebKit WebKitPrefix.h PREFIX_LANGUAGES CXX)
+-
+-list(APPEND NetworkProcess_PRIVATE_INCLUDE_DIRECTORIES $<TARGET_PROPERTY:WebKit,INCLUDE_DIRECTORIES>)
+-WEBKIT_EXECUTABLE(NetworkProcess)
+-WEBKIT_REUSE_PREFIX_HEADER(NetworkProcess WebKit WebKitPrefix.h PREFIX_LANGUAGES CXX)
++if (NOT PORT STREQUAL "RustOS")
++    list(APPEND WebProcess_PRIVATE_INCLUDE_DIRECTORIES $<TARGET_PROPERTY:WebKit,INCLUDE_DIRECTORIES>)
++    WEBKIT_EXECUTABLE(WebProcess)
++    WEBKIT_REUSE_PREFIX_HEADER(WebProcess WebKit WebKitPrefix.h PREFIX_LANGUAGES CXX)
++
++    list(APPEND NetworkProcess_PRIVATE_INCLUDE_DIRECTORIES $<TARGET_PROPERTY:WebKit,INCLUDE_DIRECTORIES>)
++    WEBKIT_EXECUTABLE(NetworkProcess)
++    WEBKIT_REUSE_PREFIX_HEADER(NetworkProcess WebKit WebKitPrefix.h PREFIX_LANGUAGES CXX)
++endif ()
+ 
+ if (ENABLE_GPU_PROCESS)
+     list(APPEND GPUProcess_PRIVATE_INCLUDE_DIRECTORIES $<TARGET_PROPERTY:WebKit,INCLUDE_DIRECTORIES>)
+@@ -1499,8 +1504,10 @@
+ 
+ if (COMPILER_IS_GCC_OR_CLANG)
+     WEBKIT_ADD_TARGET_CXX_FLAGS(WebKit -Wno-unused-parameter)
+-    WEBKIT_ADD_TARGET_CXX_FLAGS(WebProcess -Wno-unused-parameter)
+-    WEBKIT_ADD_TARGET_CXX_FLAGS(NetworkProcess -Wno-unused-parameter)
++    if (NOT PORT STREQUAL "RustOS")
++        WEBKIT_ADD_TARGET_CXX_FLAGS(WebProcess -Wno-unused-parameter)
++        WEBKIT_ADD_TARGET_CXX_FLAGS(NetworkProcess -Wno-unused-parameter)
++    endif ()
+     if (ENABLE_GPU_PROCESS)
+         WEBKIT_ADD_TARGET_CXX_FLAGS(GPUProcess -Wno-unused-parameter)
+     endif ()
+@@ -1520,12 +1527,14 @@
+         set_target_properties(WebKit PROPERTIES VERSION ${WEBKIT_VERSION} SOVERSION ${WEBKIT_VERSION_MAJOR})
+     endif ()
+ 
+-    install(TARGETS WebKit WebProcess NetworkProcess
+-        LIBRARY DESTINATION "${LIB_INSTALL_DIR}"
+-        RUNTIME DESTINATION "${LIBEXEC_INSTALL_DIR}"
+-        FRAMEWORK DESTINATION "${LIB_INSTALL_DIR}"
+-        BUNDLE DESTINATION "${LIBEXEC_INSTALL_DIR}"
+-    )
++    if (NOT PORT STREQUAL "RustOS")
++        install(TARGETS WebKit WebProcess NetworkProcess
++            LIBRARY DESTINATION "${LIB_INSTALL_DIR}"
++            RUNTIME DESTINATION "${LIBEXEC_INSTALL_DIR}"
++            FRAMEWORK DESTINATION "${LIB_INSTALL_DIR}"
++            BUNDLE DESTINATION "${LIBEXEC_INSTALL_DIR}"
++        )
++    endif ()
+     if (ENABLE_GPU_PROCESS)
+         install(TARGETS GPUProcess
+             LIBRARY DESTINATION "${LIB_INSTALL_DIR}"
+diff -ruN a/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp
+--- a/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp
++++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp
+@@ -82,6 +82,13 @@
+     auto createTime = FileSystem::fileCreationTime(path);
+     auto modifyTime = FileSystem::fileModificationTime(path);
+     return { valueOrDefault(createTime), valueOrDefault(modifyTime) };
++#else
++    // No birth time on this system: an entry counts as made when it was last used.
++    struct stat fileInfo;
++    if (stat(FileSystem::fileSystemRepresentation(path).data(), &fileInfo))
++        return { };
++    auto modified = WallTime::fromRawSeconds(fileInfo.st_mtime);
++    return { modified, modified };
+ #endif
+ }
+ 
+diff -ruN a/Source/WebKit/Platform/IPC/Connection.h b/Source/WebKit/Platform/IPC/Connection.h
+--- a/Source/WebKit/Platform/IPC/Connection.h
++++ b/Source/WebKit/Platform/IPC/Connection.h
+@@ -795,7 +795,7 @@
+     Vector<int> m_fileDescriptors;
+     UnixFileDescriptor m_socketDescriptor;
+ #endif
+-#if PLATFORM(PLAYSTATION)
++#if PLATFORM(PLAYSTATION) || PLATFORM(RUSTOS)
+     RefPtr<WTF::Thread> m_socketMonitor;
+ #endif
+ #elif OS(DARWIN)
+diff -ruN a/Source/WebKit/Platform/IPC/unix/ConnectionUnix.cpp b/Source/WebKit/Platform/IPC/unix/ConnectionUnix.cpp
+--- a/Source/WebKit/Platform/IPC/unix/ConnectionUnix.cpp
++++ b/Source/WebKit/Platform/IPC/unix/ConnectionUnix.cpp
+@@ -108,13 +108,19 @@
+ 
+ void Connection::platformInvalidate()
+ {
++#if PLATFORM(RUSTOS)
++    // Wakes the thread that waits on this socket, which a close would not.
++    if (m_socketDescriptor.value() != -1)
++        shutdown(m_socketDescriptor.value(), SHUT_RDWR);
++#endif
++
+     if (m_socketDescriptor.value() != -1)
+         closeWithRetry(m_socketDescriptor.release());
+ 
+     if (!m_isConnected)
+         return;
+ 
+-#if PLATFORM(PLAYSTATION)
++#if PLATFORM(PLAYSTATION) || PLATFORM(RUSTOS)
+     if (m_socketMonitor) {
+         m_socketMonitor->detach();
+         m_socketMonitor = nullptr;
+@@ -335,7 +341,7 @@
+     RefPtr<Connection> protectedThis(this);
+     m_isConnected = true;
+ 
+-#if PLATFORM(PLAYSTATION)
++#if PLATFORM(PLAYSTATION) || PLATFORM(RUSTOS)
+     m_socketMonitor = Thread::create("SocketMonitor"_s, [protectedThis] {
+         {
+             int fd;
+diff -ruN a/Source/WebKit/Platform/IPC/unix/IPCSemaphoreUnix.cpp b/Source/WebKit/Platform/IPC/unix/IPCSemaphoreUnix.cpp
+--- a/Source/WebKit/Platform/IPC/unix/IPCSemaphoreUnix.cpp
++++ b/Source/WebKit/Platform/IPC/unix/IPCSemaphoreUnix.cpp
+@@ -30,7 +30,7 @@
+ #include "Encoder.h"
+ #include <wtf/UniStdExtras.h>
+ 
+-#if OS(LINUX)
++#if OS(LINUX) || OS(RUSTOS)
+ #include <poll.h>
+ #include <sys/eventfd.h>
+ #endif
+@@ -39,7 +39,7 @@
+ 
+ Semaphore::Semaphore()
+ {
+-#if OS(LINUX)
++#if OS(LINUX) || OS(RUSTOS)
+     m_fd = { eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK | EFD_SEMAPHORE), UnixFileDescriptor::Adopt };
+ #endif
+ }
+@@ -58,7 +58,7 @@
+ 
+ void Semaphore::signal()
+ {
+-#if OS(LINUX)
++#if OS(LINUX) || OS(RUSTOS)
+     ASSERT_WITH_MESSAGE(m_fd.value() >= 0, "Signalling on an invalid semaphore object");
+ 
+     // Matching waitImpl() and EFD_SEMAPHORE semantics, increment the semaphore value by 1.
+@@ -71,7 +71,7 @@
+ #endif
+ }
+ 
+-#if OS(LINUX)
++#if OS(LINUX) || OS(RUSTOS)
+ static bool waitImpl(int fd, int timeout)
+ {
+     struct pollfd pollfdValue { .fd = fd, .events = POLLIN, .revents = 0 };
+@@ -100,7 +100,7 @@
+ 
+ bool Semaphore::wait()
+ {
+-#if OS(LINUX)
++#if OS(LINUX) || OS(RUSTOS)
+     ASSERT_WITH_MESSAGE(m_fd.value() >= 0, "Waiting on an invalid semaphore object");
+ 
+     return waitImpl(m_fd.value(), -1);
+@@ -111,7 +111,7 @@
+ 
+ bool Semaphore::waitFor(Timeout timeout)
+ {
+-#if OS(LINUX)
++#if OS(LINUX) || OS(RUSTOS)
+     ASSERT_WITH_MESSAGE(m_fd.value() >= 0, "Waiting on an invalid semaphore object");
+ 
+     int timeoutValue = -1;
+diff -ruN a/Source/WebKit/Shared/NativeWebKeyboardEvent.h b/Source/WebKit/Shared/NativeWebKeyboardEvent.h
+--- a/Source/WebKit/Shared/NativeWebKeyboardEvent.h
++++ b/Source/WebKit/Shared/NativeWebKeyboardEvent.h
+@@ -90,6 +90,8 @@
+ #elif PLATFORM(PLAYSTATION)
+     enum class HandledByInputMethod : bool { No, Yes };
+     NativeWebKeyboardEvent(struct wpe_input_keyboard_event*, const String&, bool isAutoRepeat, HandledByInputMethod, std::optional<Vector<WebCore::CompositionUnderline>>&&, std::optional<EditingRange>&&);
++#elif PLATFORM(RUSTOS)
++    explicit NativeWebKeyboardEvent(const WebKeyboardEvent& event) : WebKeyboardEvent(event) { }
+ #elif PLATFORM(WIN)
+     NativeWebKeyboardEvent(HWND, UINT message, WPARAM, LPARAM, Vector<MSG>&& pendingCharEvents);
+ #endif
+diff -ruN a/Source/WebKit/Shared/NativeWebMouseEvent.h b/Source/WebKit/Shared/NativeWebMouseEvent.h
+--- a/Source/WebKit/Shared/NativeWebMouseEvent.h
++++ b/Source/WebKit/Shared/NativeWebMouseEvent.h
+@@ -87,6 +87,8 @@
+ #endif
+ #elif PLATFORM(PLAYSTATION)
+     NativeWebMouseEvent(struct wpe_input_pointer_event*, float deviceScaleFactor, WebMouseEventSyntheticClickType = WebMouseEventSyntheticClickType::NoTap);
++#elif PLATFORM(RUSTOS)
++    explicit NativeWebMouseEvent(const WebMouseEvent& event) : WebMouseEvent(event) { }
+ #elif PLATFORM(WIN)
+     NativeWebMouseEvent(HWND, UINT message, WPARAM, LPARAM, bool, float deviceScaleFactor);
+ #endif
+diff -ruN a/Source/WebKit/Shared/NativeWebWheelEvent.h b/Source/WebKit/Shared/NativeWebWheelEvent.h
+--- a/Source/WebKit/Shared/NativeWebWheelEvent.h
++++ b/Source/WebKit/Shared/NativeWebWheelEvent.h
+@@ -75,6 +75,8 @@
+ #endif
+ #elif PLATFORM(PLAYSTATION)
+     NativeWebWheelEvent(struct wpe_input_axis_event*, float deviceScaleFactor, WebWheelEvent::Phase, WebWheelEvent::Phase momentumPhase);
++#elif PLATFORM(RUSTOS)
++    explicit NativeWebWheelEvent(const WebWheelEvent& event) : WebWheelEvent(event) { }
+ #elif PLATFORM(WIN)
+     NativeWebWheelEvent(HWND, UINT message, WPARAM, LPARAM, float deviceScaleFactor);
+ #endif
+diff -ruN a/Source/WebKit/Shared/Pasteboard.serialization.in b/Source/WebKit/Shared/Pasteboard.serialization.in
+--- a/Source/WebKit/Shared/Pasteboard.serialization.in
++++ b/Source/WebKit/Shared/Pasteboard.serialization.in
+@@ -65,7 +65,7 @@
+     String text;
+     String markup;
+ #endif
+-#if USE(LIBWPE) && !PLATFORM(WPE)
++#if (USE(LIBWPE) && !PLATFORM(WPE)) || PLATFORM(RUSTOS)
+     String text;
+     String markup;
+ #endif
+diff -ruN a/Source/WebKit/Shared/UpdateInfo.h b/Source/WebKit/Shared/UpdateInfo.h
+--- a/Source/WebKit/Shared/UpdateInfo.h
++++ b/Source/WebKit/Shared/UpdateInfo.h
+@@ -25,7 +25,7 @@
+ 
+ #pragma once
+ 
+-#if !PLATFORM(WPE) && !PLATFORM(GTK) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER))
++#if !PLATFORM(WPE) && !PLATFORM(GTK) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS))
+ 
+ #include <WebCore/IntRect.h>
+ #include <WebCore/ShareableBitmap.h>
+diff -ruN a/Source/WebKit/Shared/UpdateInfo.serialization.in b/Source/WebKit/Shared/UpdateInfo.serialization.in
+--- a/Source/WebKit/Shared/UpdateInfo.serialization.in
++++ b/Source/WebKit/Shared/UpdateInfo.serialization.in
+@@ -20,7 +20,7 @@
+ # OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ 
+-#if !PLATFORM(WPE) && !PLATFORM(GTK) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER))
++#if !PLATFORM(WPE) && !PLATFORM(GTK) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS))
+ 
+ [RValue] struct WebKit::UpdateInfo {
+     WebCore::IntSize viewSize;
+diff -ruN a/Source/WebKit/UIProcess/DrawingAreaProxy.h b/Source/WebKit/UIProcess/DrawingAreaProxy.h
+--- a/Source/WebKit/UIProcess/DrawingAreaProxy.h
++++ b/Source/WebKit/UIProcess/DrawingAreaProxy.h
+@@ -62,7 +62,7 @@
+ class WebPageProxy;
+ class WebProcessProxy;
+ 
+-#if !PLATFORM(WPE) && !PLATFORM(GTK) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER))
++#if !PLATFORM(WPE) && !PLATFORM(GTK) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS))
+ struct UpdateInfo;
+ #endif
+ 
+@@ -168,7 +168,7 @@
+     virtual void updateAcceleratedCompositingMode(uint64_t /* backingStoreStateID */, const LayerTreeContext&) { }
+     virtual void didFirstLayerFlush(uint64_t /* backingStoreStateID */, const LayerTreeContext&) { }
+ 
+-#if !PLATFORM(WPE) && !PLATFORM(GTK) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER))
++#if !PLATFORM(WPE) && !PLATFORM(GTK) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS))
+     virtual void update(uint64_t /* backingStoreStateID */, UpdateInfo&&) { }
+     virtual void exitAcceleratedCompositingMode(uint64_t /* backingStoreStateID */, UpdateInfo&&) { }
+ #endif
+diff -ruN a/Source/WebKit/UIProcess/DrawingAreaProxy.messages.in b/Source/WebKit/UIProcess/DrawingAreaProxy.messages.in
+--- a/Source/WebKit/UIProcess/DrawingAreaProxy.messages.in
++++ b/Source/WebKit/UIProcess/DrawingAreaProxy.messages.in
+@@ -31,7 +31,7 @@
+     DidFirstLayerFlush(uint64_t backingStoreStateID, WebKit::LayerTreeContext context)
+     DispatchPresentationCallbacksAfterFlushingLayers(Vector<IPC::AsyncReplyID> callbackIDs);
+ 
+-#if !PLATFORM(WPE) && !PLATFORM(GTK) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER))
++#if !PLATFORM(WPE) && !PLATFORM(GTK) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS))
+     Update(uint64_t stateID, struct WebKit::UpdateInfo updateInfo) CanDispatchOutOfOrder
+     ExitAcceleratedCompositingMode(uint64_t backingStoreStateID, struct WebKit::UpdateInfo updateInfo)
+ #endif
+diff -ruN a/Source/WebKit/UIProcess/WebPasteboardProxy.cpp b/Source/WebKit/UIProcess/WebPasteboardProxy.cpp
+--- a/Source/WebKit/UIProcess/WebPasteboardProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPasteboardProxy.cpp
+@@ -112,7 +112,7 @@
+ }
+ #endif
+ 
+-#if !USE(LIBWPE) || PLATFORM(WPE)
++#if (!USE(LIBWPE) && !PLATFORM(RUSTOS)) || PLATFORM(WPE)
+ 
+ void WebPasteboardProxy::readStringFromPasteboard(IPC::Connection&, uint64_t, const String&, const String&, std::optional<WebPageProxyIdentifier>, CompletionHandler<void(String&&)>&& completionHandler)
+ {
+diff -ruN a/Source/WebKit/UIProcess/WebPasteboardProxy.h b/Source/WebKit/UIProcess/WebPasteboardProxy.h
+--- a/Source/WebKit/UIProcess/WebPasteboardProxy.h
++++ b/Source/WebKit/UIProcess/WebPasteboardProxy.h
+@@ -147,7 +147,7 @@
+     void writeToClipboard(const String& pasteboardName, WebCore::SelectionData&&);
+     void clearClipboard(const String& pasteboardName);
+     void getPasteboardChangeCount(IPC::Connection&, const String& pasteboardName, CompletionHandler<void(int64_t)>&&);
+-#elif USE(LIBWPE)
++#elif USE(LIBWPE) || PLATFORM(RUSTOS)
+     void getPasteboardTypes(CompletionHandler<void(Vector<String>&&)>&&);
+     void writeWebContentToPasteboard(const WebCore::PasteboardWebContent&);
+     void writeStringToPasteboard(const String& pasteboardType, const String&);
+diff -ruN a/Source/WebKit/UIProcess/WebPasteboardProxy.messages.in b/Source/WebKit/UIProcess/WebPasteboardProxy.messages.in
+--- a/Source/WebKit/UIProcess/WebPasteboardProxy.messages.in
++++ b/Source/WebKit/UIProcess/WebPasteboardProxy.messages.in
+@@ -81,7 +81,7 @@
+     GetPasteboardChangeCount(String pasteboardName) -> (int64_t changeCount) Synchronous
+ #endif
+ 
+-#if USE(LIBWPE) && !PLATFORM(WPE)
++#if (USE(LIBWPE) && !PLATFORM(WPE)) || PLATFORM(RUSTOS)
+     GetPasteboardTypes() -> (Vector<String> types) Synchronous
+     WriteWebContentToPasteboard(struct WebCore::PasteboardWebContent content)
+     WriteStringToPasteboard(String pasteboardType, String text)
+diff -ruN a/Source/WebKit/UIProcess/WebPreferences.cpp b/Source/WebKit/UIProcess/WebPreferences.cpp
+--- a/Source/WebKit/UIProcess/WebPreferences.cpp
++++ b/Source/WebKit/UIProcess/WebPreferences.cpp
+@@ -259,7 +259,7 @@
+         m_store.setUInt32ValueForKey(key, userValue);
+ }
+ 
+-#if !PLATFORM(COCOA) && !PLATFORM(GTK) && !PLATFORM(WPE) && !PLATFORM(PLAYSTATION)
++#if !PLATFORM(COCOA) && !PLATFORM(GTK) && !PLATFORM(WPE) && !PLATFORM(PLAYSTATION) && !PLATFORM(RUSTOS)
+ void WebPreferences::platformInitializeStore()
+ {
+     notImplemented();
+diff -ruN a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStoreConfiguration.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStoreConfiguration.cpp
+--- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStoreConfiguration.cpp
++++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStoreConfiguration.cpp
+@@ -122,6 +122,10 @@
+ #endif
+     setJavaScriptConfigurationDirectory(WebsiteDataStore::defaultJavaScriptConfigurationDirectory(m_baseDataDirectory));
+     setGeneralStorageDirectory(WebsiteDataStore::defaultGeneralStorageDirectory(m_baseDataDirectory));
++#if PLATFORM(RUSTOS)
++    // Unnamed, the curl cookie jar is a relative path that never opens, and no cookie is sent.
++    setCookieStorageFile(FileSystem::pathByAppendingComponent(FileSystem::parentPath(WebsiteDataStore::defaultLocalStorageDirectory(m_baseDataDirectory)), "cookies.db"_s));
++#endif
+ #if PLATFORM(COCOA)
+     setCookieStorageFile(WebsiteDataStore::defaultCookieStorageFile(m_baseDataDirectory));
+     setSearchFieldHistoryDirectory(WebsiteDataStore::defaultSearchFieldHistoryDirectory(m_baseDataDirectory));
+diff -ruN a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.cpp
+@@ -2191,7 +2191,7 @@
+ }
+ #endif
+ 
+-#if PLATFORM(PLAYSTATION)
++#if PLATFORM(PLAYSTATION) || PLATFORM(RUSTOS)
+ void WebChromeClient::postAccessibilityNotification(WebCore::AccessibilityObject&, WebCore::AXNotification)
+ {
+     notImplemented();
+diff -ruN a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebChromeClient.h
+@@ -262,7 +262,7 @@
+     void AXFinishFrameLoad() final { }
+ #endif
+ 
+-#if PLATFORM(PLAYSTATION)
++#if PLATFORM(PLAYSTATION) || PLATFORM(RUSTOS)
+     void postAccessibilityNotification(WebCore::AccessibilityObject&, WebCore::AXNotification) final;
+     void postAccessibilityNodeTextChangeNotification(WebCore::AccessibilityObject*, WebCore::AXTextChange, unsigned, const String&) final;
+     void postAccessibilityFrameLoadingEventNotification(WebCore::AccessibilityObject*, WebCore::AXLoadingEvent) final;
+diff -ruN a/Source/WebKit/WebProcess/WebCoreSupport/WebPlatformStrategies.cpp b/Source/WebKit/WebProcess/WebCoreSupport/WebPlatformStrategies.cpp
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebPlatformStrategies.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebPlatformStrategies.cpp
+@@ -434,7 +434,7 @@
+     return changeCount;
+ }
+ 
+-#elif USE(LIBWPE)
++#elif USE(LIBWPE) || PLATFORM(RUSTOS)
+ // PasteboardStrategy
+ 
+ void WebPlatformStrategies::getTypes(Vector<String>& types)
+diff -ruN a/Source/WebKit/WebProcess/WebCoreSupport/WebPlatformStrategies.h b/Source/WebKit/WebProcess/WebCoreSupport/WebPlatformStrategies.h
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebPlatformStrategies.h
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebPlatformStrategies.h
+@@ -95,7 +95,7 @@
+     void writeToClipboard(const String& pasteboardName, WebCore::SelectionData&&) override;
+     void clearClipboard(const String& pasteboardName) override;
+     int64_t changeCount(const String& pasteboardName) override;
+-#elif USE(LIBWPE)
++#elif USE(LIBWPE) || PLATFORM(RUSTOS)
+     void getTypes(Vector<String>& types) override;
+     void writeToPasteboard(const WebCore::PasteboardWebContent&) override;
+     void writeToPasteboard(const String& pasteboardType, const String&) override;
+diff -ruN a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.cpp
+@@ -227,7 +227,7 @@
+     }
+ }
+ 
+-#if USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER)
++#if USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS)
+ bool DrawingAreaCoordinatedGraphics::enterAcceleratedCompositingModeIfNeeded()
+ {
+     ASSERT(!m_layerTreeHost);
+diff -ruN a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.h
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.h
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.h
+@@ -31,6 +31,10 @@
+ #include <WebCore/Region.h>
+ #include <wtf/RunLoop.h>
+ 
++#if PLATFORM(RUSTOS)
++#include "LayerTreeHostRustOS.h"
++#endif
++
+ namespace WebCore {
+ class GraphicsContext;
+ }
+@@ -65,7 +69,7 @@
+     void updatePreferences(const WebPreferencesStore&) override;
+     void sendEnterAcceleratedCompositingModeIfNeeded() override;
+ 
+-#if USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER)
++#if USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS)
+     bool enterAcceleratedCompositingModeIfNeeded() override;
+     void backgroundColorDidChange() override;
+ #endif
+diff -ruN a/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp b/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp
+--- a/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp
++++ b/Source/WebKit/WebProcess/WebPage/DrawingArea.cpp
+@@ -44,7 +44,7 @@
+ #if PLATFORM(COCOA)
+ #include "RemoteLayerTreeDrawingAreaMac.h"
+ #include "TiledCoreAnimationDrawingArea.h"
+-#elif USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER)
++#elif USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS)
+ #if PLATFORM(GTK) || PLATFORM(WPE)
+ #include "DrawingAreaCoordinatedGraphicsGLib.h"
+ #else
+@@ -77,7 +77,7 @@
+     return RemoteLayerTreeDrawingArea::create(webPage, parameters);
+ #elif USE(GRAPHICS_LAYER_WC)
+     return DrawingAreaWC::create(webPage, parameters);
+-#elif USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER)
++#elif USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS)
+     return DrawingAreaCoordinatedGraphics::create(webPage, parameters);
+ #endif
+ }
+@@ -158,7 +158,7 @@
+     return true;
+ #elif USE(GRAPHICS_LAYER_WC)
+     return true;
+-#elif USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER)
++#elif USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS)
+     return false;
+ #endif
+ }
+diff -ruN a/Source/WebKit/WebProcess/WebPage/DrawingArea.h b/Source/WebKit/WebProcess/WebPage/DrawingArea.h
+--- a/Source/WebKit/WebProcess/WebPage/DrawingArea.h
++++ b/Source/WebKit/WebProcess/WebPage/DrawingArea.h
+@@ -169,7 +169,7 @@
+     virtual void updateGeometryWC(uint64_t, WebCore::IntSize, float deviceScaleFactor, float intrinsicDeviceScaleFactor) { };
+ #endif
+ 
+-#if USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER)
++#if USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS)
+     virtual void updateGeometry(const WebCore::IntSize&, CompletionHandler<void()>&&) = 0;
+     virtual bool enterAcceleratedCompositingModeIfNeeded() = 0;
+     virtual void backgroundColorDidChange() { }
+@@ -226,7 +226,7 @@
+ 
+     // Message handlers.
+     // FIXME: These should be pure virtual.
+-#if USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER)
++#if USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS)
+     virtual void updateBackingStoreState(uint64_t /*backingStoreStateID*/, bool /*respondImmediately*/, float /*deviceScaleFactor*/, const WebCore::IntSize& /*size*/,
+                                          const WebCore::IntSize& /*scrollOffset*/) { }
+     virtual void forceUpdate() { }
+diff -ruN a/Source/WebKit/WebProcess/WebPage/DrawingArea.messages.in b/Source/WebKit/WebProcess/WebPage/DrawingArea.messages.in
+--- a/Source/WebKit/WebProcess/WebPage/DrawingArea.messages.in
++++ b/Source/WebKit/WebProcess/WebPage/DrawingArea.messages.in
+@@ -25,15 +25,15 @@
+     DispatchedTo=WebContent
+ ]
+ messages -> DrawingArea {
+-#if USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER)
++#if USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS)
+     UpdateGeometry(WebCore::IntSize size) -> ()
+ #endif
+ 
+-#if !PLATFORM(WPE) && !PLATFORM(GTK) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER))
++#if !PLATFORM(WPE) && !PLATFORM(GTK) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS))
+     ForceUpdate()
+ #endif
+ 
+-#if !PLATFORM(WPE) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER))
++#if !PLATFORM(WPE) && (USE(COORDINATED_GRAPHICS) || USE(TEXTURE_MAPPER) || PLATFORM(RUSTOS))
+     DidDiscardBackingStore()
+ #endif
+ 
+diff -ruN a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+@@ -2768,7 +2768,7 @@
+ 
+     protect(m_mainFrame->coreLocalFrame()->view())->paint(graphicsContext, rect);
+ 
+-#if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION) || PLATFORM(WPE)
++#if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION) || PLATFORM(WPE) || PLATFORM(RUSTOS)
+     if (!m_page->settings().acceleratedCompositingEnabled() && m_page->inspectorController().enabled() && m_page->inspectorController().shouldShowOverlay()) {
+         graphicsContext.beginTransparencyLayer(1);
+         m_page->inspectorController().drawHighlight(graphicsContext);
+@@ -5270,7 +5270,7 @@
+ 
+     updateSettingsGenerated(store, settings);
+ 
+-#if !PLATFORM(GTK) && !PLATFORM(WIN) && !PLATFORM(PLAYSTATION) && !PLATFORM(WPE)
++#if !PLATFORM(GTK) && !PLATFORM(WIN) && !PLATFORM(PLAYSTATION) && !PLATFORM(WPE) && !PLATFORM(RUSTOS)
+     if (!settings.acceleratedCompositingEnabled()) {
+         WEBPAGE_RELEASE_LOG(Layers, "updatePreferences: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
+         settings.setAcceleratedCompositingEnabled(true);
+diff -ruN a/Source/cmake/WebKitCommon.cmake b/Source/cmake/WebKitCommon.cmake
+--- a/Source/cmake/WebKitCommon.cmake
++++ b/Source/cmake/WebKitCommon.cmake
+@@ -78,6 +78,7 @@
+         JSCOnly
+         Mac
+         PlayStation
++        RustOS
+         WPE
+         Win
+     )
+diff -ruN a/Source/cmake/WebKitMacros.cmake b/Source/cmake/WebKitMacros.cmake
+--- a/Source/cmake/WebKitMacros.cmake
++++ b/Source/cmake/WebKitMacros.cmake
+@@ -791,7 +791,7 @@
+         # NO_SYMLINK for destinations post-processed in-place (e.g. ANGLE headers).
+         if (opt_COMMAND)
+             set(command ${opt_COMMAND})
+-        elseif (APPLE AND NOT opt_NO_SYMLINK)
++        elseif ((APPLE OR PORT STREQUAL "RustOS") AND NOT opt_NO_SYMLINK)
+             set(command ${CMAKE_COMMAND} -E create_symlink)
+         else ()
+             set(command ${CMAKE_COMMAND} -E copy_if_different)

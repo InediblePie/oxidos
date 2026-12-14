@@ -155,6 +155,9 @@ pub unsafe extern "C" fn clock_gettime(clock: c_int, ts: *mut timespec) -> c_int
     let which = match clock {
         0 => abi::clock::REALTIME,
         1 => abi::clock::MONOTONIC,
+        // CLOCK_PROCESS_CPUTIME_ID, CLOCK_THREAD_CPUTIME_ID: the kernel does not account CPU
+        // time, so these read elapsed time (callers only measure intervals).
+        2 | 3 => abi::clock::MONOTONIC,
         _ => {
             set_errno(22);
             return -1;

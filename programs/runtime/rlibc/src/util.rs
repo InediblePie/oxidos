@@ -573,6 +573,63 @@ pub unsafe extern "C" fn mkstemp(template: *mut c_char) -> c_int {
     -1
 }
 
+/// A file in `/tmp` with no name: gone when the stream is closed.
+#[unsafe(no_mangle)]
+pub extern "C" fn tmpfile() -> *mut crate::stdio::FILE {
+    let mut name = *b"/tmp/tmpfile-XXXXXX\0";
+    // SAFETY: a writable template ending in `XXXXXX`, a path afterwards.
+    unsafe {
+        let template = name.as_mut_ptr() as *mut c_char;
+        let fd = mkstemp(template);
+        if fd < 0 {
+            return core::ptr::null_mut();
+        }
+        crate::unistd::unlink(template);
+        let stream = crate::stdio::fdopen(fd, c"w+".as_ptr());
+        if stream.is_null() {
+            crate::unistd::close(fd);
+        }
+        stream
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mkostemp(template: *mut c_char, flags: c_int) -> c_int {
+    // SAFETY: as `mkstemp`.
+    let fd = unsafe { mkstemp(template) };
+    if fd >= 0 && flags & 0o2000000 != 0 {
+        call(nr::FCNTL, [fd as u64, abi::fcntl::SETFD, abi::fcntl::CLOEXEC, 0, 0, 0]);
+    }
+    fd
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mkdtemp(template: *mut c_char) -> *mut c_char {
+    // SAFETY: template ends in "XXXXXX".
+    unsafe {
+        let l = strlen(template);
+        if l < 6 || strncmp(template.add(l - 6), c"XXXXXX".as_ptr(), 6) != 0 {
+            set_errno(22);
+            return core::ptr::null_mut();
+        }
+        let mut seed = crate::unistd::getpid() as u64 ^ crate::stdlib::rand() as u64;
+        for _ in 0..100 {
+            for i in 0..6 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                *template.add(l - 6 + i) = b"abcdefghijklmnopqrstuvwxyz0123456789"[((seed >> 33) % 36) as usize] as c_char;
+            }
+            if crate::unistd::mkdir(template, 0o700) == 0 {
+                return template;
+            }
+            if crate::sys::errno() != 17 {
+                return core::ptr::null_mut();
+            }
+        }
+    }
+    set_errno(17);
+    core::ptr::null_mut()
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn strxfrm(dst: *mut c_char, src: *const c_char, n: usize) -> usize {
     // SAFETY: standard contract (C locale: a plain copy).

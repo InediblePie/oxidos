@@ -125,10 +125,21 @@ fn inheritable() -> [Option<u32>; MAX_FDS] {
     map
 }
 
+fn is_open(fd: u32) -> bool {
+    call(nr::FCNTL, [fd as u64, abi::fcntl::GETFD, 0, 0, 0, 0]) >= 0
+}
+
 unsafe fn do_spawn(pid: *mut c_int, path: *const c_char, fa: *const FileActions, attr: *const SpawnAttr, argv: *const *mut c_char, envp: *const *mut c_char) -> c_int {
     // SAFETY: C strings and arrays per the posix_spawn contract.
     unsafe {
         let mut map = inheritable();
+        // The kernel can take the inherited handles itself, all at once: listing them here
+        // goes wrong when another thread closes one before the call, and `spawn2` takes only
+        // 64 by name. It cannot leave one out, so file actions that close one (`spell`) get
+        // the list made here. `set` marks the child handles the file actions decided.
+        let mut set = [false; MAX_FDS];
+        let mut closed = [false; MAX_FDS];
+        let mut spell = false;
         let mut temp = [0u32; 16];
         let mut ntemp = 0;
         if !fa.is_null() {
@@ -138,12 +149,18 @@ unsafe fn do_spawn(pid: *mut c_int, path: *const c_char, fa: *const FileActions,
                         if !(0..MAX_FDS as c_int).contains(to) || !(0..MAX_FDS as c_int).contains(from) {
                             return 9;
                         }
-                        // dup2(fd, fd) must keep the handle open (and clear close-on-exec).
-                        map[*to as usize] = map[*from as usize].or(if from == to { Some(*from as u32) } else { None });
+                        // A close-on-exec handle is not in the list, but its copy stays open.
+                        let (from, to) = (*from as usize, *to as usize);
+                        map[to] = map[from].or_else(|| (!closed[from] && is_open(from as u32)).then_some(from as u32));
+                        closed[to] = map[to].is_none();
+                        spell |= closed[to];
+                        set[to] = true;
                     }
                     Action::Close(fd) => {
                         if (0..MAX_FDS as c_int).contains(fd) {
                             map[*fd as usize] = None;
+                            closed[*fd as usize] = true;
+                            spell = true;
                         }
                     }
                     Action::Open(fd, p, flags, mode) => {
@@ -151,19 +168,15 @@ unsafe fn do_spawn(pid: *mut c_int, path: *const c_char, fa: *const FileActions,
                         if h < 0 || !(0..MAX_FDS as c_int).contains(fd) || ntemp == temp.len() {
                             return crate::sys::errno();
                         }
+                        // The child gets it as `fd` only, not under this number too.
+                        call(nr::FCNTL, [h as u64, abi::fcntl::SETFD, abi::fcntl::CLOEXEC, 0, 0, 0]);
                         temp[ntemp] = h as u32;
                         ntemp += 1;
                         map[*fd as usize] = Some(h as u32);
+                        closed[*fd as usize] = false;
+                        set[*fd as usize] = true;
                     }
                 }
-            }
-        }
-        let mut pairs = [[0u32; 2]; MAX_FDS];
-        let mut np = 0;
-        for (child, src) in map.iter().enumerate() {
-            if let Some(s) = src {
-                pairs[np] = [*s, child as u32];
-                np += 1;
             }
         }
         let count = |p: *const *mut c_char| {
@@ -183,25 +196,48 @@ unsafe fn do_spawn(pid: *mut c_int, path: *const c_char, fa: *const FileActions,
             a
         };
         let (av, ev) = (mkrefs(argv, argc), mkrefs(envp, envc));
-        let base = abi::SpawnArgs {
-            path: path as *const u8,
-            path_len: strlen(path),
-            argv: av,
-            argc,
-            envp: ev,
-            envc,
-            handles: pairs.as_ptr(),
-            nhandles: np,
-        };
-        let mut flags = 0;
+        let mut flags = if spell { 0 } else { abi::spawn2::INHERIT };
         let mut pgid = 0;
         if !attr.is_null() && (*attr).flags & POSIX_SPAWN_SETPGROUP != 0 {
             flags |= abi::spawn2::PGROUP;
             pgid = (*attr).pgroup as u32;
         }
-        let args = abi::SpawnArgs2 { base, cwd: core::ptr::null(), cwd_len: 0, flags, pgid };
-        let r = call(nr::SPAWN2, [&args as *const _ as u64, 0, 0, 0, 0, 0]);
-        let err = crate::sys::errno();
+        let mut tries = 0;
+        let (r, err) = loop {
+            let mut pairs = [[0u32; 2]; MAX_FDS];
+            let mut np = 0;
+            for (child, src) in map.iter().enumerate() {
+                if let Some(s) = src
+                    && (spell || set[child])
+                {
+                    pairs[np] = [*s, child as u32];
+                    np += 1;
+                }
+            }
+            let base = abi::SpawnArgs {
+                path: path as *const u8,
+                path_len: strlen(path),
+                argv: av,
+                argc,
+                envp: ev,
+                envc,
+                handles: pairs.as_ptr(),
+                nhandles: np,
+            };
+            let args = abi::SpawnArgs2 { base, cwd: core::ptr::null(), cwd_len: 0, flags, pgid };
+            let r = call(nr::SPAWN2, [&args as *const _ as u64, 0, 0, 0, 0, 0]);
+            let err = crate::sys::errno();
+            // A spelled-out list: drop the inherited handles closed meanwhile and try again.
+            if r >= 0 || err != 9 || !spell || tries == 8 {
+                break (r, err);
+            }
+            tries += 1;
+            for (child, src) in map.iter_mut().enumerate() {
+                if !set[child] && src.is_some_and(|s| !is_open(s)) {
+                    *src = None;
+                }
+            }
+        };
         free(av as *mut c_void);
         free(ev as *mut c_void);
         for h in &temp[..ntemp] {

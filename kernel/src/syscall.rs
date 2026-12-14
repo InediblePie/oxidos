@@ -177,7 +177,11 @@ fn dispatch(num: u64, a: [u64; 6]) -> SysResult {
             let f = vfs::open_path(cred(&me), &cwd, &path, a[2] as u32)?;
             Ok(me.handles.lock().alloc(f)? as u64)
         }
-        sys::CLOSE => me.handles.lock().close(a[0] as u32).map(|_| 0),
+        sys::CLOSE => {
+            let file = me.handles.lock().close(a[0] as u32)?;
+            drop(file); // outside the table lock: closing may wake peers or free a file
+            Ok(0)
+        }
         sys::SEEK => Ok(me.handles.lock().get(a[0] as u32)?.seek(a[1] as i64, a[2] as u32)?),
         sys::STAT => {
             let path = usercopy::string_from_user(a[0], a[1])?;
@@ -239,7 +243,9 @@ fn dispatch(num: u64, a: [u64; 6]) -> SysResult {
         sys::DUP2 => {
             let mut h = me.handles.lock();
             let f = h.get(a[0] as u32)?;
-            h.set(a[1] as u32, f)?;
+            let replaced = h.set(a[1] as u32, f)?;
+            drop(h);
+            drop(replaced);
             Ok(a[1])
         }
         sys::READDIR => {
@@ -528,12 +534,22 @@ fn dispatch(num: u64, a: [u64; 6]) -> SysResult {
             crate::power::shutdown(a[0], pid)
         }
         sys::SOCKET..=sys::NETIF_CONFIG => crate::net::syscalls::dispatch(&me, num, a),
+        sys::SOCKETPAIR..=sys::EVENTFD => crate::ipc::dispatch(&me, num, a),
         _ => Err(Errno::NoSys),
     }
 }
 
 fn sys_write(me: &Proc, fd: u64, buf: u64, len: u64) -> SysResult {
     let file = me.handles.lock().get(fd as u32)?;
+    if let Some(max) = file.message_size() {
+        // One write is one message.
+        if len > max as u64 {
+            return Err(Errno::MsgSize);
+        }
+        let mut data = alloc::vec![0u8; len as usize];
+        usercopy::copy_from_user(buf, &mut data)?;
+        return file.write(&data).map(|n| n as u64);
+    }
     let mut done = 0u64;
     let mut chunk = [0u8; 2048];
     while done < len {
@@ -557,7 +573,8 @@ fn sys_write(me: &Proc, fd: u64, buf: u64, len: u64) -> SysResult {
 
 fn sys_read(me: &Proc, fd: u64, buf: u64, len: u64) -> SysResult {
     let file = me.handles.lock().get(fd as u32)?;
-    let mut tmp = alloc::vec![0u8; len.min(16 * 1024) as usize];
+    let most = file.message_size().unwrap_or(16 * 1024);
+    let mut tmp = alloc::vec![0u8; len.min(most as u64) as usize];
     let n = file.read(&mut tmp)?;
     usercopy::copy_to_user(buf, &tmp[..n])?;
     Ok(n as u64)
@@ -655,7 +672,7 @@ fn sys_fcntl(me: &Proc, h: u32, cmd: u64, arg: u64) -> SysResult {
 /// `poll`: scan the entries; if none is ready, sleep until a pollable object changes state.
 fn sys_poll(ptr: u64, count: u64, timeout_ms: i64) -> SysResult {
     use abi::poll::*;
-    if count > 256 {
+    if count > vfs::MAX_HANDLES as u64 {
         return Err(Errno::Inval);
     }
     let me = crate::proc::current().ok_or(Errno::Srch)?;

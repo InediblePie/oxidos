@@ -5,6 +5,7 @@ use gui::prefs::{DateTime, MONTHS, Prefs, days_from_date};
 use gui::theme;
 use gui::{Canvas, Face, Fonts, Icon, Rect, icons, rgb, rgba};
 use std::collections::VecDeque;
+use std::sync::LazyLock;
 
 pub const PANEL: i32 = 46;
 const ITEM: i32 = 34;
@@ -30,8 +31,23 @@ pub enum Command {
 /// (name, command, picture)
 pub type Entry = (&'static str, Command, Icon);
 
+/// The web browser, which not every system has (docs/BROWSER.md).
+const BROWSER: Entry = ("Web Browser", Command::Run("browser"), Icon::Web);
+
+fn has_browser() -> bool {
+    static HAS: LazyLock<bool> = LazyLock::new(|| std::path::Path::new("/bin/browser").exists());
+    *HAS
+}
+
+/// `list`, with the browser before it if there is one.
+fn with_browser(list: &[Entry]) -> Vec<Entry> {
+    has_browser().then_some(BROWSER).into_iter().chain(list.iter().copied()).collect()
+}
+
 /// The programs, as the Start menu lists them.
-pub const APPS: &[Entry] = &[
+pub static APPS: LazyLock<Vec<Entry>> = LazyLock::new(|| with_browser(INSTALLED));
+
+const INSTALLED: &[Entry] = &[
     ("Files", Command::Run("gfiles"), Icon::Folder),
     ("Text Editor", Command::Run("gtext"), Icon::TextFile),
     ("Terminal", Command::Run("gterm"), Icon::Terminal),
@@ -49,10 +65,10 @@ const SESSION: &[Entry] = &[
 ];
 
 /// Beside the Start button.
-const PINNED: &[Entry] = &[APPS[0], APPS[1], APPS[2]];
+static PINNED: LazyLock<Vec<Entry>> = LazyLock::new(|| with_browser(&INSTALLED[..3]));
 
 /// On the wallpaper.
-const DESKTOP: &[Entry] = &[APPS[0], APPS[2], APPS[1], APPS[6], APPS[5]];
+static DESKTOP: LazyLock<Vec<Entry>> = LazyLock::new(|| with_browser(&[INSTALLED[0], INSTALLED[2], INSTALLED[1], INSTALLED[6], INSTALLED[5]]));
 
 /// The menu of the right button on the wallpaper.
 pub const CONTEXT: &[Entry] = &[

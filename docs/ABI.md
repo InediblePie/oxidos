@@ -1,6 +1,6 @@
-# Syscall ABI (v11)
+# Syscall ABI (v12)
 
-Own ABI, not POSIX. Numbers, errors and shared structs live in `crates/abi` (`abi::ABI_VERSION = 11`); user wrappers in `programs/nostd/lib/libsys` (`no_std`) and in the ported `std` (`std-port/sys/pal/rustos`, which compiles a verbatim copy of `crates/abi`).
+Own ABI, not POSIX. Numbers, errors and shared structs live in `crates/abi` (`abi::ABI_VERSION = 12`); user wrappers in `programs/nostd/lib/libsys` (`no_std`) and in the ported `std` (`std-port/sys/pal/rustos`, which compiles a verbatim copy of `crates/abi`).
 
 **Stability rules:** existing syscall numbers, argument order, struct layouts and errno values never change. New functionality gets new numbers (and new `StartInfo` fields are appended). `StartInfo.abi_version` tells a program which ABI the kernel speaks.
 
@@ -80,7 +80,7 @@ Small integers per process, referring to open file descriptions (files, director
 | 56 | `futimes` | handle, atime_ns, mtime_ns | 0 |
 | 57 | `flock` | handle, op (`abi::flock`: `SH=1 EX=2 NB=4 UN=8`) | 0; advisory, per open file description; `Again` if `NB` and held; closing the last handle of the description releases it |
 | 58 | `fcntl` | handle, cmd, arg (`abi::fcntl`) | `DUPFD` (lowest free >= arg) -> new handle; `GETFD/SETFD` (`CLOEXEC`); `GETFL/SETFL` (`open::NONBLOCK`; regular files report their open flags); `GETPIPE_SZ/SETPIPE_SZ` -> capacity |
-| 59 | `poll` | `*PollFd`, count (<= 256), timeout_ms (negative = forever) | number of entries with non-zero `revents`. `PollFd { handle: i32, events: u16, revents: u16 }`; bits `abi::poll::{IN, OUT, ERR, HUP, NVAL}` (`ERR`/`HUP`/`NVAL` are always reported). Negative handles are ignored. `Intr` if killed |
+| 59 | `poll` | `*PollFd`, count (<= 1024), timeout_ms (negative = forever) | number of entries with non-zero `revents`. `PollFd { handle: i32, events: u16, revents: u16 }`; bits `abi::poll::{IN, OUT, ERR, HUP, NVAL}` (`ERR`/`HUP`/`NVAL` are always reported). Negative handles are ignored. `Intr` if killed |
 | 60 | `setpgid` | pid (0 = self), pgid (0 = pid) | 0; self or a child, same session, not a session leader; joining requires a group in the session |
 | 61 | `getpgid` | pid (0 = self) | group id |
 | 62 | `setsid` | | new session id; `Perm` if the caller already leads a group |
@@ -221,6 +221,29 @@ A ping socket's `sendto` sends one echo request with the buffer as its data and 
 New errors (Linux values): `NotSock`, `DestAddrReq`, `MsgSize`, `OpNotSupp`, `AddrInUse`, `AddrNotAvail`, `NetUnreach`, `ConnAborted`, `ConnReset`, `IsConn`, `NotConn`, `ConnRefused`, `HostUnreach`, `Already`, `InProgress`.
 
 No existing struct or call changed.
+
+## ABI v12 (local sockets and shared memory, ADR 0027)
+
+| # | name | args | returns / notes |
+|---|---|---|---|
+| 103 | `socketpair` | type, flags, *[u32; 2] | two connected local sockets: `sock::STREAM` or `sock::SEQPACKET` (keeps message boundaries); flags `open::NONBLOCK`, `sock::CLOEXEC` |
+| 104 | `sendmsg` | handle, *const MsgHdr, flags | bytes sent; `MsgHdr.fds` may name up to 253 handles to pass. Flags `MSG_DONTWAIT`. A packet is at most 64 KiB (`MsgSize`); `Pipe` if the peer is gone; `Loop` if passing a handle would let a socket hold itself (below); `OpNotSupp` on an Internet socket |
+| 105 | `recvmsg` | handle, *mut MsgHdr, flags | bytes received, 0 at the end. `nfds` is room on entry, count on return; `flags` gets `sock::MSG_TRUNC` (packet longer than the buffers) and `MSG_CTRUNC` (handles that did not fit were closed). Flags `MSG_PEEK`, `MSG_DONTWAIT`, `MSG_CMSG_CLOEXEC` |
+| 106 | `memfd` | flags (`sock::CLOEXEC`) | handle of a new empty file with no name, readable and writable: `ftruncate`, `mmap` with `SHARED`, pass it on |
+| 107 | `eventfd` | initial, flags (`abi::eventfd`) | handle of a counter: `write` adds an 8-byte value, `read` takes all of it (`SEMAPHORE`: one), waiting while it is 0; `poll` sees it |
+
+`MsgHdr { iov: u64 (*IoVec), iovlen: u32, nfds: u32, fds: u64 (*i32), flags: u32, _pad: u32 }`,
+`IoVec { base, len: u64 }` (C's `struct iovec`), at most 64 buffers.
+
+A local socket works with `read`, `write`, `close`, `dup`, `poll`, `fcntl`, `fstat`
+(`FileKind::Socket`), `sendto` (no address), `recvfrom`, `shutdown`, `getsockopt` and
+`setsockopt` (timeouts). A `write` or `read` on a `SEQPACKET` socket is one packet. Each
+direction holds 64 KiB. There are no names to `bind` or `connect` to.
+
+A queued handle keeps its file open. So that no socket can keep itself open, a local socket may
+only be passed while its own queue holds no handles, and never into its own queue (`Loop`).
+
+The handle limit is 1024 per process.
 
 ## Graphics and input devices (ADR 0024)
 No system calls; the formats are in `crates/gfxabi`.

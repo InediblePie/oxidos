@@ -228,7 +228,8 @@ terminal (it cannot find out by itself); `reset` repairs a terminal a program le
 ## The graphical session
 `startgui` (`sudo startgui` if you are not root) opens a desktop: a panel with a Start menu, and
 icons. There are programs for files, text editing, pictures, calculating, settings and a task
-manager. Ctrl+Alt+T opens a terminal, Ctrl+Alt+F the files, Ctrl+Alt+S saves a screenshot,
+manager, and, if the image was built with it, a web browser: type an address or words to search for
+at the top (Ctrl-L), Alt-Left goes back. Ctrl+Alt+T opens a terminal, Ctrl+Alt+F the files, Ctrl+Alt+S saves a screenshot,
 Alt+Q closes a window, Ctrl+Alt+Q returns to the console, and Ctrl+Alt+Esc forces the way back
 if the screen stops reacting. Set your time zone in Settings. More in `docs/GUI.md` of the
 source tree.

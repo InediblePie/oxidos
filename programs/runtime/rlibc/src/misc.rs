@@ -1,9 +1,7 @@
 //! Odds and ends LLVM/rustc need: the (C-only) locale API, `getrlimit`/`getrusage`, `getpwnam`
-//! & co. over `/etc/passwd`, `alarm`/`getsid` stubs and
-//! `socketpair`, which fails with `ENOSYS`.
+//! & co. over `/etc/passwd`, and `alarm`/`getsid` stubs.
 use crate::sys::{call, set_errno};
 use core::ffi::{c_char, c_int, c_void};
-use core::sync::atomic::{AtomicBool, Ordering};
 
 // ---- locale (one locale: "C", which is UTF-8 for wide characters) ---------------------------
 
@@ -308,22 +306,6 @@ pub extern "C" fn getsid(pid: c_int) -> c_int {
     if pid == 0 || pid == crate::unistd::getpid() { crate::unistd::getpid() } else { set_errno(3); -1 }
 }
 
-static WARNED: AtomicBool = AtomicBool::new(false);
-macro_rules! nosys {
-    ($($name:ident($($a:ident: $t:ty),*)),* $(,)?) => {$(
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $name($(_: $t),*) -> c_int {
-            WARNED.store(true, Ordering::Relaxed);
-            set_errno(38);
-            -1
-        }
-    )*};
-}
-// Only the Internet family exists (`net.rs`); there are no Unix-domain socket pairs.
-nosys! {
-    socketpair(a: c_int, b: c_int, c: c_int, d: *mut c_int),
-}
-
 // ---- fenv flag access --------------------------------------------------------------------------
 #[unsafe(no_mangle)]
 pub extern "C" fn fegetexceptflag(out: *mut u16, mask: c_int) -> c_int {
@@ -391,7 +373,14 @@ pub extern "C" fn strsignal(sig: c_int) -> *const c_char {
     .as_ptr()
 }
 
-/// Programs started by `crt1.o` get `__dso_handle` from there; this copy serves programs
-/// (e.g. Rust ones with C++ objects) that link `libc.a` without it.
-#[unsafe(no_mangle)]
-pub static __dso_handle: usize = 0;
+// Programs started by `crt1.o` get `__dso_handle` from there; this copy serves programs without it
+// (a std program that uses C++). Weak, so that both can be linked: whether the archive member
+// holding this one gets pulled depends on what else is in it.
+core::arch::global_asm!(
+    ".section .rodata.__dso_handle,\"a\"",
+    ".weak __dso_handle",
+    ".p2align 3",
+    "__dso_handle:",
+    ".quad 0",
+    ".previous",
+);

@@ -1,11 +1,14 @@
 #ifndef _STDLIB_H
 #define _STDLIB_H
 #include <stddef.h>
+#include <alloca.h>
 #define MB_CUR_MAX 4
 #ifdef __cplusplus
 extern "C" {
 #endif
 int mbtowc(wchar_t *, const char *, size_t);
+size_t mbstowcs(wchar_t *, const char *, size_t);
+size_t wcstombs(char *, const wchar_t *, size_t);
 int wctomb(char *, wchar_t);
 #ifdef __cplusplus
 #endif
@@ -58,6 +61,8 @@ int setenv(const char *, const char *, int);
 int unsetenv(const char *);
 int putenv(char *);
 int mkstemp(char *);
+int mkostemp(char *, int);
+char *mkdtemp(char *);
 char *realpath(const char *, char *);
 int system(const char *);
 extern char **environ;

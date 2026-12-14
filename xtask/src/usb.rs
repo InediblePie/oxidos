@@ -60,7 +60,7 @@ fn new_guid(image: &str, salt: u64) -> gpt::Guid {
 
 /// Build `target/rustos-usb.img` from a release build (`size_mib`: default just big enough plus
 /// 256 MiB free). The toolchain only with `RUSTOS_TOOLCHAIN=1`.
-pub fn build_image(size_mib: Option<u64>) -> PathBuf {
+pub fn build_image(size_mib: Option<u64>, browser: bool) -> PathBuf {
     println!("xtask: release build");
     let esp_dir = image(true, "");
     let toolchain = rootimg::toolchain_wanted(false);
@@ -68,6 +68,9 @@ pub fn build_image(size_mib: Option<u64>) -> PathBuf {
         rootimg::require_compilers("this image");
     }
     let stage = rootimg::stage(&esp_dir, toolchain);
+    if browser {
+        rootimg::install_browser(&stage);
+    }
     build_from(&esp_dir, &stage, &img_path(), size_mib, "usb-root.img", true)
 }
 
@@ -314,7 +317,7 @@ fn boot_session(mut cmd: Command, answers: &[(&str, &str)], commands: &[&str]) -
 }
 
 pub fn test() {
-    let img = build_image(None);
+    let img = build_image(None, false);
     println!("xtask: boot 1 (write a file, power off)");
     let log = boot_script(&img, &["echo usb-persist-ok > /root/usb.txt", "ls /root", "poweroff"]);
     for needle in ["gpt: partition \"rustos-root\"", "root filesystem on disk", "filesystems synced"] {
@@ -336,7 +339,7 @@ pub fn test() {
 /// `kupdate` on a disk-booted system, in QEMU: replace the kernel, boot the new one, boot the
 /// fallback entry, and give a second installed disk this kernel.
 pub fn kupdate_test() {
-    let img = build_image(None);
+    let img = build_image(None, false);
     let other = root().join("target/kupdate-other.img");
     fs::copy(&img, &other).unwrap();
     let expect = |log: &str, needle: &str, boot: &str| {

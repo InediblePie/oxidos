@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>loading</title>
+<style>
+  body { font-family: sans-serif; margin: 40px; background: #f4f6fb; color: #1d2333; }
+  h1 { color: #2f5fb3; }
+  li { margin: 6px 0; font-size: 18px; }
+  input { font-size: 18px; padding: 6px; }
+  a { display: inline-block; margin-top: 16px; }
+</style>
+<h1>The network</h1>
+<ul id="results"></ul>
+<input id="field" placeholder="type here">
+<p><a href="render-test.html">To the drawing test</a></p>
+<script>
+  const say = (text) => results.append(Object.assign(document.createElement('li'), { textContent: text }));
+  (async () => {
+    document.cookie = 'seen=yes';
+    const { answer, cookie } = await (await fetch('/data.json')).json();
+    say(`fetch: ${answer}`);
+    say(`cookie sent: ${cookie}`);
+    localStorage.setItem('kept', 'value');
+    say(`storage: ${localStorage.getItem('kept')}`);
+    const module = await import('data:text/javascript,export default 6 * 7');
+    say(`module: ${module.default}`);
+    document.title = `fetched ${answer} cookie ${cookie} storage ${localStorage.getItem('kept')} module ${module.default}`;
+  })().catch((error) => { say(error); document.title = `failed: ${error}`; });
+  field.oninput = () => { document.title = `typed ${field.value}`; fetch(`/typed?${field.value}`); };
+</script>

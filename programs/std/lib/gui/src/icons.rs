@@ -37,14 +37,15 @@ pub enum Icon {
     Disk,
     Sun,
     Eye,
+    Web,
 }
 
 /// Every icon, in the order of their numbers.
-const ALL: [Icon; 31] = [
+const ALL: [Icon; 32] = [
     Icon::Folder, Icon::File, Icon::TextFile, Icon::ImageFile, Icon::Program, Icon::Terminal, Icon::Gear, Icon::Monitor,
     Icon::Calculator, Icon::Widgets, Icon::Power, Icon::Restart, Icon::Logout, Icon::Camera, Icon::Info, Icon::Wired,
     Icon::Wifi, Icon::Back, Icon::Forward, Icon::Up, Icon::Refresh, Icon::Plus, Icon::Minus, Icon::Save, Icon::Open,
-    Icon::Search, Icon::Trash, Icon::Home, Icon::Disk, Icon::Sun, Icon::Eye,
+    Icon::Search, Icon::Trash, Icon::Home, Icon::Disk, Icon::Sun, Icon::Eye, Icon::Web,
 ];
 
 impl Icon {
@@ -243,6 +244,15 @@ pub fn draw(c: &mut Canvas, icon: Icon, r: Rect, ink: u32) {
                 let a = i as f32 * std::f32::consts::FRAC_PI_4;
                 c.line(p(12.0 + 7.0 * a.cos(), 12.0 + 7.0 * a.sin()), p(12.0 + 10.0 * a.cos(), 12.0 + 10.0 * a.sin()), line, ink);
             }
+        }
+        Icon::Web => {
+            // A globe: the outline, two meridians and the parallels.
+            c.circle(p(12.0, 12.0).0, p(12.0, 12.0).1, 9.5 * u, rgb(0x3D, 0x6F, 0xC9));
+            arc(c, 12.0, 12.0, 9.5, 0.0, 360.0, white);
+            path(c, &[(12.0, 2.5), (12.0, 21.5)], white);
+            path(c, &[(2.5, 12.0), (21.5, 12.0)], white);
+            arc(c, 18.0, 12.0, 11.2, 122.0, 238.0, white);
+            arc(c, 6.0, 12.0, 11.2, -58.0, 58.0, white);
         }
         Icon::Eye => {
             arc(c, 12.0, 19.0, 11.0, 222.0, 318.0, ink);

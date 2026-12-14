@@ -51,6 +51,14 @@ struct sigaction {
 #define SIG_UNBLOCK 1
 #define SIG_SETMASK 2
 typedef struct { void *ss_sp; int ss_flags; size_t ss_size; } stack_t;
+/* The saved registers an SA_SIGINFO handler gets as its third argument (the kernel's
+ * `abi::SigContext`); changes to them take effect when the handler returns. */
+typedef struct {
+  unsigned long r8, r9, r10, r11, r12, r13, r14, r15;
+  unsigned long rdi, rsi, rbp, rbx, rdx, rax, rcx, rsp, rip, rflags;
+  unsigned long mask;
+} mcontext_t;
+typedef struct ucontext { mcontext_t uc_mcontext; } ucontext_t;
 #define SS_ONSTACK 1
 #define SS_DISABLE 2
 #define MINSIGSTKSZ 2048
@@ -68,6 +76,8 @@ int sigaltstack(const stack_t *, stack_t *);
 int sigemptyset(sigset_t *); int sigfillset(sigset_t *);
 int sigaddset(sigset_t *, int); int sigdelset(sigset_t *, int); int sigismember(const sigset_t *, int);
 int kill(pid_t, int);
+struct pthread;
+int pthread_kill(struct pthread *, int);
 int raise(int);
 int pause(void);
 #ifdef __cplusplus

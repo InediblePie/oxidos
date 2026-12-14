@@ -4,6 +4,7 @@ use crate::alloc::{calloc, free};
 use crate::sys::{self, Spin, call, set_errno};
 use abi::sys as nr;
 use core::ffi::{VaList, c_char, c_int, c_long, c_void};
+use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
 
 const BUFSZ: usize = 1024;
 const F_EOF: u32 = 1;
@@ -399,6 +400,10 @@ pub unsafe extern "C" fn setvbuf(_f: *mut FILE, _buf: *mut c_char, _mode: c_int,
     0
 }
 
+/// Buffering is fixed (see `setvbuf`), so there is nothing to change.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn setbuf(_f: *mut FILE, _buf: *mut c_char) {}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fseek(f: *mut FILE, off: c_long, whence: c_int) -> c_int {
     // SAFETY: live FILE.
@@ -423,6 +428,18 @@ pub unsafe extern "C" fn ftell(f: *mut FILE) -> c_long {
         let pos = call(nr::SEEK, [fr.fd as u64, 0, 1, 0, 0, 0]);
         if pos < 0 { -1 } else { pos as c_long - (fr.rlen - fr.rpos) as c_long }
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fseeko(f: *mut FILE, off: i64, whence: c_int) -> c_int {
+    // SAFETY: live FILE.
+    unsafe { fseek(f, off as c_long, whence) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ftello(f: *mut FILE) -> i64 {
+    // SAFETY: live FILE.
+    unsafe { ftell(f) as i64 }
 }
 
 #[unsafe(no_mangle)]
@@ -620,6 +637,10 @@ pub unsafe fn format(out: &mut dyn FnMut(&[u8]), fmt: *const c_char, ap: &mut Va
                         digits[i] = if d < 10 { b'0' + d } else if upper { b'A' + d - 10 } else { b'a' + d - 10 };
                         v /= base;
                     }
+                    if mag == 0 {
+                        i -= 1;
+                        digits[i] = b'0';
+                    }
                     let mut ds = &digits[i..];
                     if conv == b'p' && mag == 0 {
                         ds = b"(nil)";
@@ -751,6 +772,63 @@ pub unsafe extern "C" fn sprintf(buf: *mut c_char, fmt: *const c_char, args: ...
 pub unsafe extern "C" fn vfprintf(f: *mut FILE, fmt: *const c_char, mut ap: VaList<'_>) -> c_int {
     // SAFETY: per the C contract.
     unsafe { format(&mut |b| { put(f, b); }, fmt, &mut ap) }
+}
+
+// ---- syslog.h ----------------------------------------------------------------------------------
+// There is no system log: a message is one line on standard error.
+
+static LOG_IDENT: AtomicPtr<c_char> = AtomicPtr::new(core::ptr::null_mut());
+static LOG_MASKED: AtomicI32 = AtomicI32::new(0xff);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn openlog(ident: *const c_char, _option: c_int, _facility: c_int) {
+    LOG_IDENT.store(ident as *mut c_char, Ordering::Relaxed);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn closelog() {
+    LOG_IDENT.store(core::ptr::null_mut(), Ordering::Relaxed);
+}
+
+/// Returns the old mask; a zero `mask` changes nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn setlogmask(mask: c_int) -> c_int {
+    if mask == 0 { LOG_MASKED.load(Ordering::Relaxed) } else { LOG_MASKED.swap(mask, Ordering::Relaxed) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vsyslog(priority: c_int, fmt: *const c_char, mut ap: VaList<'_>) {
+    if LOG_MASKED.load(Ordering::Relaxed) & (1 << (priority & 7)) == 0 {
+        return;
+    }
+    // One buffer and one write, so that lines of different processes do not mix.
+    let mut line = [0u8; 1024];
+    let mut n = 0;
+    let mut add = |bytes: &[u8]| {
+        let take = bytes.len().min(line.len() - 1 - n);
+        line[n..n + take].copy_from_slice(&bytes[..take]);
+        n += take;
+    };
+    let ident = LOG_IDENT.load(Ordering::Relaxed);
+    if !ident.is_null() {
+        // SAFETY: the string `openlog` was given, which the caller keeps alive.
+        add(unsafe { core::slice::from_raw_parts(ident as *const u8, crate::string::strlen(ident)) });
+        add(b": ");
+    }
+    // SAFETY: per the C contract.
+    unsafe { format(&mut add, fmt, &mut ap) };
+    if line[..n].last() != Some(&b'\n') {
+        line[n] = b'\n';
+        n += 1;
+    }
+    // SAFETY: `n` bytes of the buffer.
+    unsafe { crate::unistd::write(2, line.as_ptr() as *const c_void, n) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn syslog(priority: c_int, fmt: *const c_char, args: ...) {
+    // SAFETY: per the C contract.
+    unsafe { vsyslog(priority, fmt, args) }
 }
 
 #[unsafe(no_mangle)]

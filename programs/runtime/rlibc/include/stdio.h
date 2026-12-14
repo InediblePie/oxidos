@@ -7,6 +7,9 @@
 extern "C" {
 #endif
 #define EOF (-1)
+#define _IOFBF 0
+#define _IOLBF 1
+#define _IONBF 2
 #define BUFSIZ 1024
 #define FILENAME_MAX 4096
 #define SEEK_SET 0
@@ -26,7 +29,9 @@ char *fgets(char *, int, FILE *);
 int ungetc(int, FILE *);
 int feof(FILE *); int ferror(FILE *); void clearerr(FILE *); int fileno(FILE *);
 int fseek(FILE *, long, int); long ftell(FILE *); void rewind(FILE *);
+int fseeko(FILE *, off_t, int); off_t ftello(FILE *);
 int setvbuf(FILE *, char *, int, size_t);
+void setbuf(FILE *, char *);
 int remove(const char *);
 void perror(const char *);
 int printf(const char *, ...) __attribute__((format(printf, 1, 2)));
@@ -41,6 +46,7 @@ int vasprintf(char **, const char *, va_list);
 int asprintf(char **, const char *, ...);
 ssize_t getline(char **, size_t *, FILE *);
 ssize_t getdelim(char **, size_t *, int, FILE *);
+FILE *tmpfile(void);
 FILE *fdopen(int, const char *);
 FILE *popen(const char *, const char *);
 int pclose(FILE *);

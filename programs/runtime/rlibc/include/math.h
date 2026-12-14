@@ -51,6 +51,30 @@ long lrint(double); long long llrint(double); long lrintf(float); long long llri
 double ldexp(double, int);
 double frexp(double, int *);
 double modf(double, double *);
+double logb(double); float logbf(float);
+
+/* long double: the C library is written in Rust, which has no 80-bit type, so these compute in
+ * double precision. */
+#define _L1(n) static __inline__ long double n##l(long double x) { return (long double)n((double)x); }
+#define _L2(n) static __inline__ long double n##l(long double x, long double y) { return (long double)n((double)x, (double)y); }
+_L1(sin) _L1(cos) _L1(tan) _L1(asin) _L1(acos) _L1(atan) _L1(sinh) _L1(cosh) _L1(tanh)
+_L1(exp) _L1(exp2) _L1(expm1) _L1(log) _L1(log2) _L1(log10) _L1(log1p) _L1(logb)
+_L1(sqrt) _L1(cbrt) _L1(fabs) _L1(floor) _L1(ceil) _L1(round) _L1(trunc) _L1(rint)
+_L1(asinh) _L1(acosh) _L1(atanh) _L1(erf) _L1(erfc) _L1(tgamma) _L1(lgamma) _L1(nearbyint)
+_L2(pow) _L2(atan2) _L2(fmod) _L2(hypot) _L2(fmin) _L2(fmax) _L2(copysign)
+_L2(remainder) _L2(nextafter) _L2(fdim)
+#undef _L1
+#undef _L2
+static __inline__ long double fmal(long double x, long double y, long double z) { return (long double)fma((double)x, (double)y, (double)z); }
+static __inline__ long double scalbnl(long double x, int e) { return (long double)scalbn((double)x, e); }
+static __inline__ long double ldexpl(long double x, int e) { return (long double)ldexp((double)x, e); }
+static __inline__ long double frexpl(long double x, int *e) { return (long double)frexp((double)x, e); }
+static __inline__ long double modfl(long double x, long double *ip) { double i; double f = modf((double)x, &i); *ip = i; return (long double)f; }
+static __inline__ int ilogbl(long double x) { return ilogb((double)x); }
+static __inline__ long lroundl(long double x) { return lround((double)x); }
+static __inline__ long long llroundl(long double x) { return llround((double)x); }
+static __inline__ long lrintl(long double x) { return lrint((double)x); }
+static __inline__ long long llrintl(long double x) { return llrint((double)x); }
 #ifdef __cplusplus
 }
 #endif

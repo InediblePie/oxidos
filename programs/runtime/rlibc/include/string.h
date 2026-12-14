@@ -37,6 +37,7 @@ int strcoll(const char *, const char *);
 char *strsignal(int);
 size_t strxfrm(char *, const char *, size_t);
 void *memrchr(const void *, int, size_t);
+void *memmem(const void *, size_t, const void *, size_t);
 
 #ifdef __cplusplus
 }

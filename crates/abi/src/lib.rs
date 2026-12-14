@@ -7,7 +7,10 @@
 /// v3 (M15) grew `Stat` again (timestamps), added `FileKind::Symlink`, `Errno::Loop` and the
 /// `SYMLINK`..`LSTAT` calls. Otherwise additions only add new syscall numbers; existing ones
 /// never change.
-pub const ABI_VERSION: u32 = 11;
+pub const ABI_VERSION: u32 = 12;
+// v12 (ADR 0027) added local socket pairs with descriptor passing (`SOCKETPAIR`, `SENDMSG`,
+// `RECVMSG`, `IoVec`, `MsgHdr`), anonymous shared memory (`MEMFD`) and event counters
+// (`EVENTFD`).
 // v11 (ADR 0019) added sockets (`SOCKET`..`GETSOCKOPT`), the network interface calls
 // (`NETIF_INFO`, `NETIF_CONFIG`), `FileKind::Socket` and the socket error numbers.
 // v10 (ADR 0014) added terminal modes and sizes (`TCGETATTR`..`TCSETWINSIZE`, `Termios`,
@@ -225,7 +228,53 @@ pub mod sys {
     /// `netif_config(*const NetConfig)`: set or remove the interface's address and default
     /// route (root only; what the DHCP client does).
     pub const NETIF_CONFIG: u64 = 102;
-    pub const COUNT: u64 = 103;
+    /// `socketpair(type, flags, *[u32; 2])`: two connected local sockets (`sock::STREAM` or
+    /// `sock::SEQPACKET`); `flags` are `open::NONBLOCK` and `sock::CLOEXEC`. ABI v12.
+    pub const SOCKETPAIR: u64 = 103;
+    /// `sendmsg(handle, *const MsgHdr, flags)` -> bytes sent; may carry handles. Local sockets
+    /// only (`OpNotSupp` for others).
+    pub const SENDMSG: u64 = 104;
+    /// `recvmsg(handle, *mut MsgHdr, flags)` -> bytes received (`sock::MSG_*`).
+    pub const RECVMSG: u64 = 105;
+    /// `memfd(flags)` -> handle of a new, unnamed, empty file in memory (`sock::CLOEXEC`):
+    /// `ftruncate` it, `mmap` it shared, pass it to another process.
+    pub const MEMFD: u64 = 106;
+    /// `eventfd(initial, flags)` -> handle of a counter (`abi::eventfd` flags).
+    pub const EVENTFD: u64 = 107;
+    pub const COUNT: u64 = 108;
+}
+
+/// Flags of `EVENTFD`. `read` returns the 8-byte counter and resets it (with `SEMAPHORE`:
+/// returns 1 and subtracts 1), waiting while it is zero; `write` adds the 8-byte value.
+pub mod eventfd {
+    pub const SEMAPHORE: u64 = 1;
+    pub const NONBLOCK: u64 = super::open::NONBLOCK as u64;
+    pub const CLOEXEC: u64 = super::sock::CLOEXEC as u64;
+}
+
+/// One buffer of a `SENDMSG`/`RECVMSG` call (the layout of C's `struct iovec`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct IoVec {
+    pub base: u64,
+    pub len: u64,
+}
+
+/// Buffers and handles of one `SENDMSG`/`RECVMSG` call.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MsgHdr {
+    /// `*const IoVec`.
+    pub iov: u64,
+    pub iovlen: u32,
+    /// `SENDMSG`: how many handles `fds` holds. `RECVMSG`: how many it has room for; the
+    /// kernel stores how many it put there.
+    pub nfds: u32,
+    /// `*mut i32`.
+    pub fds: u64,
+    /// Filled by `RECVMSG`: `sock::MSG_TRUNC`, `sock::MSG_CTRUNC`.
+    pub flags: u32,
+    pub _pad: u32,
 }
 
 /// Error numbers. Syscalls return `-(errno as i64)` on failure.
@@ -720,12 +769,22 @@ pub mod sock {
     /// the destination's `port` as the sequence number; `recvfrom` returns the data of a reply and
     /// its sequence number.
     pub const PING: u64 = 3;
+    /// A local socket that keeps message boundaries (`socketpair` only).
+    pub const SEQPACKET: u64 = 4;
     /// `socket`/`accept` flag: the handle is closed in children and by `exec`.
     pub const CLOEXEC: u32 = 1 << 31;
     /// `recvfrom` flags.
     pub const MSG_PEEK: u64 = 1;
     /// `sendto`/`recvfrom`: fail with `Again` instead of waiting, for this call only.
     pub const MSG_DONTWAIT: u64 = 2;
+    /// `recvmsg`: the handles received are closed by `exec`.
+    pub const MSG_CMSG_CLOEXEC: u64 = 4;
+    /// Returned in `MsgHdr::flags`: the message did not fit the buffers (the rest is gone).
+    pub const MSG_TRUNC: u32 = 1;
+    /// Returned in `MsgHdr::flags`: not all handles fit (the others were closed).
+    pub const MSG_CTRUNC: u32 = 2;
+    /// Most handles one message may carry.
+    pub const MAX_PASSED: usize = 253;
     pub const SHUT_RD: u64 = 0;
     pub const SHUT_WR: u64 = 1;
     pub const SHUT_RDWR: u64 = 2;

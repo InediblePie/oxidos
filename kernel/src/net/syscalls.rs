@@ -58,6 +58,9 @@ pub fn dispatch(me: &Process, num: u64, a: [u64; 6]) -> SysResult {
     }
     // The rest act on an open socket.
     let file = me.handles.lock().get(u32::try_from(a[0]).map_err(|_| Errno::BadF)?)?;
+    if let Some(local) = file.unix() {
+        return crate::ipc::socket_call(local, num, a);
+    }
     let socket = file.socket().ok_or(Errno::NotSock)?;
     match num {
         sys::BIND => {

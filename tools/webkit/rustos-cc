@@ -1,0 +1,59 @@
+#!/bin/bash
+# clang / clang++ for rust_os programs, so build systems can treat it like any other target
+# (docs/BROWSER.md). `rustos-c++` is a link to this file. Compiling adds rlibc's and libc++'s
+# headers; linking produces a static-PIE with crt1.o, libc++, libunwind and libc.a.
+# Needs tools/webkit/build-cxx.sh and `cargo xtask std-build` (libc.a, crt1.o).
+R=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+CXXRT=$R/target/webkit/cxx
+LIBC=$R/target/user-dyn/lib
+case $0 in *++) CLANG=clang++ CXX=1;; *) CLANG=clang CXX=;; esac
+
+FLAGS=(--target=x86_64-unknown-none-elf -nostdlibinc -D__rustos__=1 -D__unix__=1 -D__unix=1
+  -fPIE -ffile-prefix-map="$R"=/rust_os)
+[ -n "$CXX" ] && FLAGS+=(-nostdinc++ -isystem "$CXXRT/include/c++/v1")
+FLAGS+=(-isystem "$R/programs/runtime/rlibc/include")
+
+link=1 out_shared=
+for a in "$@"; do
+  case $a in
+    -c|-S|-E|-M|-MM|--version|-dumpversion|-dumpmachine|--print-*|-print-*) link=;;
+    -shared) out_shared=1;;
+  esac
+done
+[ "$#" = 1 ] && [ "$1" = -v ] && link=
+if [ -z "$link" ]; then exec "$CLANG" "${FLAGS[@]}" -Wno-unused-command-line-argument "$@"; fi
+[ -n "$out_shared" ] && { echo "rustos-cc: shared libraries are not supported" >&2; exit 1; }
+
+# Link. Sources on a link line are compiled first; then ld.lld does our layout (the clang driver
+# for a bare target would hand the link to gcc).
+OUT=a.out LD=() CARGS=() SRCS=()
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+while [ $# -gt 0 ]; do
+  a=$1; shift
+  case $a in
+    -o) OUT=$1; shift;;
+    -lc|-lm|-ldl|-lpthread|-lrt|-lc++|-lc++abi|-lunwind|-lstdc++|-lgcc|-lgcc_s) ;;
+    -l*|-L*|*.o|*.obj|*.a|@*) LD+=("$a");;
+    -Wl,*) IFS=, read -r -a w <<< "${a#-Wl,}"
+           for x in "${w[@]}"; do case $x in -rpath*|-soname*) ;; *) LD+=("$x");; esac; done;;
+    -Xlinker) LD+=("$1"); shift;;
+    *.c|*.cc|*.cpp|*.cxx|*.S|*.s) SRCS+=("$a");;
+    -I|-isystem|-D|-include|-x|-MF|-MT|-MQ) CARGS+=("$a" "$1"); shift;;
+    *) CARGS+=("$a");;
+  esac
+done
+n=0
+for src in "${SRCS[@]}"; do
+  n=$((n + 1))
+  "$CLANG" "${FLAGS[@]}" -Wno-unused-command-line-argument "${CARGS[@]}" -c "$src" -o "$TMP/$n.o" || exit 1
+  LD+=("$TMP/$n.o")
+done
+# The math, thread and loader functions are all in libc.a. A build system's `-lm` and friends can
+# hide in a response file, out of reach of the case above, so give them empty archives to find.
+for name in c m dl pthread rt; do printf '!<arch>\n' > "$TMP/lib$name.a"; done
+LD+=("-L$TMP")
+LIBS=()
+[ -n "$CXX" ] && LIBS+=("$CXXRT/lib/libc++.a" "$CXXRT/lib/libc++abi.a")
+LIBS+=("$CXXRT/lib/libunwind.a" "$LIBC/libc.a")
+ld.lld -pie --no-dynamic-linker -z norelro --gc-sections --eh-frame-hdr -e _start -o "$OUT" \
+  "$LIBC/crt1.o" "${LD[@]}" --start-group "${LIBS[@]}" --end-group

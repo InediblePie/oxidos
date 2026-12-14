@@ -57,9 +57,13 @@ pub struct Pthread {
     arg: *mut c_void,
     base: usize,
     len: usize,
+    /// Bytes of stack above the guard page at `base`.
+    stack: usize,
+    /// The kernel's thread id (what `tkill` takes); 0 until known.
+    tid: AtomicU32,
 }
 
-static mut MAIN: Pthread = Pthread { state: AtomicU32::new(RUNNING), retval: core::ptr::null_mut(), start: None, arg: core::ptr::null_mut(), base: 0, len: 0 };
+static mut MAIN: Pthread = Pthread { state: AtomicU32::new(RUNNING), retval: core::ptr::null_mut(), start: None, arg: core::ptr::null_mut(), base: 0, len: 0, stack: 0, tid: AtomicU32::new(0) };
 #[thread_local]
 static mut SELF: *mut Pthread = core::ptr::null_mut();
 #[thread_local]
@@ -102,6 +106,8 @@ pub fn save_template(info: &StartInfo) {
     // SAFETY: single-threaded start-up.
     unsafe { TEMPLATE = *info };
     INFO_STATE.store(2, Release);
+    // SAFETY: as above; `MAIN` is the calling thread's record.
+    unsafe { (*core::ptr::addr_of!(MAIN)).tid.store(call(nr::GETTID, [0; 6]) as u32, Relaxed) };
 }
 
 fn tid() -> u32 {
@@ -128,12 +134,14 @@ pub extern "C" fn pthread_equal(a: *mut Pthread, b: *mut Pthread) -> c_int {
 pub struct Attr {
     stack: usize,
     detached: c_int,
+    /// Lowest address of the stack; only set by `pthread_getattr_np`.
+    addr: usize,
 }
 const DEFAULT_STACK: usize = 256 * 1024;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pthread_attr_init(a: *mut Attr) -> c_int {
-    unsafe { *a = Attr { stack: DEFAULT_STACK, detached: 0 } };
+    unsafe { *a = Attr { stack: DEFAULT_STACK, detached: 0, addr: 0 } };
     0
 }
 #[unsafe(no_mangle)]
@@ -198,13 +206,17 @@ pub unsafe extern "C" fn pthread_create(out: *mut *mut Pthread, attr: *const Att
             call(nr::UNMAP, [base as u64, len as u64, 0, 0, 0, 0]);
             return EAGAIN;
         }
-        t.write(Pthread { state: AtomicU32::new(if detached != 0 { DETACHED } else { RUNNING }), retval: core::ptr::null_mut(), start: Some(start), arg, base: base as usize, len });
+        t.write(Pthread { state: AtomicU32::new(if detached != 0 { DETACHED } else { RUNNING }), retval: core::ptr::null_mut(), start: Some(start), arg, base: base as usize, len, stack: stack_len, tid: AtomicU32::new(0) });
         let r = call(nr::THREAD_CREATE, [thread_main as extern "C" fn(*mut Pthread) -> ! as usize as u64, tls_base, t as u64, tp, 0, 0]);
         if r < 0 {
             let e = errno();
             free(t as *mut c_void);
             call(nr::UNMAP, [base as u64, len as u64, 0, 0, 0, 0]);
             return e;
+        }
+        // A detached thread may already be gone, and its record with it.
+        if detached == 0 {
+            (*t).tid.store(r as u32, Release);
         }
         if !out.is_null() {
             *out = t;
@@ -217,6 +229,7 @@ extern "C" fn thread_main(t: *mut Pthread) -> ! {
     // SAFETY: `t` was created by pthread_create and lives until joined/finished.
     unsafe {
         SELF = t;
+        (*t).tid.store(call(nr::GETTID, [0; 6]) as u32, Release);
         let rv = ((*t).start.unwrap())((*t).arg);
         finish(t, rv)
     }
@@ -286,6 +299,69 @@ pub unsafe extern "C" fn pthread_detach(t: *mut Pthread) -> c_int {
         }
     }
     0
+}
+
+// ---- what a garbage collector needs ------------------------------------------------------
+
+/// The initial thread's stack, as the kernel lays it out (`USER_STACK_TOP`, `USER_STACK_SIZE`).
+const MAIN_STACK_TOP: usize = 0x0000_7fff_ffff_0000;
+const MAIN_STACK_SIZE: usize = 8 * 1024 * 1024;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pthread_getattr_np(t: *mut Pthread, a: *mut Attr) -> c_int {
+    // SAFETY: valid thread record and out-pointer.
+    unsafe {
+        let (addr, stack) = if t == &raw mut MAIN {
+            (MAIN_STACK_TOP - MAIN_STACK_SIZE, MAIN_STACK_SIZE)
+        } else {
+            ((*t).base + 4096, (*t).stack)
+        };
+        let detached = ((*t).state.load(Acquire) == DETACHED) as c_int;
+        *a = Attr { stack, detached, addr };
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pthread_attr_getstack(a: *const Attr, addr: *mut *mut c_void, size: *mut usize) -> c_int {
+    // SAFETY: standard contract.
+    unsafe {
+        *addr = (*a).addr as *mut c_void;
+        *size = (*a).stack;
+    }
+    0
+}
+
+/// Threads cannot run on a caller's memory: the stack is part of the thread's own mapping.
+#[unsafe(no_mangle)]
+pub extern "C" fn pthread_attr_setstack(_a: *mut Attr, _addr: *mut c_void, _size: usize) -> c_int {
+    95 // ENOTSUP
+}
+
+/// No scheduling policies or priorities: every thread is `SCHED_OTHER`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pthread_getschedparam(_t: *mut Pthread, policy: *mut c_int, param: *mut c_int) -> c_int {
+    // SAFETY: caller's out-pointers (`struct sched_param` is one int).
+    unsafe {
+        *policy = 0;
+        *param = 0;
+    }
+    0
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn pthread_setschedparam(_t: *mut Pthread, _policy: c_int, _param: *const c_int) -> c_int {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pthread_kill(t: *mut Pthread, sig: c_int) -> c_int {
+    const ESRCH: c_int = 3;
+    // SAFETY: valid thread record.
+    let tid = unsafe { (*t).tid.load(Acquire) };
+    if tid == 0 {
+        return ESRCH;
+    }
+    if call(nr::TKILL, [tid as u64, sig as u64, 0, 0, 0, 0]) < 0 { errno() } else { 0 }
 }
 
 // ---- mutexes ---------------------------------------------------------------------------

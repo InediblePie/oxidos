@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>rust_os render test</title>
+<style>
+  body { margin: 0; font-family: sans-serif; background: #f4f1ea; color: #222; }
+  header { padding: 18px 28px; background: linear-gradient(90deg, #b7410e, #5a1e8a); color: white; }
+  header h1 { margin: 0; font-size: 34px; }
+  main { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; padding: 24px 28px; }
+  .card { background: white; border-radius: 12px; border: 1px solid #ddd; box-shadow: 0 4px 12px rgba(0,0,0,.15); padding: 14px 16px; }
+  .card h2 { margin: 0 0 8px; font-size: 19px; }
+  .mono { font-family: monospace; }
+  .row { display: flex; gap: 8px; }
+  .dot { width: 26px; height: 26px; border-radius: 50%; }
+  table { border-collapse: collapse; } td { border: 1px solid #999; padding: 2px 10px; }
+  .spin { display: inline-block; transform: rotate(-8deg); font-weight: bold; color: #5a1e8a; }
+</style>
+</head>
+<body>
+<header><h1>WebKit on rust_os</h1><div>WebCore painting with Cairo &mdash; café, Ωμέγα, Привет</div></header>
+<main>
+  <div class="card"><h2>Layout</h2><div class="row">
+    <div class="dot" style="background:#c0392b"></div><div class="dot" style="background:#27ae60"></div>
+    <div class="dot" style="background:#2980b9"></div><div class="dot" style="background:radial-gradient(#fff,#000)"></div></div>
+    <p><span class="spin">Transformed</span> and <em>italic</em>, <strong>bold</strong>, <u>under</u>.</p></div>
+  <div class="card"><h2>JavaScript</h2><div id="js">scripts did not run</div></div>
+  <div class="card"><h2>SVG and tables</h2>
+    <svg width="120" height="50"><rect width="50" height="40" fill="#e67e22"/><circle cx="85" cy="22" r="20" fill="#16a085"/></svg>
+    <table><tr><td>a</td><td>1</td></tr><tr><td>b</td><td>2</td></tr></table></div>
+</main>
+<canvas id="c" width="700" height="90" style="margin-left:28px"></canvas>
+<script>
+class Primes {
+  static *upTo(n) { outer: for (let i = 2; i <= n; i++) { for (let j = 2; j * j <= i; j++) if (i % j === 0) continue outer; yield i; } }
+}
+const list = [...Primes.upTo(60)];
+document.getElementById("js").innerHTML =
+  `<div class="mono">${list.slice(0, 8).join(" ")} …</div><div>${list.length} primes below 60</div>` +
+  `<div>2<sup>100</sup> = ${(2n ** 100n).toString().slice(0, 14)}…</div>`;
+const g = document.getElementById("c").getContext("2d");
+for (let i = 0; i < 40; i++) {
+  g.fillStyle = `hsl(${i * 9}, 70%, 50%)`;
+  g.fillRect(i * 17, 45 - 35 * Math.abs(Math.sin(i / 4)), 14, 35 * Math.abs(Math.sin(i / 4)) + 5);
+}
+g.fillStyle = "#222"; g.font = "16px sans-serif"; g.fillText("drawn on a canvas by a script", 0, 75);
+document.title = "scripts ran";
+</script>
+</body>
+</html>

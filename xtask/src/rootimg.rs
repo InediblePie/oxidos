@@ -86,6 +86,19 @@ pub fn tree_bytes(p: &Path) -> u64 {
     })
 }
 
+/// Add the web browser (`tools/webkit/build.sh`, docs/BROWSER.md) to a staged root as
+/// `/bin/browser`, if it has been built. `RUSTOS_BROWSER=0` leaves it out.
+pub fn install_browser(stage: &Path) {
+    let built = root().join("target/webkit/browser");
+    if env::var("RUSTOS_BROWSER").is_ok_and(|v| matches!(v.trim(), "0" | "no" | "off" | "false" | "")) || !built.exists() {
+        return;
+    }
+    let to = stage.join("bin/browser");
+    fs::copy(&built, &to).unwrap_or_else(|e| die(&format!("{}: {e}", built.display())));
+    fs::set_permissions(&to, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::licenses::install_browser(&stage.join("usr/share/doc/rustos/licenses"));
+}
+
 /// Stage the root tree for the ESP tree `esp` (made by `image()`, which also staged the matching
 /// `target/initramfs`) into `target/rootfs-stage`.
 pub fn stage(esp: &Path, toolchain: bool) -> PathBuf {
@@ -181,9 +194,10 @@ pub fn dev_disk(esp: &Path) -> PathBuf {
     let img = root().join("target/root.img");
     if !img.exists() {
         let mib = env::var("RUSTOS_DISK_MIB").ok().and_then(|v| v.parse().ok()).unwrap_or(2048);
-        return disk("root.img", esp, toolchain, Some(mib));
+        return disk_with("root.img", esp, toolchain, Some(mib), install_browser);
     }
     let st = stage(esp, toolchain);
+    install_browser(&st);
     let mut args = vec!["sync", img.to_str().unwrap(), st.to_str().unwrap(), "--replace", "bin", "--replace", "lib", "--replace", "boot"];
     // Accounts and settings made on the machine survive the refresh.
     for f in KEEP_ON_SYNC {

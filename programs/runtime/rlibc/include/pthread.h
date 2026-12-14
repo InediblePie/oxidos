@@ -2,11 +2,12 @@
 #define _PTHREAD_H
 #include <sys/types.h>
 #include <time.h>
+#include <sched.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
 typedef struct pthread *pthread_t;
-typedef struct { size_t stack; int detached; } pthread_attr_t;
+typedef struct { size_t stack; int detached; void *addr; } pthread_attr_t;
 typedef struct { unsigned state; int kind; unsigned owner; unsigned count; } pthread_mutex_t;
 typedef struct { int kind; } pthread_mutexattr_t;
 typedef struct { unsigned seq; unsigned pad; } pthread_cond_t;
@@ -36,6 +37,11 @@ typedef unsigned long pthread_id_np_t;
 int pthread_getunique_np(const pthread_t *, pthread_id_np_t *);
 pthread_id_np_t pthread_getthreadid_np(void);
 int pthread_equal(pthread_t, pthread_t);
+int pthread_attr_setstack(pthread_attr_t *, void *, size_t);
+int pthread_getschedparam(pthread_t, int *, struct sched_param *);
+int pthread_setschedparam(pthread_t, int, const struct sched_param *);
+int pthread_getattr_np(pthread_t, pthread_attr_t *);
+int pthread_attr_getstack(const pthread_attr_t *, void **, size_t *);
 int pthread_attr_init(pthread_attr_t *); int pthread_attr_destroy(pthread_attr_t *);
 int pthread_attr_setstacksize(pthread_attr_t *, size_t); int pthread_attr_getstacksize(const pthread_attr_t *, size_t *);
 int pthread_attr_setdetachstate(pthread_attr_t *, int); int pthread_attr_getdetachstate(const pthread_attr_t *, int *);

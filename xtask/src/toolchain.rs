@@ -408,6 +408,188 @@ pub(crate) fn boot_with_toolchain(disk: &str, mib: u64, timeout_s: u64, files: &
     crate::usb::boot_script_with(cmd, script).replace('\r', "")
 }
 
+/// `cargo xtask vm-run 'CMD'...`: boot a fresh disk (files from `RUSTOS_DISK_BINS` in `/root`), run
+/// the commands at the shell, power off and print the console. The development disk is not touched.
+pub fn vm_run(commands: &[String]) {
+    let esp = crate::image(false, "");
+    let img = crate::rootimg::disk("vm-run.img", &esp, false, None);
+    let cmd = crate::qemu_base(&esp, &img);
+    let mut script: Vec<&str> = commands.iter().map(String::as_str).collect();
+    script.push("poweroff");
+    let clean = crate::usb::boot_script_with(cmd, &script).replace('\r', "");
+    println!("{}", clean.split_once("Welcome").map_or(clean.as_str(), |(_, rest)| rest));
+}
+
+/// `cargo xtask jsc-test`: run JavaScriptCore's shell (`tools/webkit/build.sh`) on rustos with
+/// `tools/webkit/tests/jsc-test.js`.
+pub fn jsc_test() {
+    let jsc = root().join("target/webkit/jsc");
+    if !jsc.exists() {
+        die("jsc-test: target/webkit/jsc missing; run tools/webkit/build.sh (docs/BROWSER.md)");
+    }
+    let script = root().join("tools/webkit/tests/jsc-test.js");
+    // SAFETY: single-threaded at this point.
+    unsafe {
+        std::env::set_var("RUSTOS_MEM", std::env::var("RUSTOS_MEM").unwrap_or_else(|_| "2G".into()));
+        std::env::set_var("RUSTOS_BOOT_TIMEOUT", "600");
+        std::env::set_var("RUSTOS_DISK_BINS", format!("jsc={} jsc-test.js={}", jsc.display(), script.display()));
+    }
+    let esp = crate::image(false, "");
+    let img = crate::rootimg::disk("jsc-disk.img", &esp, false, None);
+    let cmd = crate::qemu_base(&esp, &img);
+    let clean = crate::usb::boot_script_with(cmd, &["/root/jsc /root/jsc-test.js", "echo jsc status $?", "poweroff"]).replace('\r', "");
+    let checks = ["closures", "classes", "bigint", "regexp", "intl", "date", "float", "json", "gc", "fib", "jit", "wasm", "stack overflow", "promise", "async"];
+    let ok: Vec<String> = checks.iter().map(|c| format!("ok {c}\n")).collect();
+    let mut needles: Vec<&str> = ok.iter().map(String::as_str).collect();
+    needles.extend(["jsc-test done", "jsc status 0"]);
+    need(&clean, "jsc-test", &needles);
+    let took = clean.lines().find(|l| l.starts_with("fib(30) took")).unwrap_or("");
+    println!("xtask: jsc-test PASSED (JavaScript runs on rustos; {took})");
+}
+
+/// `cargo xtask webkit-deps-test`: the libraries WebCore needs do real work on rustos
+/// (`tools/webkit/tests/deps-test.cpp`, built by `tools/webkit/build-deps.sh`).
+pub fn webkit_deps_test() {
+    let bin = root().join("target/webkit/deps-test");
+    let font = root().join("target/fonts/ttf/DejaVuSans.ttf");
+    if !bin.exists() || !font.exists() {
+        die("webkit-deps-test: run tools/webkit/build-deps.sh (docs/BROWSER.md); the fonts come with any xtask image build");
+    }
+    // SAFETY: single-threaded at this point.
+    unsafe {
+        std::env::set_var("RUSTOS_BOOT_TIMEOUT", "600");
+        std::env::set_var("RUSTOS_DISK_BINS", format!("deps-test={} font.ttf={}", bin.display(), font.display()));
+    }
+    let esp = crate::image(false, "");
+    let img = crate::rootimg::disk("webkit-deps-disk.img", &esp, false, None);
+    let cmd = crate::qemu_base(&esp, &img);
+    let clean = crate::usb::boot_script_with(cmd, &["/root/deps-test /root/font.ttf", "echo deps status $?", "poweroff"]).replace('\r', "");
+    let checks = ["zlib", "png", "jpeg", "webp", "font", "shaping", "html", "xml", "sqlite", "fontconfig", "cairo", "digest", "random", "certificates", "curl", "psl"];
+    let ok: Vec<String> = checks.iter().map(|c| format!("ok {c}\n")).collect();
+    let mut needles: Vec<&str> = ok.iter().map(String::as_str).collect();
+    needles.extend(["deps-test done", "deps status 0"]);
+    need(&clean, "webkit-deps-test", &needles);
+    println!("xtask: webkit-deps-test PASSED (images, fonts, drawing, HTML/XML, SQLite, TLS and libcurl work on rustos)");
+}
+
+/// `cargo xtask webkit-render-test`: WebCore lays out and paints a page on rustos, its scripts
+/// run (`renderpage`, built by `tools/webkit/build-webkit.sh renderpage`). The picture is left in
+/// `target/webkit/render-test.png`.
+pub fn webkit_render_test() {
+    let built = root().join("target/webkit/webkit-build/bin/renderpage");
+    let page = root().join("tools/webkit/tests/render-test.html");
+    if !built.exists() {
+        die("webkit-render-test: run tools/webkit/build.sh (docs/BROWSER.md)");
+    }
+    // Without its symbols the program is a sixth smaller and loads that much faster.
+    let renderpage = root().join("target/webkit/renderpage");
+    crate::run(Command::new(root().join("tools/webkit/run.sh"))
+        .args(["llvm-strip", "-o", "target/webkit/renderpage", "target/webkit/webkit-build/bin/renderpage"]));
+    // SAFETY: single-threaded at this point.
+    unsafe {
+        std::env::set_var("RUSTOS_MEM", std::env::var("RUSTOS_MEM").unwrap_or_else(|_| "2G".into()));
+        std::env::set_var("RUSTOS_BOOT_TIMEOUT", "600");
+        std::env::set_var("RUSTOS_DISK_BINS", format!("renderpage={} page.html={}", renderpage.display(), page.display()));
+    }
+    let esp = crate::image(false, "");
+    let img = crate::rootimg::disk("webkit-render-disk.img", &esp, false, None);
+    let cmd = crate::qemu_base(&esp, &img);
+    let commands = ["/root/renderpage /root/page.html /root/page.png 900 520", "echo render status $?", "sync", "poweroff"];
+    let clean = crate::usb::boot_script_with(cmd, &commands).replace('\r', "");
+    need(&clean, "webkit-render-test", &["title \"scripts ran\"", "render status 0"]);
+    let out = root().join("target/webkit/render-test.png");
+    save_picture(&img, "/root/page.png", &out, "webkit-render-test");
+    println!("xtask: webkit-render-test PASSED (WebCore renders a page with scripts on rustos; {})", out.display());
+}
+
+/// `cargo xtask webkit-browser-test`: the browser (`tools/webkit/build.sh`) with its web and
+/// network processes loads pages from a server on this host, without a window
+/// (`--screenshot`). The pictures are left in `target/webkit/`.
+pub fn webkit_browser_test() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    let browser = root().join("target/webkit/browser");
+    if !browser.exists() {
+        die("webkit-browser-test: run tools/webkit/build.sh (docs/BROWSER.md)");
+    }
+    let port = crate::remote::free_port();
+    let mut server = Command::new("python3")
+        .arg("-I")
+        .arg(root().join("tools/webkit/tests/server.py"))
+        .arg(port.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap_or_else(|e| die(&format!("python3: {e}")));
+    let mut ready = String::new();
+    BufReader::new(server.stdout.as_mut().unwrap()).read_line(&mut ready).unwrap();
+    if ready.trim() != "ready" {
+        die("webkit-browser-test: the test server did not start");
+    }
+    // SAFETY: single-threaded at this point.
+    unsafe {
+        std::env::set_var("RUSTOS_MEM", std::env::var("RUSTOS_MEM").unwrap_or_else(|_| "3G".into()));
+        std::env::set_var("RUSTOS_BOOT_TIMEOUT", "600");
+    }
+    let esp = crate::image(false, "");
+    let img = crate::rootimg::disk_with("webkit-browser-disk.img", &esp, false, None, crate::rootimg::install_browser);
+    let cmd = crate::qemu_base(&esp, &img);
+    let site = format!("http://10.0.2.2:{port}");
+    let network = format!("browser --screenshot {site}/moved /root/net.png");
+    let drawing = format!("browser --screenshot {site}/render-test.html /root/page.png 900 520");
+    // The window: opened on the desktop, then the page's field (where the desktop puts its first
+    // window) is clicked and typed into, which the page reports to the server.
+    let window = format!("startgui \"browser {site}/network-test.html\" &");
+    let commands = [
+        "sleep 3",
+        &network,
+        "echo network status $?",
+        &drawing,
+        "echo drawing status $?",
+        &window,
+        "sleep 20",
+        "guictl move 221 353 click sleep 500 type hello",
+        "sleep 3",
+        "guictl screenshot /root/window.png",
+        "sleep 2",
+        "guictl quit",
+        "sleep 2",
+        "sync",
+        "poweroff",
+    ];
+    let clean = crate::usb::boot_script_with(cmd, &commands).replace('\r', "");
+    drop(server.stdin.take());
+    let reported = server.wait_with_output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    need(
+        &clean,
+        "webkit-browser-test",
+        &["title \"fetched 42 cookie true storage value module 42\"", "network status 0", "title \"scripts ran\"", "drawing status 0"],
+    );
+    if !reported.lines().any(|l| l == "typed hello") {
+        die(&format!("webkit-browser-test: what was typed in the window did not reach the page (console: target/webkit-browser-test.console.log); the server heard: {reported:?}"));
+    }
+    for (file, name) in [("/root/net.png", "browser-network.png"), ("/root/page.png", "browser-page.png"), ("/root/window.png", "browser-window.png")] {
+        save_picture(&img, file, &root().join("target/webkit").join(name), "webkit-browser-test");
+    }
+    println!("xtask: webkit-browser-test PASSED (pages load over HTTP and run on rustos, and the window takes clicks and keys; pictures in target/webkit/)");
+}
+
+/// Copy a PNG out of a test disk, failing if there is none worth the name.
+fn save_picture(img: &Path, file: &str, out: &Path, what: &str) {
+    let cat = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .current_dir(root())
+        .args(["run", "--quiet", "--package", "rfstool", "--", "cat"])
+        .arg(img)
+        .arg(file)
+        .output()
+        .unwrap_or_else(|e| die(&format!("rfstool: {e}")));
+    if !cat.status.success() || !cat.stdout.starts_with(b"\x89PNG") || cat.stdout.len() < 10_000 {
+        die(&format!("{what}: no picture was written to {file} ({} bytes)", cat.stdout.len()));
+    }
+    fs::write(out, &cat.stdout).unwrap();
+}
+
 pub(crate) fn need(clean: &str, what: &str, needles: &[&str]) {
     let log = root().join(format!("target/{what}.console.log"));
     let _ = fs::write(&log, clean);

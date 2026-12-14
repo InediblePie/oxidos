@@ -7,7 +7,8 @@ extern "C" {
 #endif
 struct stat {
     unsigned long st_dev, st_ino;
-    mode_t st_mode; unsigned st_nlink; uid_t st_uid; gid_t st_gid; unsigned _pad;
+    mode_t st_mode; unsigned st_nlink; uid_t st_uid; gid_t st_gid;
+    unsigned st_rdev; /* the kernel has no device numbers: a character device's inode */
     off_t st_size; long st_blksize, st_blocks;
     struct timespec st_atim, st_mtim, st_ctim;
 };
@@ -50,6 +51,7 @@ int fstat(int, struct stat *);
 int mkdir(const char *, mode_t);
 int chmod(const char *, mode_t);
 int fchmod(int, mode_t);
+int fchmodat(int, const char *, mode_t, int);
 #include <time.h>
 #ifndef UTIME_NOW
 #define UTIME_NOW ((1l << 30) - 1l)

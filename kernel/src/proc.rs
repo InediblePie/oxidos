@@ -507,7 +507,7 @@ pub fn spawn_as<I: ImageSource + ?Sized>(image: &I, spec: SpawnSpec, pgid: Optio
     let argc = spec.args.len() as u64;
     let mut table = HandleTable::new();
     for (h, f) in spec.handles {
-        table.set(h, f)?;
+        drop(table.set(h, f)?);
     }
     let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
     let parent = get(spec.ppid);

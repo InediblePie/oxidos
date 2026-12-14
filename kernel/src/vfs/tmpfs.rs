@@ -151,6 +151,13 @@ struct TmpFile {
     data: Mutex<Pages>,
 }
 
+/// A file that is in no directory (`memfd`): it lives as long as something refers to it.
+pub fn anonymous(owner: Cred) -> Arc<dyn Inode> {
+    let file = TmpFile { id: next_inode_id(), attr: Attr::new(FileKind::File, owner), data: Mutex::new(Pages::default()) };
+    file.attr.lock().mode = 0o600;
+    Arc::new(file)
+}
+
 const PAGE: u64 = 4096;
 
 /// Frames holding tmpfs file data (one per page of every file).

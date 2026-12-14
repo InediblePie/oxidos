@@ -34,6 +34,7 @@ _Noreturn void _exit(int);
 #define SEEK_CUR 1
 #define SEEK_END 2
 #define _SC_ARG_MAX 0
+#define _SC_PHYS_PAGES 85
 #define _SC_GETPW_R_SIZE_MAX 70
 #define _SC_GETGR_R_SIZE_MAX 69
 #define _SC_CLK_TCK 2
@@ -56,6 +57,10 @@ int link(const char *, const char *);
 int symlink(const char *, const char *);
 ssize_t readlink(const char *, char *, size_t);
 int rmdir(const char *);
+int unlinkat(int, const char *, int);
+#define _PC_NAME_MAX 3
+#define _PC_PATH_MAX 4
+long pathconf(const char *, int);
 int chown(const char *, uid_t, gid_t);
 int lchown(const char *, uid_t, gid_t);
 int fchown(int, uid_t, gid_t);

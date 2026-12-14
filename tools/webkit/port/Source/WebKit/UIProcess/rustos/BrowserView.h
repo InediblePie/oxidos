@@ -1,0 +1,94 @@
+/*
+ * Part of the rust_os port of WebKit (rust_os docs/BROWSER.md), under the BSD 2-clause license.
+ *
+ * What a window program needs of the engine, without any of WebKit's types: one web page that
+ * is loaded, painted and given input. Everything here is called on the main thread.
+ */
+
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+
+typedef struct _cairo cairo_t;
+
+namespace Browser {
+
+enum class Cursor { Arrow, Hand, Text };
+enum class MouseType { Move, Down, Up };
+enum class MouseButton { None, Left, Middle, Right };
+
+enum Modifier : unsigned {
+    ShiftModifier = 1,
+    ControlModifier = 2,
+    AltModifier = 4,
+};
+
+struct Key {
+    // A Windows virtual key code (what `KeyboardEvent.keyCode` reports), 0 if the key has none.
+    int code { 0 };
+    // The Unicode character the key types, 0 if it types none.
+    char32_t character { 0 };
+    unsigned modifiers { 0 };
+};
+
+struct State {
+    std::string title;
+    std::string url;
+    bool loading { false };
+    bool canGoBack { false };
+    bool canGoForward { false };
+    double progress { 0 };
+};
+
+class Client {
+public:
+    virtual ~Client() = default;
+    virtual void needsDisplay(int x, int y, int width, int height) = 0;
+    virtual void stateChanged() = 0;
+    virtual void cursorChanged(Cursor) { }
+    // The main resource has been loaded and laid out, or `error` says why it was not.
+    virtual void loadFinished(const std::string& error) { }
+};
+
+class View {
+public:
+    static std::unique_ptr<View> create(Client&, int width, int height);
+    virtual ~View() = default;
+
+    virtual void resize(int width, int height) = 0;
+    virtual void setFocused(bool) = 0;
+    // Draws the given part of the page; the context's origin is the page's top left corner.
+    virtual void paint(cairo_t*, int x, int y, int width, int height) = 0;
+
+    virtual void load(const std::string& url) = 0;
+    virtual void goBack() = 0;
+    virtual void goForward() = 0;
+    virtual void reload() = 0;
+    virtual void stop() = 0;
+    virtual State state() const = 0;
+
+    // Positions are relative to the page. `buttons` is the set of buttons held after the
+    // event, with bit 0 for the left one, bit 1 the right one and bit 2 the middle one.
+    virtual void mouse(MouseType, MouseButton, unsigned buttons, int x, int y, int clickCount, unsigned modifiers) = 0;
+    // Positive `deltaY` moves towards the end of the page.
+    virtual void wheel(int x, int y, float deltaX, float deltaY) = 0;
+    // A key pressed and released.
+    virtual void key(const Key&) = 0;
+};
+
+// The engine runs its web and network processes from this same program: call this first in
+// `main`. It returns the exit status if this process is one of them, -1 otherwise.
+int runChildProcess(int argc, char** argv);
+
+// Sets up the main thread's run loop. Call once, before `View::create`.
+void initialize();
+void run();
+void quit();
+// May be called from any thread.
+void callOnMain(std::function<void()>);
+void callOnMainAfter(double seconds, std::function<void()>);
+
+} // namespace Browser

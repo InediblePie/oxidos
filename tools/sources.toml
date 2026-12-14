@@ -4,6 +4,7 @@
 # Two kinds of entry:
 #   url + sha256          a file; verified after download (and again when found in the cache)
 #   git + commit          a repository checked out at exactly `commit` (git verifies the objects);
+#                         `sparse` limits the checkout to the directories it lists;
 #                         [NAME.submodules] lists every submodule that is initialised, path = commit,
 #                         and each one is checked against the superproject's gitlink and its HEAD
 # `version`, `license` and `note` are documentation (docs/BUILD-INPUTS.md has the full table).
@@ -144,3 +145,129 @@ sha256 = "fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7"
 version = "2.37"
 license = "Bitstream-Vera AND public domain (DejaVu changes)"
 note = "DejaVu Sans and Sans Mono for the GUI, installed in /usr/share/fonts"
+
+# ---- The web browser (docs/BROWSER.md): WebKit and the libraries it needs ------------------------
+
+# The git tree at the WPE WebKit 2.54.4 release tag (wpewebkit-2.54.4), not the release tarball:
+# that leaves out the other ports' files, the curl network backend among them.
+[webkit]
+git = "https://github.com/WebKit/WebKit.git"
+commit = "eee64692bb843ec1a87d4a2f4b1dd5539a97a054"
+sparse = "Source Tools/Scripts Tools/MiniBrowser"
+version = "WPE WebKit 2.54.4"
+license = "LGPL-2.1-or-later AND BSD-2-Clause"
+
+[icu]
+url = "https://github.com/unicode-org/icu/releases/download/release-79.1/icu4c-79.1-sources.tgz"
+sha256 = "06fa63ecb521048f8082f12ad988f6b678d90cbd88aafce24cbc94902b191d99"
+version = "79.1"
+license = "Unicode-3.0"
+note = "matches SHASUM512.txt of the release"
+
+[zlib]
+url = "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.xz"
+sha256 = "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c"
+version = "1.4"
+license = "Zlib"
+
+[libpng]
+url = "https://download.sourceforge.net/libpng/libpng-1.6.59.tar.xz"
+sha256 = "d80dd2a38a37f803cb9b6ac7b14bd6e74ddc3b654780a8380bdf93523fdb4389"
+version = "1.6.59"
+license = "libpng-2.0"
+
+[libjpeg-turbo]
+url = "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.1/libjpeg-turbo-3.2.1.tar.gz"
+sha256 = "c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f"
+version = "3.2.1"
+license = "IJG AND BSD-3-Clause"
+
+[libwebp]
+url = "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz"
+sha256 = "e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564"
+version = "1.6.0"
+license = "BSD-3-Clause"
+
+[freetype]
+url = "https://download.sourceforge.net/freetype/freetype-2.15.0.tar.xz"
+sha256 = "93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5"
+version = "2.15.0"
+license = "FTL OR GPL-2.0-only"
+
+[harfbuzz]
+url = "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz"
+sha256 = "e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb"
+version = "15.2.0"
+license = "MIT"
+
+[libxml2]
+url = "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz"
+sha256 = "98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821"
+version = "2.15.4"
+license = "MIT"
+note = "hash as published in libxml2-2.15.4.sha256sum"
+
+[sqlite]
+url = "https://sqlite.org/2026/sqlite-autoconf-3550000.tar.gz"
+sha256 = "1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8"
+version = "3.55.0"
+license = "blessing"
+note = "SHA3-256 matches sqlite.org/download.html"
+
+[openssl]
+url = "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz"
+sha256 = "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+version = "3.5.10"
+license = "Apache-2.0"
+note = "matches openssl-3.5.10.tar.gz.sha256 of the release"
+
+[curl]
+url = "https://curl.se/download/curl-8.24.0.tar.xz"
+sha256 = "fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174"
+version = "8.24.0"
+license = "curl"
+
+[nghttp2]
+url = "https://github.com/nghttp2/nghttp2/releases/download/v1.71.0/nghttp2-1.71.0.tar.xz"
+sha256 = "c0f55121d88650e4b9227aec28cebaf664d2417ca60fe70be0f8d38829f52116"
+version = "1.71.0"
+license = "MIT"
+
+[brotli]
+git = "https://github.com/google/brotli.git"
+commit = "028fb5a23661f123017c060daa546b55cf4bde29"
+version = "1.2.0"
+license = "MIT"
+
+[libpsl]
+url = "https://github.com/rockdaboot/libpsl/releases/download/0.21.5/libpsl-0.21.5.tar.gz"
+sha256 = "1dcc9ceae8b128f3c0b3f654decd0e1e891afc6ff81098f227ef260449dae208"
+version = "0.21.5"
+license = "MIT"
+
+[pixman]
+url = "https://cairographics.org/releases/pixman-0.46.4.tar.xz"
+sha256 = "a098c33924754ad43f981b740f6d576c70f9ed1006e12221b1845431ebce1239"
+version = "0.46.4"
+license = "MIT"
+note = "matches pixman-0.46.4.tar.xz.sha512"
+
+[cairo]
+url = "https://cairographics.org/releases/cairo-1.18.6.tar.xz"
+sha256 = "1c767308174337a74694da0f3ec069c271452163a1ef4540964c50c301f157d4"
+version = "1.18.6"
+license = "LGPL-2.1-only OR MPL-1.1"
+note = "matches cairo-1.18.6.tar.xz.sha256sum"
+
+[fontconfig]
+url = "https://www.freedesktop.org/software/fontconfig/release/fontconfig-2.16.0.tar.xz"
+sha256 = "6a33dc555cc9ba8b10caf7695878ef134eeb36d0af366041f639b1da9b6ed220"
+version = "2.16.0"
+license = "HPND"
+
+[cacert]
+url = "https://curl.se/ca/cacert-2026-12-03.pem"
+sha256 = "e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12"
+version = "2026-12-03"
+license = "MPL-2.0"
+note = "Mozilla's root certificates as published by curl; hash from cacert-2026-12-03.pem.sha256"

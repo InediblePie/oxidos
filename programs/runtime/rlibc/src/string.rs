@@ -160,6 +160,16 @@ pub unsafe extern "C" fn strdup(s: *const c_char) -> *mut c_char {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn memmem(h: *const c_void, hl: usize, n: *const c_void, nl: usize) -> *mut c_void {
+    if nl == 0 {
+        return h as *mut c_void;
+    }
+    // SAFETY: the caller's lengths describe both buffers.
+    let (hay, needle) = unsafe { (core::slice::from_raw_parts(h as *const u8, hl), core::slice::from_raw_parts(n as *const u8, nl)) };
+    hay.windows(nl).position(|w| w == needle).map_or(core::ptr::null_mut(), |i| hay[i..].as_ptr() as *mut c_void)
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn memchr(s: *const c_void, c: c_int, n: usize) -> *mut c_void {
     // SAFETY: reads at most `n` bytes.
     unsafe {

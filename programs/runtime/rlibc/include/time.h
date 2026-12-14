@@ -3,6 +3,8 @@
 #include <sys/types.h>
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
+#define CLOCK_PROCESS_CPUTIME_ID 2
+#define CLOCK_THREAD_CPUTIME_ID 3
 struct timespec { time_t tv_sec; long tv_nsec; };
 #ifdef __cplusplus
 extern "C" {
@@ -25,6 +27,11 @@ size_t strftime(char *, size_t, const char *, const struct tm *);
 char *asctime(const struct tm *);
 char *ctime(const time_t *);
 clock_t clock(void);
+/* Local time is UTC: there is no time-zone database. */
+extern char *tzname[2];
+extern long timezone;
+extern int daylight;
+void tzset(void);
 
 #define TIME_UTC 1
 #define TIME_MONOTONIC 2

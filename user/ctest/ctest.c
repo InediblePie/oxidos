@@ -7,6 +7,9 @@
 #include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/eventfd.h>
+#include <sys/mman.h>
+#include <sys/uio.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -304,7 +307,13 @@ static void address_tests(void) {
     CHECK(inet_addr("255.255.255.255") == INADDR_NONE && inet_addr("nonsense") == INADDR_NONE && inet_addr("0.0.0.0") == 0);
     CHECK(inet_pton(AF_INET, "192.168.0.200", &a) == 1 && a.s_addr == htonl(0xc0a800c8));
     CHECK(inet_pton(AF_INET, "1.2.3", &a) == 0);
-    CHECK(inet_pton(AF_INET6, "::1", &a) == -1 && errno == EAFNOSUPPORT);
+    struct in6_addr six;
+    CHECK(inet_pton(AF_INET6, "::1", &six) == 1 && six.s6_addr[0] == 0 && six.s6_addr[15] == 1);
+    CHECK(inet_pton(AF_INET6, "", &six) == 0 && inet_pton(AF_INET6, "example.com", &six) == 0);
+    char t6[INET6_ADDRSTRLEN];
+    CHECK(inet_pton(AF_INET6, "2001:db8:0:0:0:0:0:2a", &six) == 1);
+    CHECK(inet_ntop(AF_INET6, &six, t6, sizeof t6) == t6 && strcmp(t6, "2001:db8::2a") == 0);
+    CHECK(inet_pton(99, "::1", &six) == -1 && errno == EAFNOSUPPORT);
     char t[INET_ADDRSTRLEN];
     CHECK(inet_ntop(AF_INET, &a, t, sizeof t) == t && strcmp(t, "192.168.0.200") == 0);
     CHECK(inet_ntop(AF_INET, &a, t, 5) == NULL && errno == ENOSPC);
@@ -437,14 +446,336 @@ static void lookup_tests(void) {
     }
 }
 
+/* ---- local sockets, descriptor passing, shared memory, event counters (ADR 0027) ---- */
+static ssize_t send_fds(int to, const void *data, size_t len, const int *fds, int nfds) {
+    union { struct cmsghdr align; char bytes[CMSG_SPACE(4 * sizeof(int))]; } control;
+    struct iovec iov = { (void *)data, len };
+    struct msghdr m;
+    memset(&m, 0, sizeof m);
+    m.msg_iov = &iov;
+    m.msg_iovlen = 1;
+    if (nfds) {
+        memset(&control, 0, sizeof control);
+        m.msg_control = control.bytes;
+        m.msg_controllen = CMSG_SPACE(nfds * sizeof(int));
+        struct cmsghdr *c = CMSG_FIRSTHDR(&m);
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        c->cmsg_len = CMSG_LEN(nfds * sizeof(int));
+        memcpy(CMSG_DATA(c), fds, nfds * sizeof(int));
+    }
+    return sendmsg(to, &m, MSG_NOSIGNAL);
+}
+
+/* `*nfds`: room for that many on entry (at most 4), the number received on return. */
+static ssize_t recv_fds(int from, void *data, size_t len, int *fds, int *nfds, int flags, int *got_flags) {
+    union { struct cmsghdr align; char bytes[CMSG_SPACE(4 * sizeof(int))]; } control;
+    struct iovec iov = { data, len };
+    struct msghdr m;
+    memset(&m, 0, sizeof m);
+    m.msg_iov = &iov;
+    m.msg_iovlen = 1;
+    if (*nfds) {
+        m.msg_control = control.bytes;
+        m.msg_controllen = CMSG_LEN(*nfds * sizeof(int));
+    }
+    ssize_t r = recvmsg(from, &m, flags);
+    int n = 0;
+    for (struct cmsghdr *c = r < 0 ? 0 : CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
+        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) {
+            n = (c->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+            memcpy(fds, CMSG_DATA(c), n * sizeof(int));
+        }
+    }
+    *nfds = n;
+    if (got_flags) *got_flags = r < 0 ? 0 : m.msg_flags;
+    return r;
+}
+
+static void *stream_writer(void *arg) {
+    int fd = (int)(long)arg;
+    static char block[10000];
+    for (int i = 0; i < 30; i++) {
+        memset(block, 'a' + i % 26, sizeof block);
+        CHECK(write(fd, block, sizeof block) == (ssize_t)sizeof block);
+    }
+    CHECK(shutdown(fd, SHUT_WR) == 0);
+    return 0;
+}
+
+static void *late_sender(void *arg) {
+    usleep(20000);
+    CHECK(send((int)(long)arg, "late", 4, 0) == 4);
+    return 0;
+}
+
+static void self_path_tests(const char *argv0) {
+    char path[256];
+    ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
+    CHECK(n > 0);
+    if (n > 0) {
+        path[n] = 0;
+        const char *name = strrchr(argv0, '/');
+        name = name ? name + 1 : argv0;
+        CHECK(path[0] == '/' && strstr(path, name) != NULL);
+    }
+    char two[2];
+    CHECK(readlink("/proc/self/exe", two, sizeof two) == 2 && two[0] == '/');
+}
+
+/* posix_spawn passes on the open handles even when another thread is closing some, and when
+   there are more of them than `spawn` takes by name. */
+static volatile int churn_stop;
+extern char **environ;
+
+static void *churn(void *arg) {
+    (void)arg;
+    while (!churn_stop) {
+        int fds[16], n = 0;
+        while (n < 16 && (fds[n] = open("/dev/null", O_RDONLY)) >= 0) n++;
+        while (n > 0) close(fds[--n]);
+    }
+    return 0;
+}
+
+static void spawn_race_tests(const char *self) {
+    char *cargv[] = {"ctest", "quit", NULL};
+    pid_t pid;
+    int status, failed = 0;
+    pthread_t th;
+    churn_stop = 0;
+    CHECK(pthread_create(&th, 0, churn, 0) == 0);
+    for (int i = 0; i < 100; i++) {
+        if (posix_spawn(&pid, self, NULL, NULL, cargv, environ) != 0) failed++;
+        else CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+    churn_stop = 1;
+    CHECK(pthread_join(th, 0) == 0);
+    CHECK(failed == 0);
+
+    int fds[80], n = 0;
+    while (n < 80 && (fds[n] = open("/dev/null", O_RDONLY)) >= 0) n++;
+    CHECK(n == 80);
+    int spawned = posix_spawn(&pid, self, NULL, NULL, cargv, environ) == 0;
+    CHECK(spawned);
+    if (spawned) CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    while (n > 0) close(fds[--n]);
+
+    /* A file action that closes a handle makes the C library name the ones to pass on. Its
+       dup2 of a close-on-exec handle onto itself keeps that handle. */
+    int p[2];
+    CHECK(pipe(p) == 0 && fcntl(p[1], F_SETFD, FD_CLOEXEC) == 0);
+    char number[8];
+    snprintf(number, sizeof number, "%d", p[1]);
+    char *wargv[] = {"ctest", "write", number, NULL};
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addclose(&fa, p[0]);
+    posix_spawn_file_actions_adddup2(&fa, p[1], p[1]);
+    churn_stop = 0;
+    CHECK(pthread_create(&th, 0, churn, 0) == 0);
+    for (int i = 0, bad = 0; i < 50 && !bad; i++) {
+        char c = 0;
+        bad = posix_spawn(&pid, self, &fa, NULL, wargv, environ) != 0;
+        CHECK(!bad);
+        if (!bad) CHECK(read(p[0], &c, 1) == 1 && c == 'w' && waitpid(pid, &status, 0) == pid && WEXITSTATUS(status) == 0);
+    }
+    churn_stop = 1;
+    CHECK(pthread_join(th, 0) == 0);
+    posix_spawn_file_actions_destroy(&fa);
+    close(p[0]);
+    close(p[1]);
+}
+
+static void ipc_tests(void) {
+    int s[2], q[2], fds[4], n, got, fl;
+    char b[64];
+    struct pollfd pf;
+
+    /* messages keep their boundaries */
+    CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, s) == 0);
+    CHECK((fcntl(s[0], F_GETFD) & FD_CLOEXEC) != 0);
+    CHECK(write(s[0], "abc", 3) == 3 && send(s[0], "defgh", 5, 0) == 5);
+    CHECK(read(s[1], b, sizeof b) == 3 && memcmp(b, "abc", 3) == 0);
+    CHECK(recv(s[1], b, sizeof b, MSG_PEEK) == 5 && recv(s[1], b, sizeof b, 0) == 5);
+    CHECK(send(s[0], "0123456789", 10, 0) == 10 && send(s[0], "next", 4, 0) == 4);
+    n = 0;
+    CHECK(recv_fds(s[1], b, 4, fds, &n, 0, &fl) == 4 && (fl & MSG_TRUNC));
+    CHECK(read(s[1], b, sizeof b) == 4 && memcmp(b, "next", 4) == 0);
+    CHECK(recv(s[1], b, 1, MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    static char huge[70000];
+    CHECK(send(s[0], huge, sizeof huge, 0) == -1 && errno == EMSGSIZE);
+    static char large[40000];
+    memset(large, 7, sizeof large);
+    CHECK(write(s[0], large, sizeof large) == (ssize_t)sizeof large);
+    memset(large, 0, sizeof large);
+    CHECK(read(s[1], large, sizeof large) == (ssize_t)sizeof large && large[39999] == 7);
+    struct iovec parts[2] = {{(void *)"vec", 3}, {(void *)"tor", 3}};
+    CHECK(writev(s[0], parts, 2) == 6 && read(s[1], b, sizeof b) == 6 && memcmp(b, "vector", 6) == 0);
+
+    /* a blocked receive is woken, and poll sees it */
+    pthread_t th;
+    pf.fd = s[1]; pf.events = POLLIN;
+    CHECK(poll(&pf, 1, 0) == 0);
+    CHECK(pthread_create(&th, 0, late_sender, (void *)(long)s[0]) == 0);
+    CHECK(poll(&pf, 1, 5000) == 1 && (pf.revents & POLLIN));
+    CHECK(recv(s[1], b, sizeof b, 0) == 4);
+    CHECK(pthread_join(th, 0) == 0);
+
+    /* descriptors travel with a message */
+    CHECK(pipe(q) == 0);
+    CHECK(send_fds(s[0], "pipe", 4, &q[0], 1) == 4);
+    close(q[0]);
+    n = 4;
+    CHECK(recv_fds(s[1], b, sizeof b, fds, &n, MSG_CMSG_CLOEXEC, &fl) == 4 && n == 1 && fl == 0);
+    CHECK((fcntl(fds[0], F_GETFD) & FD_CLOEXEC) != 0);
+    CHECK(write(q[1], "through", 7) == 7 && read(fds[0], b, sizeof b) == 7 && memcmp(b, "through", 7) == 0);
+    close(fds[0]); close(q[1]);
+
+    /* too little room: the rest are closed */
+    CHECK(pipe(q) == 0);
+    CHECK(send_fds(s[0], "two", 3, q, 2) == 3);
+    n = 1;
+    CHECK(recv_fds(s[1], b, sizeof b, fds, &n, 0, &fl) == 3 && n == 1 && (fl & MSG_CTRUNC));
+    close(q[1]);
+    CHECK(read(fds[0], b, 1) == 0); /* the write end that did not fit is gone */
+    close(fds[0]); close(q[0]);
+
+    /* a queued file is closed with the socket that never received it */
+    int t[2];
+    CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, t) == 0);
+    CHECK(pipe(q) == 0);
+    CHECK(send_fds(t[0], "x", 1, &q[1], 1) == 1);
+    close(q[1]);
+    pf.fd = q[0]; pf.events = POLLIN;
+    CHECK(poll(&pf, 1, 0) == 0);
+    close(t[1]);
+    CHECK(read(q[0], b, 1) == 0);
+    close(q[0]); close(t[0]);
+
+    /* no socket may come to hold itself open */
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, t) == 0);
+    CHECK(send_fds(t[0], "x", 1, &t[1], 1) == -1 && errno == ELOOP);
+    int u[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, u) == 0);
+    CHECK(send_fds(u[0], "x", 1, &t[0], 1) == 1);       /* u[1] holds t[0] */
+    CHECK(send_fds(t[1], "x", 1, &u[1], 1) == -1 && errno == ELOOP);
+    close(t[0]); close(t[1]); close(u[0]); close(u[1]);
+
+    /* a long chain of sockets inside sockets is taken apart without recursion */
+    int outer[2], inner[2];
+    CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, outer) == 0);
+    int feed = outer[0];
+    for (int i = 0; i < 300; i++) {
+        CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, inner) == 0);
+        CHECK(send_fds(feed, "c", 1, &inner[1], 1) == 1);
+        close(inner[1]);
+        close(feed);
+        feed = inner[0];
+    }
+    close(feed);
+    close(outer[1]);
+
+    /* end of file, hang-up and a broken pipe */
+    close(s[0]);
+    pf.fd = s[1]; pf.events = POLLIN;
+    CHECK(poll(&pf, 1, 0) == 1 && (pf.revents & POLLHUP));
+    CHECK(read(s[1], b, sizeof b) == 0);
+    CHECK(send(s[1], "x", 1, MSG_NOSIGNAL) == -1 && errno == EPIPE);
+    close(s[1]);
+
+    /* a stream has no boundaries */
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, s) == 0);
+    CHECK(pthread_create(&th, 0, stream_writer, (void *)(long)s[0]) == 0);
+    static char sink[4096];
+    long total = 0, r;
+    int order = 1;
+    while ((r = read(s[1], sink, sizeof sink)) > 0) {
+        for (long i = 0; i < r; i++) order &= sink[i] == 'a' + (int)(((total + i) / 10000) % 26);
+        total += r;
+    }
+    CHECK(r == 0 && total == 300000 && order);
+    CHECK(pthread_join(th, 0) == 0);
+    close(s[0]); close(s[1]);
+
+    /* shared memory, passed to a child */
+    CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, s) == 0);
+    pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        close(s[0]);
+        int count = 4, ok;
+        ok = recv_fds(s[1], b, sizeof b, fds, &count, 0, 0) == 3 && count == 2;
+        char *m = ok ? mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fds[0], 0) : MAP_FAILED;
+        ok = ok && m != MAP_FAILED && strcmp(m, "from the parent") == 0;
+        if (ok) {
+            strcpy(m + 4096, "from the child");
+            munmap(m, 8192);
+            ok = eventfd_write(fds[1], 1) == 0;
+        }
+        _exit(ok ? 0 : 1);
+    }
+    close(s[1]);
+    int mem = memfd_create("test", MFD_CLOEXEC);
+    int done = eventfd(0, EFD_CLOEXEC);
+    CHECK(mem >= 0 && done >= 0);
+    struct stat st;
+    CHECK(ftruncate(mem, 8192) == 0 && fstat(mem, &st) == 0 && st.st_size == 8192);
+    char *m = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, mem, 0);
+    CHECK(m != MAP_FAILED);
+    strcpy(m, "from the parent");
+    int both[2] = { mem, done };
+    CHECK(send_fds(s[0], "shm", 3, both, 2) == 3);
+    eventfd_t value = 0;
+    CHECK(eventfd_read(done, &value) == 0 && value == 1);
+    CHECK(strcmp(m + 4096, "from the child") == 0);
+    CHECK(waitpid(pid, &got, 0) == pid && WIFEXITED(got) && WEXITSTATUS(got) == 0);
+    char *again = mmap(0, 8192, PROT_READ, MAP_SHARED, mem, 0);
+    CHECK(again != MAP_FAILED && strcmp(again, "from the parent") == 0);
+    munmap(again, 8192);
+    munmap(m, 8192);
+    close(mem); close(done); close(s[0]);
+    mem = shm_open(SHM_ANON, O_RDWR | O_CREAT, 0600);
+    CHECK(mem >= 0 && ftruncate(mem, 4096) == 0);
+    close(mem);
+    CHECK(shm_open("/name", O_RDWR, 0600) == -1 && errno == ENOSYS);
+
+    /* event counters */
+    int e = eventfd(2, EFD_NONBLOCK);
+    CHECK(e >= 0 && eventfd_write(e, 3) == 0 && eventfd_read(e, &value) == 0 && value == 5);
+    CHECK(eventfd_read(e, &value) == -1 && errno == EAGAIN);
+    pf.fd = e; pf.events = POLLIN;
+    CHECK(poll(&pf, 1, 0) == 0);
+    CHECK(eventfd_write(e, 1) == 0 && poll(&pf, 1, 0) == 1);
+    close(e);
+    e = eventfd(2, EFD_SEMAPHORE | EFD_NONBLOCK);
+    CHECK(eventfd_read(e, &value) == 0 && value == 1 && eventfd_read(e, &value) == 0 && value == 1);
+    CHECK(eventfd_read(e, &value) == -1 && errno == EAGAIN);
+    CHECK(read(e, b, 4) == -1 && errno == EINVAL);
+    close(e);
+
+    /* Internet sockets take the same calls, without descriptors */
+    int udp = socket(AF_INET, SOCK_DGRAM, 0);
+    CHECK(udp >= 0 && send_fds(udp, "x", 1, &udp, 1) == -1 && errno == EOPNOTSUPP);
+    close(udp);
+    int null = open("/dev/null", O_WRONLY);
+    CHECK(writev(null, parts, 2) == 6);
+    CHECK(send_fds(null, "x", 1, 0, 0) == -1 && errno == ENOTSOCK);
+    close(null);
+}
+
 int main(int argc, char **argv, char **envp) {
     (void)envp;
     if (argc == 2 && strcmp(argv[1], "child") == 0) return child_main();
+    if (argc == 2 && strcmp(argv[1], "quit") == 0) return 0;
+    if (argc == 3 && strcmp(argv[1], "write") == 0) return write(atoi(argv[2]), "w", 1) != 1;
     CHECK(argc == 1);
     CHECK(strcmp(argv[0], "ctest") == 0);
 
     /* printf family */
     char buf[128];
+    snprintf(buf, sizeof buf, "%d %u %x %o %ld %3d|%#x", 0, 0u, 0, 0, 0L, 0, 0);
+    CHECK(strcmp(buf, "0 0 0 0 0   0|0") == 0);
     int n = snprintf(buf, sizeof buf, "%d|%5d|%-5d|%05d|%+d|%u|%x|%X|%#x|%o|%c|%s|%.3s|%%", -42, 42, 42, 42, 42, 4000000000u, 255, 255, 255, 8, 'z', "str", "abcdef");
     CHECK(strcmp(buf, "-42|   42|42   |00042|+42|4000000000|ff|FF|0xff|10|z|str|abc|%") == 0);
     CHECK(n == (int)strlen(buf));
@@ -489,6 +820,8 @@ int main(int argc, char **argv, char **envp) {
     tcp_tests();
     udp_tests();
     lookup_tests();
+    ipc_tests();
+    self_path_tests(argv[0]);
 
     /* setjmp/longjmp, errno, TLS */
     int r = setjmp(jb);
@@ -610,6 +943,7 @@ int main(int argc, char **argv, char **envp) {
         if (p) { char pl[64] = {0}; fgets(pl, sizeof pl, p); if (strcmp(pl, "from popen\n")) printf("popen got [%s]\n", pl); CHECK(strcmp(pl, "from popen\n") == 0); int ps = pclose(p); printf("pclose status %d\n", ps); CHECK(WEXITSTATUS(ps) == 0); }
         int sr = system("exit 4");
         CHECK(WIFEXITED(sr) && WEXITSTATUS(sr) == 4);
+        spawn_race_tests(SELF);
     }
 
     /* pthreads */

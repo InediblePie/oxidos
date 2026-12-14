@@ -386,6 +386,14 @@ const TEST_ONLY: &[&str] = &[
 /// `/bin`, shared libraries in `/lib` (programs.rs).
 ///
 /// `tests` adds the test programs (`stdtest`); production images leave them out.
+/// Mozilla's root certificates, where C programs (libcurl with OpenSSL, the web browser) look
+/// for them; the OS's own TLS library reads the directory too.
+fn install_certificates(stage: &Path) {
+    let certs = stage.join("etc/ssl/certs");
+    fs::create_dir_all(&certs).unwrap();
+    fs::copy(sources::fetch("cacert"), certs.join("ca-certificates.crt")).unwrap_or_else(|e| die(&format!("cacert: {e}")));
+}
+
 /// The GUI's fonts, unmodified from the pinned DejaVu release, with their license (ADR 0024).
 fn install_fonts(stage: &Path) {
     let archive = sources::fetch("dejavu-fonts");
@@ -430,6 +438,7 @@ fn initramfs(tests: bool) -> PathBuf {
     fs::create_dir_all(&doc).unwrap();
     fs::copy(root().join("docs/USERGUIDE.md"), doc.join("USERGUIDE.md")).unwrap();
     install_fonts(&stage);
+    install_certificates(&stage);
     // The project's license and the third-party notices (the full texts are on the root
     // filesystem, /usr/share/doc/rustos/licenses: rootimg::stage, ADR 0015).
     fs::copy(root().join("LICENSE"), doc.join("LICENSE")).unwrap();
@@ -691,9 +700,18 @@ fn qemu(release: bool, gdb: bool, headless: bool) {
     let _ = cmd.status().unwrap_or_else(|e| die(&format!("failed to start qemu: {e}")));
 }
 
+/// A VM someone uses by hand has to hold the web browser, which the tests' 256M does not.
+fn interactive_memory() {
+    if std::env::var_os("RUSTOS_MEM").is_none() && root().join("target/webkit/browser").exists() {
+        // SAFETY: single-threaded at this point.
+        unsafe { std::env::set_var("RUSTOS_MEM", "2G") };
+    }
+}
+
 /// Background run: QEMU daemonizes, serial goes to target/qemu/serial.log,
 /// the HMP monitor listens on target/qemu/monitor.sock, GDB stub on :1234.
 fn start(release: bool, gdb_wait: bool) {
+    interactive_memory();
     stop();
     let d = qemu_dir();
     let serial = d.join("serial.log");
@@ -1029,6 +1047,11 @@ fn main() {
         }
         Some("toolchain-test") => toolchain::test(),
         Some("llvm-test") => toolchain::llvm_test(),
+        Some("jsc-test") => toolchain::jsc_test(),
+        Some("webkit-deps-test") => toolchain::webkit_deps_test(),
+        Some("webkit-render-test") => toolchain::webkit_render_test(),
+        Some("webkit-browser-test") => toolchain::webkit_browser_test(),
+        Some("vm-run") => toolchain::vm_run(&args[1..]),
         Some("rustc-test") => toolchain::rustc_test(),
         Some("cargo-test") => toolchain::cargo_test(),
         Some("ws-test") => toolchain::ws_test(),
@@ -1042,7 +1065,10 @@ fn main() {
                 }
             }
         }
-        Some("run") => qemu(release, flag("--gdb"), flag("--headless")),
+        Some("run") => {
+            interactive_memory();
+            qemu(release, flag("--gdb"), flag("--headless"))
+        }
         Some("test") => test(release),
         Some("stress") => {
             let num = |name: &str, default: u64| {
@@ -1065,13 +1091,13 @@ fn main() {
             }
         }
         Some("usb") => {
-            usb::build_image(size_arg(&args));
+            usb::build_image(size_arg(&args), true);
         }
         Some("installer") => {
-            installer::build_image(size_arg(&args));
+            installer::build_image(size_arg(&args), true);
         }
         Some("hwtest-installer") => {
-            installer::build_hwtest_image(size_arg(&args));
+            installer::build_hwtest_image(size_arg(&args), true);
         }
         Some("hwtest-installer-run") => installer::qemu_run_hwtest(flag("--headless")),
         Some("hwtest-installer-test") => installer::hwtest_test(),

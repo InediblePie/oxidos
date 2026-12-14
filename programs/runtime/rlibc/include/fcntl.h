@@ -2,6 +2,7 @@
 #define _FCNTL_H
 #define AT_FDCWD (-100)
 #define AT_SYMLINK_NOFOLLOW 0x100
+#define AT_REMOVEDIR 0x200
 #include <sys/types.h>
 #ifdef __cplusplus
 extern "C" {
@@ -30,6 +31,8 @@ extern "C" {
 struct flock { short l_type, l_whence; off_t l_start, l_len; pid_t l_pid; };
 #define FD_CLOEXEC 1
 int open(const char *, int, ...);
+/* Only AT_FDCWD and absolute paths: the kernel has no directory-relative calls. */
+int openat(int, const char *, int, ...);
 int fcntl(int, int, ...);
 #ifdef __cplusplus
 }

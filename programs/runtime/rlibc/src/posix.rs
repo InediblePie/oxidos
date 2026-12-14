@@ -16,7 +16,7 @@ pub struct stat {
     st_nlink: u32,
     st_uid: u32,
     st_gid: u32,
-    _pad: u32,
+    st_rdev: u32,
     st_size: i64,
     st_blksize: i64,
     st_blocks: i64,
@@ -52,7 +52,7 @@ unsafe fn fill_stat(st: &abi::Stat, out: *mut stat) {
             st_nlink: st.nlink,
             st_uid: st.uid,
             st_gid: st.gid,
-            _pad: 0,
+            st_rdev: if st.kind == abi::FileKind::Char as u32 { st.inode as u32 } else { 0 },
             st_size: st.size as i64,
             st_blksize: 4096,
             st_blocks: st.size.div_ceil(512) as i64,
@@ -194,9 +194,27 @@ pub unsafe extern "C" fn symlink(target: *const c_char, path: *const c_char) -> 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn readlink(path: *const c_char, buf: *mut c_char, n: usize) -> isize {
+    // There is no /proc: the one link of it that programs read is answered here.
+    // SAFETY: valid C string.
+    if unsafe { core::ffi::CStr::from_ptr(path) } == c"/proc/self/exe" {
+        return own_path(buf, n);
+    }
     // SAFETY: valid C string and caller's buffer.
     let (p, l) = unsafe { path_args(path) };
     call(nr::READLINK, [p, l, buf as u64, n as u64, 0, 0]) as isize
+}
+
+/// The path of the running program's file, cut off at `n` bytes as `readlink` does.
+fn own_path(buf: *mut c_char, n: usize) -> isize {
+    let mut path = [0u8; 1024];
+    let len = call(nr::EXE_PATH, [path.as_mut_ptr() as u64, path.len() as u64, 0, 0, 0, 0]);
+    if len < 0 {
+        return -1;
+    }
+    let len = (len as usize).min(n).min(path.len());
+    // SAFETY: the caller's buffer holds `n` bytes.
+    unsafe { core::ptr::copy_nonoverlapping(path.as_ptr(), buf as *mut u8, len) };
+    len as isize
 }
 
 #[unsafe(no_mangle)]
@@ -719,6 +737,26 @@ pub unsafe extern "C" fn wait(status: *mut c_int) -> c_int {
 
 // ---- system information ------------------------------------------------------------------
 
+/// The machine's memory in pages, from the `total_kib` line of `/sys/mem`.
+fn phys_pages() -> c_long {
+    let path = c"/sys/mem";
+    let mut buf = [0u8; 64];
+    // SAFETY: a valid path; the buffer is ours.
+    let n = unsafe {
+        let fd = crate::unistd::open(path.as_ptr(), 0, 0);
+        if fd < 0 {
+            return -1;
+        }
+        let n = call(nr::READ, [fd as u64, buf.as_mut_ptr() as u64, buf.len() as u64, 0, 0, 0]);
+        crate::unistd::close(fd);
+        n
+    };
+    let text = &buf[..n.max(0) as usize];
+    let Some(rest) = text.strip_prefix(b"total_kib ") else { return -1 };
+    let kib = rest.iter().take_while(|c| c.is_ascii_digit()).fold(0u64, |v, c| v * 10 + (c - b'0') as u64);
+    (kib / 4) as c_long
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn sysconf(name: c_int) -> c_long {
     match name {
@@ -728,6 +766,7 @@ pub extern "C" fn sysconf(name: c_int) -> c_long {
         4 => 1024,                                    // _SC_OPEN_MAX
         30 => 4096,                                   // _SC_PAGESIZE
         83 | 84 => call(nr::NCPUS, [0; 6]) as c_long, // _SC_NPROCESSORS_CONF/ONLN
+        85 => phys_pages(),                            // _SC_PHYS_PAGES
         _ => {
             set_errno(22);
             -1
@@ -806,22 +845,86 @@ pub extern "C" fn madvise(_addr: *mut c_void, _len: usize, _advice: c_int) -> c_
     0
 }
 
-/// No POSIX shared memory (`/dev/shm`): fails with ENOSYS.
-#[unsafe(no_mangle)]
-pub extern "C" fn shm_open(_name: *const c_char, _flags: c_int, _mode: c_uint) -> c_int {
-    set_errno(38);
-    -1
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn shm_unlink(_name: *const c_char) -> c_int {
-    set_errno(38);
-    -1
-}
-
 /// No terminal ioctls yet: every request fails with `ENOTTY` (callers fall back to defaults).
 /// Declared with a fixed third argument; the x86-64 ABI makes that equivalent to the variadic form.
 #[unsafe(no_mangle)]
 pub extern "C" fn ioctl(_fd: c_int, _req: u64, _arg: *mut c_void) -> c_int {
     set_errno(25);
     -1
+}
+
+// ---- the *at calls ------------------------------------------------------------------------------
+
+const AT_FDCWD: c_int = -100;
+const ENOSYS: c_int = 38;
+
+/// Whether `path` means the same without the directory handle `dirfd` (the kernel has no
+/// directory-relative calls). Sets `errno` when it does not.
+unsafe fn at_ok(dirfd: c_int, path: *const c_char) -> bool {
+    // SAFETY: a valid C string has at least its NUL.
+    let ok = dirfd == AT_FDCWD || unsafe { *path } as u8 == b'/';
+    if !ok {
+        set_errno(ENOSYS);
+    }
+    ok
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn openat(dirfd: c_int, path: *const c_char, flags: c_int, mut args: ...) -> c_int {
+    // SAFETY: standard contract; the mode is only read by callers that pass `O_CREAT`.
+    unsafe {
+        if !at_ok(dirfd, path) {
+            return -1;
+        }
+        let mode: c_uint = if flags & 0o100 != 0 { args.next_arg::<c_uint>() } else { 0 };
+        crate::unistd::open(path, flags, mode)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn unlinkat(dirfd: c_int, path: *const c_char, flags: c_int) -> c_int {
+    // SAFETY: standard contract.
+    unsafe {
+        if !at_ok(dirfd, path) {
+            -1
+        } else if flags & 0x200 != 0 {
+            rmdir(path)
+        } else {
+            crate::unistd::unlink(path)
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fchmodat(dirfd: c_int, path: *const c_char, mode: c_uint, flags: c_int) -> c_int {
+    // SAFETY: standard contract.
+    unsafe {
+        if !at_ok(dirfd, path) {
+            return -1;
+        }
+        if flags & 0x100 != 0 {
+            // AT_SYMLINK_NOFOLLOW: a link's mode cannot be changed.
+            set_errno(95); // EOPNOTSUPP
+            return -1;
+        }
+        chmod(path, mode)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pathconf(_path: *const c_char, name: c_int) -> c_long {
+    match name {
+        3 => 255,   // _PC_NAME_MAX
+        4 => 4096,  // _PC_PATH_MAX
+        _ => {
+            set_errno(22); // EINVAL
+            -1
+        }
+    }
+}
+
+/// Whole-file locks; the kernel's operation bits are the usual `LOCK_*` values.
+#[unsafe(no_mangle)]
+pub extern "C" fn flock(fd: c_int, op: c_int) -> c_int {
+    call(nr::FLOCK, [fd as u64, op as u64, 0, 0, 0, 0]) as c_int
 }

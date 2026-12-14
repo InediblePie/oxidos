@@ -5,7 +5,7 @@ A Unix-philosophy hobby OS in Rust. x86_64, QEMU, UEFI + Limine, monolithic kern
 ## Read first
 - `docs/DESIGN.md` - architecture, decisions (DECIDED vs PROPOSED), open questions
 - `docs/ROADMAP.md` - milestone task list; check items off as work lands
-- `docs/ABI.md` - syscall ABI (v2)
+- `docs/ABI.md` - syscall ABI (v12)
 - `docs/FS.md` - the RFS on-disk format
 - `programs/README.md` - where OS programs and libraries live and how to add one
 
@@ -297,3 +297,16 @@ Use the background mode so a session can inspect the VM without blocking:
 - QEMU's `sendkey`/`mouse_move` in the monitor reach the guest's USB keyboard and PS/2 mouse; small mouse steps avoid pointer acceleration (2 px each with ~10 ms between, or events are lost; `mouse_button` 1 = left, 2 = right). `screendump` writes PPM.
 - Desktop (ADR 0025): `gfiles`, `gtext`, `gview`, `gcalc`, `gsettings`, `gmon` (task manager); shared pieces in `lib/gui` (`ui`, `editor`, `chooser`, `prefs`, `icons`), `lib/syntax` (shared with rano) and `crates/picture` (PNG). The panel and Start menu are `guiserver/src/shell.rs`. Statistics: `/sys/{cpustat,gpustat,iostat,procstat}`; sensor MSRs only on real Intel (a missing MSR panics the kernel).
 - `nanosleep` spins only for sleeps of 5 ms or less; longer ones end on a tick (up to 10 ms late).
+
+## Local sockets and shared memory (ADR 0027, ABI v12)
+- `kernel/src/vfs/unix.rs` (socket pairs, handle passing), `vfs/eventfd.rs`, `tmpfs::anonymous` (memfd), `ipc.rs` (syscalls 103-107 and the socket calls on a local socket). No named Unix sockets.
+- A local socket may only be passed while its queue holds no handles (`Loop`), so no cycle can form; queued files are released from a list, not recursively. `HandleTable::{close,set}` return the old file: drop it outside the table's lock.
+- Tests: `ipc_tests` in `user/ctest/ctest.c`.
+
+## Web browser (ADR 0026, docs/BROWSER.md)
+- WebKit (WPE 2.54.4) is ported; `docs/BROWSER.md` has the plan, status and next steps: **read it first and keep it current**. `browser` works in QEMU (window, HTTPS, JavaScript; `browser --screenshot URL FILE` without a window) and on the laptop. From the desktop it runs as root with no sandbox. Its sources are `tools/webkit/port/Source/{Browser,WebKit/UIProcess/rustos}`; it is one program that re-runs itself as the page and network processes.
+- `tools/webkit/build.sh` (host; compiles in the `rustos-webkit` container) → `target/webkit`; tests: `cargo xtask jsc-test`, `webkit-deps-test`, `webkit-render-test`, `webkit-browser-test`; `cargo xtask vm-run 'CMD'` runs commands on a throwaway disk (use it instead of `tools/rustc/run-target.sh`, which deletes `target/root.img`).
+- `tools/webkit/rustos-cc` / `rustos-c++` compile and link C/C++ for rust_os (static-PIE, rlibc, libc++ from `target/webkit/cxx`); WebKit changes are `patches/webkit` (`OS(RUSTOS)`, `PLATFORM(RUSTOS)`, `__rustos__`) plus the port's own files in `tools/webkit/port`; after editing `target/webkit/src`, run `tools/webkit/save-patches.sh` or the edits are lost.
+- Painting is Cairo on the CPU (no OpenGL, so no Skia). `struct stat` in rlibc must keep its offsets: prebuilt LLVM inside rustc uses it (`st_rdev` sits in former padding).
+- Gotchas: the kernel saves SSE state only (no AVX: programs must check `OSXSAVE`); `cargo xtask build` builds just the kernel, `std-build` rebuilds `libc.a`; use `JOBS=7` or less for WebKit.
+

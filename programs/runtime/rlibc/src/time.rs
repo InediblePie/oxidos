@@ -112,6 +112,20 @@ pub extern "C" fn difftime(a: i64, b: i64) -> f64 {
     (a - b) as f64
 }
 
+/// Local time is UTC (there is no time-zone database), so these never change.
+#[repr(transparent)]
+pub struct TzNames([*const core::ffi::c_char; 2]);
+// SAFETY: pointers to immutable strings.
+unsafe impl Sync for TzNames {}
+#[unsafe(no_mangle)]
+pub static tzname: TzNames = TzNames([c"UTC".as_ptr(), c"UTC".as_ptr()]);
+#[unsafe(no_mangle)]
+pub static timezone: core::ffi::c_long = 0;
+#[unsafe(no_mangle)]
+pub static daylight: core::ffi::c_int = 0;
+#[unsafe(no_mangle)]
+pub extern "C" fn tzset() {}
+
 const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 

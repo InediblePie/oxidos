@@ -41,6 +41,21 @@ vendor/<crate>/, and in each pinned source (docs/BUILD-INPUTS.md).
   license: Bitstream Vera Fonts license; DejaVu changes are in the public domain
   text:    /usr/share/fonts/dejavu/LICENSE on the system
 
+* Mozilla's root certificates (/etc/ssl/certs/ca-certificates.crt, as published by curl)
+  version: 2026-12-03
+  license: MPL-2.0
+  text:    https://curl.se/docs/caextract.html
+
+* WebKit, in /bin/browser (images that include the web browser; docs/BROWSER.md), with patches/webkit and tools/webkit/port
+  version: WPE WebKit 2.54.4 (eee64692bb843ec1a87d4a2f4b1dd5539a97a054)
+  license: LGPL-2.1 and BSD-2-Clause (file by file); ported files are BSD-2-Clause
+  text:    licenses/browser/webkit/
+
+* Libraries linked into /bin/browser: ICU, zlib, libpng, libjpeg-turbo, libwebp, Brotli, FreeType, HarfBuzz, libxml2, SQLite, OpenSSL, curl, nghttp2, libpsl, pixman, fontconfig, cairo
+  version: icu 79.1, zlib 1.4, libpng 1.6.59, libjpeg-turbo 3.2.1, libwebp 1.6.0, brotli 1.2.0, freetype 2.15.0, harfbuzz 15.2.0, libxml2 2.15.4, sqlite 3.55.0, openssl 3.5.10, curl 8.24.0, nghttp2 1.71.0, libpsl 0.21.5, pixman 0.46.4, fontconfig 2.16.0, cairo 1.18.6
+  license: each project's own (ICU, zlib, libpng, IJG and BSD, BSD, MIT, FreeType License, MIT, MIT, public domain, Apache-2.0, curl, MIT, MIT, MIT, MIT, LGPL-2.1 or MPL-1.1)
+  text:    licenses/browser/
+
 * Intel 8265 Wi-Fi firmware (/lib/firmware; a binary by Intel, not built here)
   version: 36 (linux-firmware 20261124)
   license: Intel's redistribution license: binary form, unmodified, no reverse engineering

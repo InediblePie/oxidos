@@ -555,7 +555,9 @@ const TESTS: &[Test] = &[
     ("C programs run against the Rust libc, statically and dynamically linked", || {
         use alloc::string::String;
         for (path, want) in [("/bin/ctest-static", "ctest ok (static)"), ("/bin/ctest-dyn", "ctest ok (dynamic)")] {
-            let image = crate::vfs::read_file(abi::perm::Cred::ROOT, "/", path, abi::perm::X).expect("C test program missing");
+            // From the file, as `spawn` does it, so that the program knows its own path.
+            let (inode, canon) = crate::vfs::open_exec(abi::perm::Cred::ROOT, "/", path).expect("C test program missing");
+            let image = crate::proc::FileImage(inode, canon);
             let (r, w) = crate::vfs::pipe::create();
             let p = crate::proc::spawn(
                 &image,
@@ -606,7 +608,8 @@ const TESTS: &[Test] = &[
     ("rld: the on-target linker links the C test programs, and the results run", || {
         use alloc::string::String;
         let run = |path: &str, args: &[&str]| -> (Option<i32>, String) {
-            let image = crate::vfs::read_file(abi::perm::Cred::ROOT, "/", path, abi::perm::X).expect("program missing");
+            let (inode, canon) = crate::vfs::open_exec(abi::perm::Cred::ROOT, "/", path).expect("program missing");
+            let image = crate::proc::FileImage(inode, canon);
             let (r, w) = crate::vfs::pipe::create();
             let argv: alloc::vec::Vec<String> = args.iter().map(|a| String::from(*a)).collect();
             let p = crate::proc::spawn(

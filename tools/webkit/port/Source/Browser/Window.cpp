@@ -1,0 +1,661 @@
+/*
+ * The web browser of rust_os (docs/BROWSER.md), under the BSD 2-clause license.
+ *
+ * The window: a toolbar (back, forward, reload, the address) above the page. It is drawn
+ * straight into whichever of the two surfaces shared with the desktop is not on the screen.
+ */
+
+#include "Window.h"
+
+#include "BrowserView.h"
+#include "Gui.h"
+#include "Keys.h"
+#include <cairo.h>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <thread>
+#include <unistd.h>
+
+namespace Browser {
+
+std::string addressFromInput(const std::string& input)
+{
+    auto first = input.find_first_not_of(' ');
+    if (first == std::string::npos)
+        return { };
+    auto text = input.substr(first, input.find_last_not_of(' ') - first + 1);
+    if (text.find("://") != std::string::npos || !text.compare(0, 6, "about:") || !text.compare(0, 5, "data:"))
+        return text;
+    if (text[0] == '/')
+        return "file://" + text;
+    auto host = text.substr(0, text.find('/'));
+    bool address = text.find(' ') == std::string::npos && (host.find('.') != std::string::npos || !host.compare(0, 9, "localhost"));
+    if (address) {
+        // A numbered address or this machine rarely has a certificate: everything else is https.
+        auto name = host.substr(0, host.find(':'));
+        bool local = name == "localhost" || name.find_first_not_of("0123456789.") == std::string::npos;
+        return (local ? "http://" : "https://") + text;
+    }
+
+    std::string search = "https://duckduckgo.com/html/?q=";
+    for (unsigned char c : text) {
+        if (isalnum(c) || c == '-' || c == '.' || c == '_')
+            search += c;
+        else {
+            char escaped[4];
+            snprintf(escaped, sizeof escaped, "%%%02X", c);
+            search += escaped;
+        }
+    }
+    return search;
+}
+
+namespace {
+
+constexpr int toolbarHeight = 44;
+constexpr int buttonSize = 32;
+constexpr int buttonStep = 36;
+constexpr int addressLeft = 8 + 3 * buttonStep + 4;
+constexpr double fontSize = 15;
+// The pointer's buttons, as the desktop numbers them.
+constexpr uint32_t leftButton = 0;
+constexpr uint32_t rightButton = 1;
+
+void colour(cairo_t* context, uint32_t rgb)
+{
+    cairo_set_source_rgb(context, ((rgb >> 16) & 0xFF) / 255.0, ((rgb >> 8) & 0xFF) / 255.0, (rgb & 0xFF) / 255.0);
+}
+
+void roundedRectangle(cairo_t* context, double x, double y, double width, double height, double radius)
+{
+    constexpr double quarter = M_PI / 2;
+    cairo_new_sub_path(context);
+    cairo_arc(context, x + width - radius, y + radius, radius, -quarter, 0);
+    cairo_arc(context, x + width - radius, y + height - radius, radius, 0, quarter);
+    cairo_arc(context, x + radius, y + height - radius, radius, quarter, 2 * quarter);
+    cairo_arc(context, x + radius, y + radius, radius, 2 * quarter, 3 * quarter);
+    cairo_close_path(context);
+}
+
+// The end of the UTF-8 character before `at`.
+size_t previousCharacter(const std::string& text, size_t at)
+{
+    if (!at)
+        return 0;
+    do {
+        --at;
+    } while (at && (text[at] & 0xC0) == 0x80);
+    return at;
+}
+
+size_t nextCharacter(const std::string& text, size_t at)
+{
+    if (at >= text.size())
+        return text.size();
+    do {
+        ++at;
+    } while (at < text.size() && (text[at] & 0xC0) == 0x80);
+    return at;
+}
+
+void appendUTF8(std::string& out, char32_t c)
+{
+    if (c < 0x80)
+        out += static_cast<char>(c);
+    else if (c < 0x800) {
+        out += static_cast<char>(0xC0 | c >> 6);
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    } else if (c < 0x10000) {
+        out += static_cast<char>(0xE0 | c >> 12);
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    } else {
+        out += static_cast<char>(0xF0 | c >> 18);
+        out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    }
+}
+
+class Window final : public Client {
+public:
+    int run(const std::string& url)
+    {
+        std::string error;
+        if (!m_gui.open(error)) {
+            fprintf(stderr, "browser: %s\n", error.c_str());
+            return 1;
+        }
+        createWindow();
+        m_view = View::create(*this, m_width, m_height - toolbarHeight);
+        if (url.empty()) {
+            m_editing = true;
+            m_selected = true;
+        } else
+            m_view->load(url);
+
+        std::thread([this] {
+            Gui::Event event { };
+            while (m_gui.receive(event))
+                callOnMain([this, event] { handle(event); });
+            // The desktop is gone.
+            _exit(0);
+        }).detach();
+
+        Browser::run();
+        return 0;
+    }
+
+private:
+    struct Surface {
+        void* pixels { nullptr };
+        size_t bytes { 0 };
+        cairo_surface_t* cairo { nullptr };
+    };
+
+    void createWindow()
+    {
+        int x = INT32_MIN, y = INT32_MIN;
+        // `startgui` can say where a program's first window goes.
+        if (const char* position = getenv("GUI_POSITION")) {
+            int values[4];
+            if (sscanf(position, "%d,%d,%d,%d", &values[0], &values[1], &values[2], &values[3]) == 4) {
+                x = values[0];
+                y = values[1];
+                m_width = values[2];
+                m_height = values[3];
+            }
+        }
+        Gui::Message create(Gui::ToServer::Create);
+        // The icon is `gui::Icon::Web`.
+        create.u32(m_width).u32(m_height).flag(true).u32(x).u32(y).u32(31).text("Web Browser");
+        m_gui.send(create);
+    }
+
+    void handle(Gui::Event event)
+    {
+        switch (event.kind) {
+        case Gui::FromServer::Configure:
+            configure(event);
+            break;
+        case Gui::FromServer::Presented:
+            if (event.u32() == m_serial) {
+                m_waiting = false;
+                draw();
+            }
+            break;
+        case Gui::FromServer::Motion: {
+            int x = event.i32(), y = event.i32();
+            motion(x, y);
+            break;
+        }
+        case Gui::FromServer::Button: {
+            uint32_t button = event.u32();
+            bool down = event.flag();
+            int x = event.i32(), y = event.i32();
+            press(button, down, x, y);
+            break;
+        }
+        case Gui::FromServer::Scroll:
+            // A notch of the wheel.
+            m_view->wheel(m_pointerX, m_pointerY - toolbarHeight, 0, event.i32() * 100.0f);
+            break;
+        case Gui::FromServer::Key:
+            for (auto& key : Keys::parse(event.rest()))
+                keyPressed(key);
+            break;
+        case Gui::FromServer::Focus:
+            m_view->setFocused(event.flag());
+            break;
+        case Gui::FromServer::Clipboard:
+            if (m_editing)
+                insert(event.rest());
+            break;
+        case Gui::FromServer::Close:
+            _exit(0);
+        default:
+            break;
+        }
+    }
+
+    void configure(Gui::Event& event)
+    {
+        uint32_t serial = event.u32();
+        int width = event.u32(), height = event.u32();
+        int stride = event.u32();
+        uint64_t keys[2] = { event.u64(), event.u64() };
+        for (auto& surface : m_surfaces) {
+            if (surface.cairo)
+                cairo_surface_destroy(surface.cairo);
+            if (surface.pixels)
+                munmap(surface.pixels, surface.bytes);
+            surface = { };
+        }
+        for (int i = 0; i < 2; ++i) {
+            int file = open("/dev/gpubuf", O_RDWR);
+            size_t bytes = (static_cast<size_t>(stride) * height + 4095) & ~static_cast<size_t>(4095);
+            if (file < 0 || write(file, &keys[i], sizeof keys[i]) != sizeof keys[i]) {
+                perror("browser: /dev/gpubuf");
+                _exit(1);
+            }
+            void* pixels = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+            close(file);
+            if (pixels == MAP_FAILED) {
+                perror("browser: cannot map the window");
+                _exit(1);
+            }
+            auto* cairo = cairo_image_surface_create_for_data(static_cast<unsigned char*>(pixels), CAIRO_FORMAT_ARGB32, width, height, stride);
+            m_surfaces[i] = { pixels, bytes, cairo };
+        }
+        m_serial = serial;
+        m_width = width;
+        m_height = height;
+        m_front = 1;
+        m_waiting = false;
+        m_view->resize(width, height > toolbarHeight ? height - toolbarHeight : 1);
+        scheduleDraw();
+    }
+
+    // Draws once everything that has happened by now is taken in.
+    void scheduleDraw()
+    {
+        m_dirty = true;
+        if (m_scheduled)
+            return;
+        m_scheduled = true;
+        callOnMain([this] {
+            m_scheduled = false;
+            draw();
+        });
+    }
+
+    void draw()
+    {
+        if (!m_dirty || m_waiting || !m_surfaces[0].cairo)
+            return;
+        int buffer = 1 - m_front;
+        auto* context = cairo_create(m_surfaces[buffer].cairo);
+        cairo_save(context);
+        cairo_translate(context, 0, toolbarHeight);
+        cairo_rectangle(context, 0, 0, m_width, m_height - toolbarHeight);
+        cairo_clip(context);
+        m_view->paint(context, 0, 0, m_width, m_height - toolbarHeight);
+        cairo_restore(context);
+        drawToolbar(context);
+        cairo_destroy(context);
+        cairo_surface_flush(m_surfaces[buffer].cairo);
+
+        Gui::Message commit(Gui::ToServer::Commit);
+        m_gui.send(commit.u32(m_serial).u32(buffer));
+        m_front = buffer;
+        m_waiting = true;
+        m_dirty = false;
+    }
+
+    void drawButton(cairo_t* context, int index, bool enabled)
+    {
+        double x = 8 + index * buttonStep, y = (toolbarHeight - buttonSize) / 2;
+        if (enabled && m_pointerY >= y && m_pointerY < y + buttonSize && m_pointerX >= x && m_pointerX < x + buttonSize) {
+            colour(context, 0x353C50);
+            roundedRectangle(context, x, y, buttonSize, buttonSize, 6);
+            cairo_fill(context);
+        }
+        colour(context, enabled ? 0xE6E9F2 : 0x5A6178);
+        cairo_set_line_width(context, 2);
+        double cx = x + buttonSize / 2, cy = y + buttonSize / 2;
+        if (index < 2) {
+            // An arrow to the left or to the right.
+            double way = index ? 1 : -1;
+            cairo_move_to(context, cx - 7 * way, cy);
+            cairo_line_to(context, cx + 7 * way, cy);
+            cairo_move_to(context, cx + 1 * way, cy - 6);
+            cairo_line_to(context, cx + 7 * way, cy);
+            cairo_line_to(context, cx + 1 * way, cy + 6);
+        } else if (m_state.loading) {
+            cairo_move_to(context, cx - 6, cy - 6);
+            cairo_line_to(context, cx + 6, cy + 6);
+            cairo_move_to(context, cx + 6, cy - 6);
+            cairo_line_to(context, cx - 6, cy + 6);
+        } else {
+            cairo_arc(context, cx, cy, 7, 0.2, 2 * M_PI - 0.7);
+            cairo_stroke(context);
+            cairo_move_to(context, cx + 8, cy - 7);
+            cairo_line_to(context, cx + 7, cy - 2);
+            cairo_line_to(context, cx + 2, cy - 4);
+        }
+        cairo_stroke(context);
+    }
+
+    void selectFont(cairo_t* context)
+    {
+        cairo_select_font_face(context, "DejaVu Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+        cairo_set_font_size(context, fontSize);
+    }
+
+    double textWidth(cairo_t* context, const std::string& text)
+    {
+        cairo_text_extents_t extents;
+        cairo_text_extents(context, text.c_str(), &extents);
+        return extents.x_advance;
+    }
+
+    void drawToolbar(cairo_t* context)
+    {
+        colour(context, 0x1E222E);
+        cairo_rectangle(context, 0, 0, m_width, toolbarHeight);
+        cairo_fill(context);
+        drawButton(context, 0, m_state.canGoBack);
+        drawButton(context, 1, m_state.canGoForward);
+        drawButton(context, 2, true);
+
+        double x = addressLeft, width = m_width - addressLeft - 8, height = 30, y = (toolbarHeight - height) / 2;
+        colour(context, 0x171A24);
+        roundedRectangle(context, x, y, width, height, 8);
+        cairo_fill_preserve(context);
+        colour(context, m_editing ? 0x6C9BFF : 0x3D455C);
+        cairo_set_line_width(context, 1);
+        cairo_stroke(context);
+
+        cairo_save(context);
+        cairo_rectangle(context, x + 8, y, width - 16, height);
+        cairo_clip(context);
+        selectFont(context);
+        const std::string& text = m_editing ? m_address : m_state.url;
+        double left = x + 10, baseline = y + 20;
+        if (m_editing) {
+            // Keep the cursor in sight.
+            double cursor = textWidth(context, text.substr(0, m_cursor));
+            if (cursor > width - 24)
+                left -= cursor - (width - 24);
+            if (m_selected && !text.empty()) {
+                colour(context, 0x2F4470);
+                cairo_rectangle(context, left, y + 5, textWidth(context, text), 20);
+                cairo_fill(context);
+            }
+            colour(context, 0xE6E9F2);
+            cairo_rectangle(context, left + cursor, y + 6, 1, 18);
+            cairo_fill(context);
+        }
+        if (text.empty() && m_editing) {
+            colour(context, 0x939BB3);
+            cairo_move_to(context, left + 4, baseline);
+            cairo_show_text(context, "Search or type an address");
+        } else {
+            colour(context, m_editing ? 0xE6E9F2 : 0xC3C8D8);
+            cairo_move_to(context, left, baseline);
+            cairo_show_text(context, text.c_str());
+        }
+        cairo_restore(context);
+
+        if (m_state.loading) {
+            colour(context, 0x6C9BFF);
+            cairo_rectangle(context, 0, toolbarHeight - 2, m_width * m_state.progress, 2);
+            cairo_fill(context);
+        }
+    }
+
+    void motion(int x, int y)
+    {
+        bool overToolbar = y < toolbarHeight || m_pointerY < toolbarHeight;
+        m_pointerX = x;
+        m_pointerY = y;
+        // A button held keeps the pointer with the page even over the toolbar.
+        if (y >= toolbarHeight || m_buttons)
+            m_view->mouse(MouseType::Move, heldButton(), m_buttons, x, y - toolbarHeight, 0, 0);
+        if (overToolbar)
+            scheduleDraw();
+    }
+
+    MouseButton heldButton() const
+    {
+        if (m_buttons & 1)
+            return MouseButton::Left;
+        if (m_buttons & 2)
+            return MouseButton::Right;
+        if (m_buttons & 4)
+            return MouseButton::Middle;
+        return MouseButton::None;
+    }
+
+    void press(uint32_t number, bool down, int x, int y)
+    {
+        m_pointerX = x;
+        m_pointerY = y;
+        auto button = number == leftButton ? MouseButton::Left : number == rightButton ? MouseButton::Right : MouseButton::Middle;
+        unsigned bit = number == leftButton ? 1 : number == rightButton ? 2 : 4;
+
+        if (y < toolbarHeight && !(m_buttons & bit)) {
+            if (down && number == leftButton)
+                pressToolbar(x);
+            return;
+        }
+        if (down) {
+            m_buttons |= bit;
+            auto now = std::chrono::steady_clock::now();
+            bool again = number == m_lastButton && now - m_lastPress < std::chrono::milliseconds(400) && std::abs(x - m_lastX) <= 4 && std::abs(y - m_lastY) <= 4;
+            m_clicks = again ? m_clicks + 1 : 1;
+            m_lastPress = now;
+            m_lastButton = number;
+            m_lastX = x;
+            m_lastY = y;
+            stopEditing();
+        } else if (!(m_buttons & bit))
+            return;
+        else
+            m_buttons &= ~bit;
+        m_view->mouse(down ? MouseType::Down : MouseType::Up, button, m_buttons, x, y - toolbarHeight, m_clicks, 0);
+    }
+
+    void pressToolbar(int x)
+    {
+        if (x >= addressLeft) {
+            startEditing();
+            return;
+        }
+        stopEditing();
+        int index = (x - 8) / buttonStep;
+        if (!index)
+            m_view->goBack();
+        else if (index == 1)
+            m_view->goForward();
+        else if (m_state.loading)
+            m_view->stop();
+        else
+            m_view->reload();
+    }
+
+    void startEditing()
+    {
+        if (!m_editing) {
+            m_editing = true;
+            m_selected = true;
+            m_address = m_state.url;
+            m_cursor = m_address.size();
+        } else
+            m_selected = false;
+        scheduleDraw();
+    }
+
+    void stopEditing()
+    {
+        if (!m_editing)
+            return;
+        m_editing = false;
+        scheduleDraw();
+    }
+
+    void insert(const std::string& text)
+    {
+        if (m_selected) {
+            m_address.clear();
+            m_cursor = 0;
+            m_selected = false;
+        }
+        for (char c : text) {
+            if (static_cast<unsigned char>(c) >= ' ') {
+                m_address.insert(m_cursor, 1, c);
+                ++m_cursor;
+            }
+        }
+        scheduleDraw();
+    }
+
+    void keyPressed(const Key& key)
+    {
+        bool control = key.modifiers & ControlModifier;
+        bool alt = key.modifiers & AltModifier;
+        if (control && key.code == 'L') {
+            m_editing = false;
+            startEditing();
+            return;
+        }
+        if (control && key.code == 'R') {
+            m_view->reload();
+            return;
+        }
+        if (control && (key.code == 'W' || key.code == 'Q'))
+            _exit(0);
+        if (alt && key.code == Keys::Left) {
+            m_view->goBack();
+            return;
+        }
+        if (alt && key.code == Keys::Right) {
+            m_view->goForward();
+            return;
+        }
+        if (!m_editing) {
+            if (key.code == Keys::Escape && m_state.loading)
+                m_view->stop();
+            else
+                m_view->key(key);
+            return;
+        }
+
+        if (control) {
+            if (key.code == 'A') {
+                m_selected = true;
+                m_cursor = m_address.size();
+            } else if (key.code == 'U') {
+                m_address.clear();
+                m_cursor = 0;
+            } else if (key.code == 'V') {
+                Gui::Message ask(Gui::ToServer::GetClipboard);
+                m_gui.send(ask);
+            } else if (key.code == 'C') {
+                Gui::Message copy(Gui::ToServer::SetClipboard);
+                m_gui.send(copy.text(m_address));
+            }
+            scheduleDraw();
+            return;
+        }
+        switch (key.code) {
+        case Keys::Enter: {
+            auto url = addressFromInput(m_address);
+            m_editing = false;
+            if (!url.empty())
+                m_view->load(url);
+            break;
+        }
+        case Keys::Escape:
+            m_editing = false;
+            break;
+        case Keys::Backspace:
+        case Keys::Delete:
+            if (m_selected) {
+                m_address.clear();
+                m_cursor = 0;
+            } else if (key.code == Keys::Backspace) {
+                auto start = previousCharacter(m_address, m_cursor);
+                m_address.erase(start, m_cursor - start);
+                m_cursor = start;
+            } else
+                m_address.erase(m_cursor, nextCharacter(m_address, m_cursor) - m_cursor);
+            m_selected = false;
+            break;
+        case Keys::Left:
+            m_cursor = m_selected ? 0 : previousCharacter(m_address, m_cursor);
+            m_selected = false;
+            break;
+        case Keys::Right:
+            m_cursor = m_selected ? m_address.size() : nextCharacter(m_address, m_cursor);
+            m_selected = false;
+            break;
+        case Keys::Home:
+            m_cursor = 0;
+            m_selected = false;
+            break;
+        case Keys::End:
+            m_cursor = m_address.size();
+            m_selected = false;
+            break;
+        default:
+            if (key.character >= ' ') {
+                std::string typed;
+                appendUTF8(typed, key.character);
+                insert(typed);
+            }
+            break;
+        }
+        scheduleDraw();
+    }
+
+    // Client
+    void needsDisplay(int, int, int, int) final { scheduleDraw(); }
+
+    void stateChanged() final
+    {
+        if (!m_view)
+            return;
+        m_state = m_view->state();
+        auto title = m_state.title.empty() ? std::string("Web Browser") : m_state.title + " - Web Browser";
+        if (title != m_title) {
+            m_title = title;
+            Gui::Message message(Gui::ToServer::Title);
+            m_gui.send(message.text(title));
+        }
+        scheduleDraw();
+    }
+
+    Gui::Connection m_gui;
+    std::unique_ptr<View> m_view;
+    State m_state;
+    std::string m_title;
+
+    Surface m_surfaces[2];
+    uint32_t m_serial { 0 };
+    int m_width { 1024 };
+    int m_height { 680 };
+    int m_front { 1 };
+    bool m_waiting { false };
+    bool m_dirty { false };
+    bool m_scheduled { false };
+
+    int m_pointerX { 0 };
+    int m_pointerY { 0 };
+    unsigned m_buttons { 0 };
+    int m_clicks { 0 };
+    uint32_t m_lastButton { 0 };
+    int m_lastX { 0 };
+    int m_lastY { 0 };
+    std::chrono::steady_clock::time_point m_lastPress;
+
+    bool m_editing { false };
+    bool m_selected { false };
+    std::string m_address;
+    size_t m_cursor { 0 };
+};
+
+} // namespace
+
+int runWindow(const std::string& url)
+{
+    initialize();
+    static Window window;
+    return window.run(url);
+}
+
+} // namespace Browser

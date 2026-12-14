@@ -4,6 +4,7 @@
 //! blocking objects (pipes, tty) use `WaitQueue` + `IrqLock` state.
 
 pub mod devfs;
+pub mod eventfd;
 pub mod ldisc;
 pub mod rawdisk;
 pub mod pipe;
@@ -12,6 +13,7 @@ pub mod rfsfs;
 pub mod sysfs;
 pub mod tmpfs;
 pub mod tty;
+pub mod unix;
 
 use abi::perm::{self, Cred};
 use abi::{Errno, FileKind, Stat, open};
@@ -254,6 +256,15 @@ pub trait FileOps: Send + Sync {
     }
     /// The socket behind this open file, for the socket calls.
     fn socket(&self) -> Option<&crate::net::SocketFile> {
+        None
+    }
+    /// The local socket (`socketpair`) behind this open file.
+    fn unix(&self) -> Option<&unix::UnixSocket> {
+        None
+    }
+    /// This file carries messages of up to this many bytes: one `read` or `write` of the
+    /// caller's must be one call here.
+    fn message_size(&self) -> Option<usize> {
         None
     }
 }
@@ -823,7 +834,7 @@ pub fn read_file(cred: Cred, cwd: &str, path: &str, want: u32) -> Result<Vec<u8>
 // Handle table
 // ---------------------------------------------------------------------------------------------
 
-pub const MAX_HANDLES: usize = 256;
+pub const MAX_HANDLES: usize = 1024;
 
 #[derive(Default)]
 pub struct HandleTable {
@@ -855,7 +866,9 @@ impl HandleTable {
         Ok(i as u32)
     }
 
-    pub fn set(&mut self, h: u32, f: Arc<dyn FileOps>) -> Result<()> {
+    /// Install `f` as handle `h`. Returns what was there, for the caller to drop outside the
+    /// table's lock (dropping the last reference to a file may block).
+    pub fn set(&mut self, h: u32, f: Arc<dyn FileOps>) -> Result<Option<Arc<dyn FileOps>>> {
         let h = h as usize;
         if h >= MAX_HANDLES {
             return Err(Errno::BadF);
@@ -863,8 +876,7 @@ impl HandleTable {
         if self.slots.len() <= h {
             self.slots.resize(h + 1, None);
         }
-        self.slots[h] = Some((f, 0));
-        Ok(())
+        Ok(self.slots[h].replace((f, 0)).map(|s| s.0))
     }
 
     pub fn get(&self, h: u32) -> Result<Arc<dyn FileOps>> {
@@ -911,13 +923,11 @@ impl HandleTable {
             .collect()
     }
 
-    pub fn close(&mut self, h: u32) -> Result<()> {
-        match self.slots.get_mut(h as usize) {
-            Some(s @ Some(_)) => {
-                *s = None;
-                Ok(())
-            }
-            _ => Err(Errno::BadF),
+    /// Remove handle `h` and give back its file; drop it outside the table's lock.
+    pub fn close(&mut self, h: u32) -> Result<Arc<dyn FileOps>> {
+        match self.slots.get_mut(h as usize).and_then(Option::take) {
+            Some(s) => Ok(s.0),
+            None => Err(Errno::BadF),
         }
     }
 

@@ -242,7 +242,17 @@ fn fetch_git(s: &Source) -> PathBuf {
     let g = |args: &[&str]| run(Command::new("git").arg("-C").arg(&tmp).args(args));
     g(&["init", "-q"]);
     g(&["remote", "add", "origin", url]);
-    g(&["-c", "protocol.version=2", "fetch", "-q", "--depth", "1", "origin", commit]);
+    match s.get("sparse") {
+        // Only these directories (and the files of the top one) of a repository too big to
+        // check out whole: fetch without file contents, which the checkout then asks for.
+        Some(dirs) => {
+            let mut set = vec!["sparse-checkout", "set", "--cone"];
+            set.extend(dirs.split_whitespace());
+            g(&set);
+            g(&["-c", "protocol.version=2", "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", commit]);
+        }
+        None => g(&["-c", "protocol.version=2", "fetch", "-q", "--depth", "1", "origin", commit]),
+    }
     g(&["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "FETCH_HEAD"]);
     for (path, _) in &s.submodules {
         // Only the listed submodules, at the superproject's gitlinks (checked against the pins below).

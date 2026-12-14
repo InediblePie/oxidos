@@ -37,6 +37,7 @@ A session started from an SSH login ends when that login does.
 | `gcalc` | calculator, with history |
 | `gmon [performance]` | task manager: processes (end, kill), and graphs for processor, memory, graphics, disk and network |
 | `gsettings [PAGE]` | appearance, date and time, units, display, mouse, network and Wi-Fi, services, about |
+| `browser [ADDRESS]` | web browser (a WebKit port in C++; in images only when built, `docs/BROWSER.md`) |
 | `gterm [-e PROGRAM...]` | terminal (colours, alternate screen, scrollback with the wheel) |
 | `guictl` | drive a running GUI: `guictl screenshot /tmp/a.png`, `guictl move 100 200 click`, `guictl type "ls\n"`, `guictl quit` |
 
@@ -112,4 +113,4 @@ and `cargo test -p picture`.
 - The clipboard holds text only; no drag and drop; US keyboard layout; a terminal does not
   re-wrap on resize.
 - A touchpad is used as a PS/2 mouse: no gestures and no two-finger scrolling.
-- No battery indicator, no web browser.
+- No battery indicator.
