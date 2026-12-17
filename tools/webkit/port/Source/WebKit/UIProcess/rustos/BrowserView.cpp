@@ -160,8 +160,10 @@ private:
 static void addSiteStyles(WebUserContentControllerProxy& controller)
 {
     // YouTube lays a blurred copy of the thumbnail under the player, out of sight behind the
-    // video, and blurring it took nine tenths of the time of painting each frame.
-    WebCore::UserStyleSheet sheet { ".player-container-background-image { visibility: hidden !important; }"_s,
+    // video, and blurring it took nine tenths of the time of painting each frame. In full screen
+    // its "ambient mode" glow (#cinematics: a blurred canvas twice the size of the screen) did the
+    // same: 160 ms of every frame, a video at 5 frames a second instead of 30.
+    WebCore::UserStyleSheet sheet { ".player-container-background-image { visibility: hidden !important; } #cinematics, #cinematics-container { display: none !important; }"_s,
         WTF::URL { "rustos:site-styles"_s }, { "*://*.youtube.com/*"_s } };
     controller.addUserStyleSheet(API::UserStyleSheet::create(WTF::move(sheet), API::ContentWorld::pageContentWorldSingleton()).get());
 }
@@ -359,6 +361,8 @@ private:
         m_view->setViewState(state);
     }
 
+    void setBackdropBlack(bool black) final { m_backdropBlack = black; }
+
     void paint(cairo_t* context, int x, int y, int width, int height) final
     {
         IntRect rect { x, y, width, height };
@@ -368,7 +372,8 @@ private:
         else
             unpainted.unite(rect);
 
-        cairo_set_source_rgb(context, 1, 1, 1);
+        double level = m_backdropBlack ? 0 : 1;
+        cairo_set_source_rgb(context, level, level, level);
         for (auto& missing : unpainted.rects()) {
             cairo_rectangle(context, missing.x(), missing.y(), missing.width(), missing.height());
             cairo_fill(context);
@@ -446,6 +451,7 @@ private:
     }
 
     const Ref<WebViewRustOS> m_view;
+    bool m_backdropBlack { false };
 };
 
 std::unique_ptr<View> View::create(Client& client, int width, int height)

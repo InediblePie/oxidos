@@ -11,6 +11,9 @@
 #include "MediaPlayerPrivate.h"
 #include "engine/GpuVideo.h"
 #include "engine/Playback.h"
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <wtf/MediaTime.h>
 #include <wtf/NativePromise.h>
 #include <wtf/RefCounted.h>
@@ -93,8 +96,16 @@ private:
 
     void tick();
     void updateTimer();
-    // The current picture at `width` by `height`, converted once for each frame and size.
+    // The picture for painting at `width` by `height`: the last one converted at that size
+    // (the converter thread keeps it up to date), else one converted now.
     RefPtr<NativeImage> picture(int width, int height) const;
+    // The current frame at that size; one conversion at a time. `keep` makes it the picture that
+    // `picture` hands out.
+    RefPtr<NativeImage> convert(const IntSize&, bool keep) const;
+    // Has the converter thread make a picture of the newest frame, at the size last painted, and
+    // repaint when it is done. False if nothing has been painted yet, so that there is no size.
+    bool requestConversion();
+    void converterRun();
 
     ThreadSafeWeakPtr<MediaPlayer> m_player;
     RefPtr<MediaSourcePrivateRustOS> m_mediaSource;
@@ -113,11 +124,21 @@ private:
     bool m_ended { false };
     bool m_shownFirstFrame { false };
 
+    // Converting a picture to the colours and size on the screen takes a few milliseconds a
+    // frame at 1080p: that must not be the thread that paints.
+    mutable std::mutex m_convertLock; // GpuVideo and swscale state
+    mutable std::mutex m_pictureLock; // m_picture, m_pictureSize and the statistics' counters
     mutable RustOSMedia::GpuVideo m_gpuVideo;
     mutable SwsContext* m_scaler { nullptr };
     mutable RefPtr<NativeImage> m_picture;
-    mutable uint64_t m_pictureSerial { 0 };
     mutable IntSize m_pictureSize;
+    // The size last painted at, for the converter thread.
+    mutable IntSize m_wanted;
+    std::mutex m_requestLock;
+    std::condition_variable m_requestWake;
+    bool m_requested { false };
+    bool m_quit { false };
+    std::thread m_converter;
     mutable unsigned m_progressSeen { 0 };
 
     // With BROWSER_MEDIA_STATS=1, a line to the console every five seconds (docs/BROWSER.md).
@@ -130,6 +151,7 @@ private:
         unsigned conversions { 0 };
         unsigned accelerated { 0 };
         Seconds converting;
+        Seconds drawing;
     };
     mutable Statistics m_statistics;
 };

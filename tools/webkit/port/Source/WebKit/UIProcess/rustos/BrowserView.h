@@ -64,6 +64,9 @@ public:
     virtual void setFocused(bool) = 0;
     // Draws the given part of the page; the context's origin is the page's top left corner.
     virtual void paint(cairo_t*, int x, int y, int width, int height) = 0;
+    // What shows where the page has not been drawn yet (after a resize): white, or black in full
+    // screen, where a white flash would be the first thing seen.
+    virtual void setBackdropBlack(bool) = 0;
 
     virtual void load(const std::string& url) = 0;
     virtual void goBack() = 0;

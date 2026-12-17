@@ -14,6 +14,7 @@
 #include "NativeImage.h"
 #include "VideoPlaybackQualityMetrics.h"
 #include <cairo.h>
+#include <wtf/MainThread.h>
 #include <wtf/TZoneMallocInlines.h>
 #include <wtf/text/StringToIntegerConversion.h>
 
@@ -107,6 +108,14 @@ MediaPlayerPrivateRustOS::MediaPlayerPrivateRustOS(MediaPlayer& player)
 
 MediaPlayerPrivateRustOS::~MediaPlayerPrivateRustOS()
 {
+    if (m_converter.joinable()) {
+        {
+            std::lock_guard lock(m_requestLock);
+            m_quit = true;
+        }
+        m_requestWake.notify_all();
+        m_converter.join();
+    }
     if (mediaLog() && m_statistics.since)
         fprintf(stderr, "media: player gone at %.3f\n", m_clock.now());
     sws_freeContext(m_scaler);
@@ -181,10 +190,11 @@ void MediaPlayerPrivateRustOS::reportStatistics()
     unsigned dropped = m_video.droppedFrames();
     if (m_statistics.since) {
         auto size = naturalSize();
-        fprintf(stderr, "media: %dx%d shown at %dx%d, %.1f s, per second %.1f decoded %.1f dropped %.1f painted, %.1f ms a conversion (%u of %u on the GPU), %.2f s queued; %s\n",
+        fprintf(stderr, "media: %dx%d shown at %dx%d, %.1f s, per second %.1f decoded %.1f dropped %.1f painted, %.1f ms a conversion (%u of %u on the GPU), %.1f ms a draw, %.2f s queued; %s\n",
             static_cast<int>(size.width()), static_cast<int>(size.height()), m_pictureSize.width(), m_pictureSize.height(), m_clock.now(),
             (decoded - m_statistics.decoded) / period.value(), (dropped - m_statistics.dropped) / period.value(), m_statistics.paints / period.value(),
-            m_statistics.conversions ? m_statistics.converting.milliseconds() / m_statistics.conversions : 0.0, m_statistics.accelerated, m_statistics.conversions, m_video.queuedSeconds(), m_video.describe(m_clock.now()).c_str());
+            m_statistics.conversions ? m_statistics.converting.milliseconds() / m_statistics.conversions : 0.0, m_statistics.accelerated, m_statistics.conversions,
+            m_statistics.paints ? m_statistics.drawing.milliseconds() / m_statistics.paints : 0.0, m_video.queuedSeconds(), m_video.describe(m_clock.now()).c_str());
     }
     m_statistics = { now, decoded, dropped };
 }
@@ -217,7 +227,8 @@ void MediaPlayerPrivateRustOS::tick()
                 player->firstVideoFrameAvailable();
                 player->sizeChanged();
             }
-            player->repaint();
+            if (!requestConversion())
+                player->repaint();
         }
     }
     mediaSource->feed();
@@ -372,15 +383,63 @@ void MediaPlayerPrivateRustOS::setMuted(bool muted) { m_audio.setMuted(muted); }
 
 RefPtr<NativeImage> MediaPlayerPrivateRustOS::picture(int width, int height) const
 {
+    IntSize size { std::clamp(width, 1, maximumWidth), std::clamp(height, 1, maximumHeight) };
+    {
+        std::lock_guard lock(m_pictureLock);
+        m_wanted = size;
+        // Taken as it is even if a newer frame is being converted: it is on its way.
+        if (m_picture && m_pictureSize == size)
+            return m_picture;
+    }
+    return convert(size, true);
+}
+
+bool MediaPlayerPrivateRustOS::requestConversion()
+{
+    {
+        std::lock_guard lock(m_pictureLock);
+        if (!m_picture || m_wanted.isEmpty())
+            return false;
+    }
+    if (!m_converter.joinable())
+        m_converter = std::thread([this] { converterRun(); });
+    {
+        std::lock_guard lock(m_requestLock);
+        m_requested = true;
+    }
+    m_requestWake.notify_one();
+    return true;
+}
+
+void MediaPlayerPrivateRustOS::converterRun()
+{
+    std::unique_lock lock(m_requestLock);
+    for (;;) {
+        m_requestWake.wait(lock, [this] { return m_quit || m_requested; });
+        if (m_quit)
+            return;
+        m_requested = false;
+        lock.unlock();
+        IntSize size;
+        {
+            std::lock_guard pictureLock(m_pictureLock);
+            size = m_wanted;
+        }
+        convert(size, true);
+        callOnMainThread([player = m_player] {
+            if (RefPtr strong = player.get())
+                strong->repaint();
+        });
+        lock.lock();
+    }
+}
+
+RefPtr<NativeImage> MediaPlayerPrivateRustOS::convert(const IntSize& size, bool keep) const
+{
+    std::lock_guard convertLock(m_convertLock);
     AVFrame* frame = m_video.currentFrame();
     if (!frame)
         return nullptr;
-    uint64_t serial = m_video.serial();
-    IntSize size { std::clamp(width, 1, maximumWidth), std::clamp(height, 1, maximumHeight) };
-    if (m_picture && serial == m_pictureSerial && size == m_pictureSize) {
-        av_frame_free(&frame);
-        return m_picture;
-    }
 
     auto converting = MonotonicTime::now();
     // High definition video that does not say otherwise uses the BT.709 colours.
@@ -388,9 +447,7 @@ RefPtr<NativeImage> MediaPlayerPrivateRustOS::picture(int width, int height) con
     // The graphics processor does it where it can; the processor and FFmpeg elsewhere.
     auto surface = adoptRef(m_gpuVideo.convert(frame, size.width(), size.height(), bt709));
     bool converted = !!surface;
-    if (converted)
-        ++m_statistics.accelerated;
-    else {
+    if (!converted) {
         surface = adoptRef(cairo_image_surface_create(CAIRO_FORMAT_RGB24, size.width(), size.height()));
         if (cairo_surface_status(surface.get()) != CAIRO_STATUS_SUCCESS) {
             av_frame_free(&frame);
@@ -398,23 +455,28 @@ RefPtr<NativeImage> MediaPlayerPrivateRustOS::picture(int width, int height) con
         }
         m_scaler = sws_getCachedContext(m_scaler, frame->width, frame->height, static_cast<AVPixelFormat>(frame->format),
             size.width(), size.height(), AV_PIX_FMT_BGRA, SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
-    }
-    if (!converted && m_scaler) {
-        sws_setColorspaceDetails(m_scaler, sws_getCoefficients(bt709 ? SWS_CS_ITU709 : SWS_CS_ITU601),
-            frame->color_range == AVCOL_RANGE_JPEG, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
-        uint8_t* to[4] = { cairo_image_surface_get_data(surface.get()) };
-        int strides[4] = { cairo_image_surface_get_stride(surface.get()) };
-        sws_scale(m_scaler, frame->data, frame->linesize, 0, frame->height, to, strides);
-        cairo_surface_mark_dirty(surface.get());
+        if (m_scaler) {
+            sws_setColorspaceDetails(m_scaler, sws_getCoefficients(bt709 ? SWS_CS_ITU709 : SWS_CS_ITU601),
+                frame->color_range == AVCOL_RANGE_JPEG, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
+            uint8_t* to[4] = { cairo_image_surface_get_data(surface.get()) };
+            int strides[4] = { cairo_image_surface_get_stride(surface.get()) };
+            sws_scale(m_scaler, frame->data, frame->linesize, 0, frame->height, to, strides);
+            cairo_surface_mark_dirty(surface.get());
+        }
     }
     av_frame_free(&frame);
-    ++m_statistics.conversions;
-    m_statistics.converting += MonotonicTime::now() - converting;
 
-    m_picture = NativeImage::create(WTF::move(surface));
-    m_pictureSerial = serial;
-    m_pictureSize = size;
-    return m_picture;
+    auto picture = NativeImage::create(WTF::move(surface));
+    std::lock_guard lock(m_pictureLock);
+    ++m_statistics.conversions;
+    if (converted)
+        ++m_statistics.accelerated;
+    m_statistics.converting += MonotonicTime::now() - converting;
+    if (keep) {
+        m_picture = picture;
+        m_pictureSize = size;
+    }
+    return picture;
 }
 
 void MediaPlayerPrivateRustOS::paint(GraphicsContext& context, const FloatRect& rect)
@@ -428,14 +490,17 @@ void MediaPlayerPrivateRustOS::paint(GraphicsContext& context, const FloatRect& 
         context.fillRect(rect, Color::black);
         return;
     }
+    auto drawing = MonotonicTime::now();
     context.drawNativeImage(*image, rect, FloatRect { { }, m_pictureSize });
+    m_statistics.drawing += MonotonicTime::now() - drawing;
     ++m_statistics.paints;
 }
 
 RefPtr<NativeImage> MediaPlayerPrivateRustOS::nativeImageForCurrentTime()
 {
     auto size = naturalSize();
-    return picture(size.width(), size.height());
+    // For a canvas or an image: not the size on the screen, so not what painting reuses.
+    return convert({ std::clamp(static_cast<int>(size.width()), 1, maximumWidth), std::clamp(static_cast<int>(size.height()), 1, maximumHeight) }, false);
 }
 
 bool MediaPlayerPrivateRustOS::hasAvailableVideoFrame() const

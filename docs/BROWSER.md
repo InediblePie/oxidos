@@ -16,12 +16,19 @@ On Intel graphics the decoded frames are converted and stretched by the GPU (ADR
 Sound is audible on the laptop's speaker (confirmed by the user, 2026-12-17). Signed in to a Google
 account, YouTube plays on the laptop again (see "Known issues").
 
+**Full-screen video is fast** (2026-12-17, laptop, YouTube signed in). It was 5 frames a second; the
+cause was YouTube's "ambient mode" glow (a blurred canvas twice the screen size under the video,
+`#cinematics`), which the processor blurred again for every frame: 160 ms of the 190 ms it took to
+paint one. It is hidden by the site style sheet (`BrowserView.cpp`) now. Full screen at 480p holds
+30 of 30 frames, 1080p60 shows about 53 of 60 (windowed, scaled to 640x360, 60 of 60). Along the way
+the frame pipeline got shorter (see "Where a frame's time goes" under "Porting notes").
+
 **A page can have the whole screen** (2026-12-14): element full screen is on
 (`ENABLE_FULLSCREEN_API`), the window asks the desktop for the screen without frame or panel, and
 Escape leaves. `navigator.platform` now says `Linux x86_64` (it was empty) and
 `outerWidth`/`outerHeight` the window's size (they were 0). On the laptop it works (confirmed by
-the user), but video in full screen drops frames and plays slowly (see "Known issues"). The
-current kernel is marked good (`kupdate --good`, user, 2026-12-17).
+the user); the video in it was slow until the fix above. The current kernel is marked good
+(`kupdate --good`, user, 2026-12-17).
 
 **There is a working browser** (2026-12-13, in QEMU and on the Latitude 7490). `browser` opens a window on the
 desktop with an address bar, back, forward and reload, and takes mouse, wheel and keyboard. Over
@@ -49,17 +56,28 @@ sandbox between them.
 To be fixed or explained; missing features are listed further down.
 
 **Pages**
-- [ ] **Full-screen video is slow** (user, 2026-12-17, on the laptop, YouTube): the frame rate
-      drops a lot during playback in full screen. Not yet investigated. Suspects: the full-screen
-      frame is 1920x1080 (every page repaint is a full-screen CPU paint and upload, where the
-      window case is smaller), the video's GPU path may not apply to the full-screen layer, or the
-      page's own scaling. Start with `BROWSER_MEDIA_STATS=1` (dropped vs shown frames, GPU vs CPU
-      path) and `/sys/cpustat`/`/sys/gpustat` while a video plays full screen.
+- [x] **Full-screen video was slow** (user, 2026-12-17, laptop, YouTube): 5 frames a second. A
+      sampling profile of the page process (`BROWSER_PROFILE=web`) put 55 % of its time in
+      `FEGaussianBlurSoftwareApplier::boxBlur` under `RenderLayer::applyFilters`;
+      `BROWSER_DEBUG_FILTERS=1` named the element: a 3840x2160 `<div>` inside `#cinematics`
+      (ambient mode, on by default in the account's settings). The CSS filter is computed on the
+      processor each time anything under it changes, so every video frame. Fixed by hiding
+      `#cinematics` for YouTube (`addSiteStyles`); a page of paint cost 163 ms before, 10 ms after.
+      Other sites with large animated filters or `backdrop-filter` will cost the same: see "What the
+      browser still lacks".
 - [ ] **The browser flickers every little while** (user, 2026-12-17, seen on YouTube only; other
-      sites not tried). Not yet investigated. Unknown whether it is the page, the window being
-      repainted or flipped (partial frames, a missing flip, the cursor) or the GPU path. Try other
-      sites first, then watch `/sys/gpu` counters and screenshots (`guictl screenshot`) around a
-      flicker.
+      sites not tried). **Not reproduced.** Tried on the laptop, signed in with ambient mode on, old
+      and new browser, windowed and full screen: 300 screenshots each (`guictl screenshot X.ppm`,
+      8 a second) compared region by region (title bar, panel, desktop, address bar, the page
+      beside the video, the video's brightness against its neighbours) showed nothing but scene
+      changes; 250 s of playback logged no draw more than 56 ms after the one before, no black
+      video frame after the first, no discarded backing store, no unpainted area. What was seen:
+      entering full screen shows the white page background for about 80 ms (fixed: black in full
+      screen, `View::setBackdropBlack`) and the window needs 300-400 ms to settle when it enters
+      or leaves full screen. The ambient-mode blur (above) may have been the flicker if it was
+      uneven paint times; if it comes back, say what it looks like (whole window or the video,
+      white or black, with the pointer over the player or not) and try `BROWSER_MEDIA_STATS=1`
+      (`window:` lines now give the longest wait for a draw) and `guictl screenshot` bursts.
 - [x] YouTube stopped after about a minute of video with "Something went wrong" (2026-12-14, on
       the laptop, signed out). The server answered `STREAM_PROTECTION_STATUS` 3 and sent no more
       media: it rejected the player's proof-of-origin token. A stock Firefox ESR on the same
@@ -78,6 +96,10 @@ To be fixed or explained; missing features are listed further down.
       descriptor", then every further site showed "WebKit encountered an internal error"
       (`internallyFailedLoadTimerFired`). It may have followed from that bug; the cause was never
       shown. If it returns, find which connection was closed while still in use.
+- [ ] The window is unresponsive for about 1.5 s when the browser starts: the first three paints
+      each wait up to 500 ms for the page process, which is still starting
+      (`DrawingAreaProxyCoordinatedGraphics::forceUpdateIfNeeded` blocks the main thread). An
+      asynchronous `ForceUpdate` and a backing store that is never discarded would end it.
 - [ ] Emoji show as boxes, for example on Wikipedia's donation banner.
 
 **Security**
@@ -104,6 +126,17 @@ To be fixed or explained; missing features are listed further down.
   Addresses get `https://`, numbered ones and `localhost` get `http://`.
 - Ctrl-L address bar, Ctrl-R reload, Ctrl-W or Ctrl-Q close, Alt-Left/Right back and forward.
 - Without a window: `browser --screenshot ADDRESS FILE.png [WIDTH HEIGHT]`.
+- Looking at what it does (environment variables, on the processor that runs it):
+  `BROWSER_MEDIA_STATS=1` every 5 s on stderr: `media:` (frames decoded, dropped, painted, conversion
+  and draw times, GPU or CPU), `window:` (draws per second, time until on the screen, longest wait
+  for a draw), `page:` (updates per second and the page process's time per update: updating the
+  rendering, making the bitmap, painting; pixels), `ui:` (time to take in an update);
+  `BROWSER_CONSOLE=1` page console messages; `BROWSER_DEBUG_FILTERS=1` the elements that have a CSS
+  filter (size, place, ancestors); `BROWSER_NO_GPU=1` video on the processor;
+  `BROWSER_PROFILE=ROLE` (`browser`, `web` or `network`) a sampling profile of that process's main
+  thread every 10 s, named with `tools/webkit/profile-report.sh`. Over SSH, start the browser from
+  a root shell script after `startgui &` and `guictl` for the keys (`guictl type f` is YouTube's
+  full-screen key).
 - Cookies and site storage are in `~/.local/share/browser`, the cache in `~/.cache/browser`; started
   as root, `~` is `/var/browser`, and a screenshot file is still written where root asked.
 
@@ -117,7 +150,9 @@ To be fixed or explained; missing features are listed further down.
 - `<video src>` without Media Source, AV1, DRM, picture-in-picture, microphone and camera.
 - WebGL, printing.
 - Painting the page and decoding video are on the processor (no AVX yet), so large animated
-  pages will be slow on the laptop. Only the conversion and stretching of video use the GPU.
+  pages will be slow on the laptop. A CSS `filter: blur()` or `backdrop-filter` over a big area that
+  changes every frame costs 100 ms or more (YouTube's ambient mode did; its glow is hidden by a
+  style sheet for that site only). Only the conversion and stretching of video use the GPU.
 
 ## Build and test
 
@@ -298,6 +333,34 @@ Kernel (ABI v12, ADR 0027): `socketpair`, `sendmsg`/`recvmsg` with handle passin
   address, then the faulting address and the code addresses found on the stack. Name them with
   `tools/webkit/run.sh tools/webkit/symbolize.sh target/webkit/webkit-build/bin/browser MAIN ADDR...`
   (stale addresses are mixed in; disassemble to see which are real calls).
+
+### Where a frame's time goes (laptop, full screen, 1920x1080)
+Page process (`DrawingAreaCoordinatedGraphics::display`) -> `Update` with a fresh shared bitmap of
+the changed area (8 MB at full screen) -> UI process (`BackingStore::incorporateUpdate` copies it) ->
+`Window::render` copies the backing store into a surface shared with the desktop -> `Commit` ->
+the desktop composes and flips on the next vertical blank -> `Presented`. The costs at 1080p60:
+painting in the page process about 11.5 ms (video conversion no longer in it, see below; first
+touch of the new bitmap about 4 ms: `memfd` pages cost 2 us each to fault in, anonymous ones 1.2 us;
+unmapping 1.4 ms), taking the update in 8 ms, drawing the window 3 ms, the desktop one blank (16.7
+ms) after the commit. What shortened it, in order of effect:
+- Removing a site's blur (above): 163 ms -> 10 ms a page paint.
+- The UI process acknowledges an update (`DisplayDidRefresh`) when it starts on it, not when it is
+  done (`DrawingAreaProxyCoordinatedGraphics::update`): the page paints the next one meanwhile.
+  Each update has a bitmap of its own and the page sends at most one before the next answer, so at
+  most one is waiting. 41 -> 53 updates a second at 1080p60.
+- `Window::draw` renders the next frame into the spare surface while the desktop still presents the
+  last one, and commits when `Presented` arrives (only the committed surface is read by the
+  desktop, so the spare is free). The protocol is unchanged. 46 -> 49 draws a second.
+- The conversion of the decoded picture (GPU, 3.3 ms at 1080p, a synchronous request) runs on a
+  thread of its own (`MediaPlayerPrivateRustOS::converterRun`): the tick asks for it, paint uses the
+  newest picture of the size last painted (a frame late at most) and the thread asks for the
+  repaint. Painting 15.5 -> 11.5 ms.
+What is left to gain at 1080p60 (53 of 60 shown): about 8 ms of page faults and unmapping per frame
+in the two processes (a kernel fault-around for `memfd` and anonymous memory, or reusing the
+bitmaps), the main thread's 8 ms timer (sleeps over 5 ms end on a 10 ms kernel tick, so the frame
+clock is coarse), and the desktop's one blank of latency. Sampling profiles (`BROWSER_PROFILE`) are
+biased to system calls, so time the suspects with `MonotonicTime` and `BROWSER_MEDIA_STATS`
+instead.
 
 ## Build layout
 Everything is built on the host side in the container and lands in `target/webkit/`

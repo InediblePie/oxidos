@@ -264,6 +264,7 @@ private:
         m_height = height;
         m_front = 1;
         m_waiting = false;
+        m_drawn = false;
         m_view->resize(width, height > toolbar() ? height - toolbar() : 1);
         scheduleDraw();
     }
@@ -281,13 +282,23 @@ private:
         });
     }
 
+    // Draws what has changed into the buffer that is not on show, and commits it as soon as the
+    // desktop has presented the last one. The drawing can be done while the desktop is still
+    // busy with the last commit: that buffer is the only one it reads.
     void draw()
     {
-        if (!m_dirty || m_waiting || !m_surfaces[0].cairo)
+        if (!m_surfaces[0].cairo)
             return;
-        auto started = std::chrono::steady_clock::now();
-        int buffer = 1 - m_front;
-        auto* context = cairo_create(m_surfaces[buffer].cairo);
+        if (m_dirty)
+            render();
+        if (m_drawn && !m_waiting)
+            commit();
+    }
+
+    void render()
+    {
+        m_rendering = std::chrono::steady_clock::now();
+        auto* context = cairo_create(m_surfaces[1 - m_front].cairo);
         cairo_save(context);
         cairo_translate(context, 0, toolbar());
         cairo_rectangle(context, 0, 0, m_width, m_height - toolbar());
@@ -297,14 +308,20 @@ private:
         if (!m_fullScreen)
             drawToolbar(context);
         cairo_destroy(context);
-        cairo_surface_flush(m_surfaces[buffer].cairo);
+        cairo_surface_flush(m_surfaces[1 - m_front].cairo);
+        m_dirty = false;
+        m_drawn = true;
+    }
 
-        Gui::Message commit(Gui::ToServer::Commit);
-        m_gui.send(commit.u32(m_serial).u32(buffer));
+    void commit()
+    {
+        int buffer = 1 - m_front;
+        Gui::Message message(Gui::ToServer::Commit);
+        m_gui.send(message.u32(m_serial).u32(buffer));
         m_front = buffer;
         m_waiting = true;
-        m_dirty = false;
-        report(started);
+        m_drawn = false;
+        report(m_rendering);
     }
 
     // With BROWSER_MEDIA_STATS=1, a line to the console every five seconds (docs/BROWSER.md).
@@ -316,14 +333,18 @@ private:
             return;
         ++m_statistics.draws;
         m_statistics.drawing += m_committed - started;
+        if (m_statistics.last.time_since_epoch().count())
+            m_statistics.longest = std::max(m_statistics.longest, started - m_statistics.last);
+        m_statistics.last = m_committed;
         std::chrono::duration<double> period = m_committed - m_statistics.since;
         if (period.count() < 5)
             return;
         auto each = [this](std::chrono::steady_clock::duration total) {
             return std::chrono::duration<double, std::milli>(total).count() / m_statistics.draws;
         };
-        fprintf(stderr, "window: %.1f drawn per second, %.1f ms drawing, %.1f ms until on the screen\n",
-            m_statistics.draws / period.count(), each(m_statistics.drawing), each(m_statistics.waiting));
+        fprintf(stderr, "window: %.1f drawn per second, %.1f ms drawing, %.1f ms until on the screen, longest wait for a draw %.0f ms\n",
+            m_statistics.draws / period.count(), each(m_statistics.drawing), each(m_statistics.waiting),
+            std::chrono::duration<double, std::milli>(m_statistics.longest).count());
         m_statistics = { m_committed };
     }
 
@@ -650,6 +671,7 @@ private:
     void fullScreenChanged(bool fullScreen) final
     {
         m_fullScreen = fullScreen;
+        m_view->setBackdropBlack(fullScreen);
         m_editing = false;
         Gui::Message message(Gui::ToServer::Fullscreen);
         m_gui.send(message.flag(fullScreen));
@@ -683,6 +705,8 @@ private:
         unsigned draws { 0 };
         std::chrono::steady_clock::duration drawing { };
         std::chrono::steady_clock::duration waiting { };
+        std::chrono::steady_clock::duration longest { };
+        std::chrono::steady_clock::time_point last { };
     };
     Statistics m_statistics;
     std::chrono::steady_clock::time_point m_committed;
@@ -693,6 +717,9 @@ private:
     int m_front { 1 };
     bool m_waiting { false };
     bool m_dirty { false };
+    // Something is drawn in the buffer that is not on show, and not committed yet.
+    bool m_drawn { false };
+    std::chrono::steady_clock::time_point m_rendering;
     bool m_scheduled { false };
 
     int m_pointerX { 0 };

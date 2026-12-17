@@ -291,6 +291,33 @@ diff -ruN a/Source/WebCore/rendering/PlatformRenderTheme.h b/Source/WebCore/rend
 +#elif PLATFORM(PLAYSTATION) || PLATFORM(RUSTOS)
  #include <WebCore/RenderThemePlayStation.h>
  #endif
+diff -ruN a/Source/WebCore/rendering/RenderLayer.cpp b/Source/WebCore/rendering/RenderLayer.cpp
+--- a/Source/WebCore/rendering/RenderLayer.cpp
++++ b/Source/WebCore/rendering/RenderLayer.cpp
+@@ -3704,6 +3704,23 @@
+     bool needsClipping = m_filters->hasSourceImage();
+ 
+     m_suppressAncestorClippingInsideFilter = false;
++#if PLATFORM(RUSTOS)
++    // With BROWSER_DEBUG_FILTERS=1: which elements get a CSS filter, now and then. Filters are
++    // computed by the processor, and a blur over the whole screen costs 150 ms a frame.
++    static const bool debugFilters = getenv("BROWSER_DEBUG_FILTERS");
++    if (debugFilters) {
++        static unsigned calls = 0;
++        if (!(calls++ % 40)) {
++            auto box = renderer().absoluteBoundingBoxRect();
++            RefPtr element = renderer().element();
++            fprintf(stderr, "filter: %dx%d at %d,%d on", box.width(), box.height(), box.x(), box.y());
++            for (; element; element = element->parentOrShadowHostElement())
++                fprintf(stderr, " <%s#%s.%s>", element->localName().string().utf8().data(), element->getIdAttribute().string().utf8().data(),
++                    element->attributeWithoutSynchronization(HTMLNames::classAttr).string().utf8().data());
++            fprintf(stderr, "\n");
++        }
++    }
++#endif
+ 
+     if (needsClipping) {
+         RegionContextStateSaver regionContextStateSaver(paintingInfo.regionContext);
 diff -ruN a/Source/WebCore/rendering/RenderTheme.h b/Source/WebCore/rendering/RenderTheme.h
 --- a/Source/WebCore/rendering/RenderTheme.h
 +++ b/Source/WebCore/rendering/RenderTheme.h
@@ -586,6 +613,57 @@ diff -ruN a/Source/WebKit/Shared/UpdateInfo.serialization.in b/Source/WebKit/Sha
  
  [RValue] struct WebKit::UpdateInfo {
      WebCore::IntSize viewSize;
+diff -ruN a/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp b/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp
+--- a/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp
++++ b/Source/WebKit/UIProcess/CoordinatedGraphics/DrawingAreaProxyCoordinatedGraphics.cpp
+@@ -139,7 +139,27 @@
+     } else
+         damageRegion = IntRect(IntPoint(), page->viewSize());
+ 
++#if PLATFORM(RUSTOS)
++    // With BROWSER_MEDIA_STATS=1: how long taking in the page's updates takes (docs/BROWSER.md).
++    static const bool statistics = getenv("BROWSER_MEDIA_STATS");
++    static double total = 0;
++    static unsigned count = 0;
++    static MonotonicTime since = MonotonicTime::now();
++    auto started = MonotonicTime::now();
++#endif
+     m_backingStore->incorporateUpdate(WTF::move(updateInfo));
++#if PLATFORM(RUSTOS)
++    if (statistics) {
++        total += (MonotonicTime::now() - started).milliseconds();
++        ++count;
++        if ((MonotonicTime::now() - since).seconds() > 5) {
++            fprintf(stderr, "ui: %.1f updates per second, %.1f ms to incorporate each\n", count / (MonotonicTime::now() - since).seconds(), total / count);
++            total = 0;
++            count = 0;
++            since = MonotonicTime::now();
++        }
++    }
++#endif
+     page->setViewNeedsDisplay(damageRegion);
+ }
+ #endif
+@@ -216,10 +236,19 @@
+ 
+     // FIXME: Handle the case where the view is hidden.
+ 
++#if PLATFORM(RUSTOS)
++    // Taking in a full-screen update costs about as much as painting it. The page can start on
++    // the next one as soon as this is under way: each update has a bitmap of its own, and at most
++    // one more can be waiting, since the page does not send another before the next answer.
++    if (!m_isWaitingForDidUpdateGeometry)
++        send(Messages::DrawingArea::DisplayDidRefresh(MonotonicTime::now()));
++    incorporateUpdate(WTF::move(updateInfo));
++#else
+     incorporateUpdate(WTF::move(updateInfo));
+ 
+     if (!m_isWaitingForDidUpdateGeometry)
+         send(Messages::DrawingArea::DisplayDidRefresh(MonotonicTime::now()));
++#endif
+ }
+ 
+ void DrawingAreaProxyCoordinatedGraphics::exitAcceleratedCompositingMode(uint64_t, UpdateInfo&& updateInfo)
 diff -ruN a/Source/WebKit/UIProcess/DrawingAreaProxy.h b/Source/WebKit/UIProcess/DrawingAreaProxy.h
 --- a/Source/WebKit/UIProcess/DrawingAreaProxy.h
 +++ b/Source/WebKit/UIProcess/DrawingAreaProxy.h
@@ -741,6 +819,69 @@ diff -ruN a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoor
  bool DrawingAreaCoordinatedGraphics::enterAcceleratedCompositingModeIfNeeded()
  {
      ASSERT(!m_layerTreeHost);
+@@ -610,15 +610,33 @@
+     return wastedSpace <= wastedSpaceThreshold;
+ }
+ 
++#if PLATFORM(RUSTOS)
++// With BROWSER_MEDIA_STATS=1: where the time of painting each update goes (docs/BROWSER.md).
++struct DisplayProfile {
++    double rendering { 0 }, bitmap { 0 }, paint { 0 }, area { 0 };
++    unsigned count { 0 };
++    MonotonicTime since { MonotonicTime::now() };
++};
++static DisplayProfile s_profile;
++static double msSince(MonotonicTime t) { return (MonotonicTime::now() - t).milliseconds(); }
++#endif
++
+ void DrawingAreaCoordinatedGraphics::display(UpdateInfo& updateInfo)
+ {
+     ASSERT(!m_isPaintingSuspended || m_inUpdateGeometry);
+     ASSERT(!m_layerTreeHost);
+ 
++#if PLATFORM(RUSTOS)
++    auto t0 = MonotonicTime::now();
++#endif
+     Ref webPage = m_webPage.get();
+     webPage->updateRendering();
+     webPage->finalizeRenderingUpdate({ });
+     webPage->flushPendingEditorStateUpdate();
++#if PLATFORM(RUSTOS)
++    s_profile.rendering += msSince(t0);
++    auto t1 = MonotonicTime::now();
++#endif
+ 
+     // The layout may have put the page into accelerated compositing mode. If the LayerTreeHost is
+     // in charge of displaying, we have nothing more to do.
+@@ -666,12 +684,28 @@
+     }
+ 
+     updateInfo.updateRectBounds = bounds;
++#if PLATFORM(RUSTOS)
++    s_profile.bitmap += msSince(t1);
++    auto t2 = MonotonicTime::now();
++    s_profile.area += bounds.width() * bounds.height();
++#endif
+ 
+     for (const auto& rect : rects) {
+         if (graphicsContext)
+             webPage->drawRect(*graphicsContext, rect);
+         updateInfo.updateRects.append(rect);
+     }
++#if PLATFORM(RUSTOS)
++    s_profile.paint += msSince(t2);
++    ++s_profile.count;
++    static const bool statistics = getenv("BROWSER_MEDIA_STATS");
++    if (statistics && msSince(s_profile.since) > 5000) {
++        fprintf(stderr, "page: %.1f updates per second, per update %.1f ms rendering, %.1f ms bitmap, %.1f ms painting %.2f Mpixels\n",
++            s_profile.count * 1000 / msSince(s_profile.since), s_profile.rendering / s_profile.count, s_profile.bitmap / s_profile.count,
++            s_profile.paint / s_profile.count, s_profile.area / s_profile.count / 1e6);
++        s_profile = { };
++    }
++#endif
+ 
+     webPage->didUpdateRendering();
+ 
 diff -ruN a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.h
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/DrawingAreaCoordinatedGraphics.h
