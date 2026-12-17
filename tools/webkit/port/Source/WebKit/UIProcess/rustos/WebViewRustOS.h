@@ -9,10 +9,12 @@
 #include "PageLoadState.h"
 #include <WebCore/ActivityState.h>
 #include <WebCore/IntSize.h>
+#include <wtf/CompletionHandler.h>
 #include <wtf/RefCounted.h>
 
 namespace WebCore {
 class Cursor;
+class IntRect;
 class Region;
 }
 
@@ -41,9 +43,18 @@ public:
     void setViewNeedsDisplay(const WebCore::Region&);
     void setCursor(const WebCore::Cursor&);
 
+    // Element full screen: what `PageClientImpl` is asked for.
+    bool isFullScreen() const { return m_fullScreen; }
+    void enterFullScreen(CompletionHandler<void(bool)>&&);
+    void exitFullScreen(CompletionHandler<void()>&&);
+    void beganEnterFullScreen(const WebCore::IntRect&, const WebCore::IntRect&, CompletionHandler<void(bool)>&& completionHandler) { completionHandler(true); }
+    void beganExitFullScreen(const WebCore::IntRect&, const WebCore::IntRect&, CompletionHandler<void()>&& completionHandler) { completionHandler(); }
+    void closeFullScreenManager() { setFullScreen(false); }
+
 private:
     WebViewRustOS(Browser::Client&, WebCore::IntSize);
     void initialize();
+    void setFullScreen(bool);
 
     // PageLoadState::Observer
     void willChangeIsLoading() final { }
@@ -73,6 +84,7 @@ private:
     RefPtr<WebPageProxy> m_page;
     OptionSet<WebCore::ActivityState> m_viewState;
     WebCore::IntSize m_viewSize;
+    bool m_fullScreen { false };
 };
 
 } // namespace WebKit

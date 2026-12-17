@@ -863,6 +863,24 @@ int main(int argc, char **argv, char **envp) {
     char *big = malloc(300000); CHECK(big); memset(big, 1, 300000);
     big = realloc(big, 600000); CHECK(big && big[299999] == 1); free(big);
     int *z = calloc(1000, sizeof(int)); CHECK(z && z[999] == 0); free(z);
+    /* Large blocks are kept after free and handed out again: whole, and zeroed by calloc. */
+    for (int round = 0; round < 40; round++) {
+        size_t n = 100000 + (size_t)(round % 7) * 150000;
+        unsigned char *p = calloc(n, 1), *q = malloc(n);
+        CHECK(p && q && p != q && p[0] == 0 && p[n / 2] == 0 && p[n - 1] == 0);
+        memset(p, 0xa5, n); memset(q, 0x5a, n);
+        CHECK(p[n - 1] == 0xa5 && q[0] == 0x5a);
+        free(p); free(q);
+    }
+    /* More blocks than are kept, then more bytes, so that the oldest are given back. Only the
+     * ends are touched: pages are mapped as they are used. */
+    for (int size = 100000; size <= 7 << 20; size = size == 100000 ? 7 << 20 : 8 << 20) {
+        unsigned char *many[48];
+        int count = size == 100000 ? 48 : 12;
+        for (int i = 0; i < count; i++) { many[i] = malloc(size); CHECK(many[i]); many[i][0] = i; many[i][size - 1] = i + 1; }
+        for (int i = 0; i < count; i++) { CHECK(many[i][0] == i && many[i][size - 1] == i + 1); free(many[i]); }
+    }
+    void *again = malloc(3 << 20); CHECK(again); memset(again, 1, 3 << 20); free(again);
     char *g = malloc(10); strcpy(g, "grow me"); g = realloc(g, 100); CHECK(strcmp(g, "grow me") == 0); free(g);
 
     signal_tests();

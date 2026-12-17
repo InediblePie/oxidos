@@ -11,8 +11,9 @@
 
 use core::arch::x86_64::{__cpuid, __cpuid_count};
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use x86_64::registers::control::{Cr0, Cr0Flags, Cr4, Cr4Flags};
+use x86_64::registers::model_specific::Msr;
 
 /// 512-byte `fxsave` image; must be 16-byte aligned.
 #[repr(C, align(16))]
@@ -126,6 +127,53 @@ pub fn init_cpu() {
     unsafe {
         let mxcsr = 0x1F80u32;
         core::arch::asm!("fninit", "ldmxcsr [{}]", in(reg) &mxcsr, options(nostack));
+    }
+    init_frequency();
+}
+
+const IA32_PM_ENABLE: u32 = 0x770;
+const IA32_HWP_CAPABILITIES: u32 = 0x771;
+const IA32_HWP_REQUEST: u32 = 0x774;
+/// Energy/performance preference: 0 is all performance, 255 all saving. This is "balanced", the
+/// value the processor starts with.
+const HWP_BALANCED: u64 = 0x80;
+/// The request made of this machine's processors, 0 if their clock is left as the firmware set it.
+static HWP_REQUEST: AtomicU64 = AtomicU64::new(0);
+
+/// Let an Intel processor manage its own clock (hardware P-states, "Speed Shift"). Firmware may
+/// leave a core at its base clock for good: on these processors turbo, and the low clocks of an
+/// idle core, are for the operating system to turn on. `nohwp` leaves it alone.
+fn init_frequency() {
+    let l0 = __cpuid(0);
+    let (vendor, l1, l6) = (l0.ebx, __cpuid(1), if l0.eax >= 6 { __cpuid(6).eax } else { 0 });
+    // "Genu": the registers are Intel's. A hypervisor may advertise what it does not emulate.
+    let intel = vendor == u32::from_le_bytes(*b"Genu");
+    if !intel || l1.ecx >> 31 & 1 != 0 || l6 >> 7 & 1 == 0 || crate::boot::has_flag("nohwp") {
+        return;
+    }
+    let mut enable = Msr::new(IA32_PM_ENABLE);
+    // SAFETY: CPUID says HWP is there, so are these registers. Enabling it cannot be undone
+    // until reset; the request stays within the range the processor states.
+    unsafe {
+        enable.write(1);
+        let capabilities = Msr::new(IA32_HWP_CAPABILITIES).read();
+        let (highest, lowest) = (capabilities & 0xFF, capabilities >> 24 & 0xFF);
+        // Minimum, maximum, and no particular desired level: the processor chooses.
+        let mut request = lowest | highest << 8;
+        // The preference field is only there if CPUID says so.
+        if l6 >> 10 & 1 != 0 {
+            request |= HWP_BALANCED << 24;
+        }
+        Msr::new(IA32_HWP_REQUEST).write(request);
+        HWP_REQUEST.store(request, Ordering::Relaxed);
+    }
+}
+
+/// A line for `/sys/cpu`.
+pub fn frequency_report() -> alloc::string::String {
+    match HWP_REQUEST.load(Ordering::Relaxed) {
+        0 => alloc::string::String::from("frequency_control none (as the firmware left it)"),
+        r => alloc::format!("frequency_control hwp, levels {} to {}, preference {}", r & 0xFF, r >> 8 & 0xFF, r >> 24 & 0xFF),
     }
 }
 

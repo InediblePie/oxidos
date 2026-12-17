@@ -35,6 +35,7 @@ enum class ToServer : uint8_t {
     Title = 4,
     SetClipboard = 8,
     GetClipboard = 9,
+    Fullscreen = 11,
 };
 
 // Builds one message.

@@ -102,6 +102,12 @@ pub fn send_ipi(dest: u32, vector: u8) {
     icr_send(dest, vector as u32 | ICR_ASSERT);
 }
 
+/// Interrupt one CPU even if it has interrupts off (see `watchdog`).
+pub fn send_nmi(dest: u32) {
+    let _irq = crate::sync::IrqGuard::new();
+    icr_send(dest, (0b100 << 8) | ICR_ASSERT);
+}
+
 /// Send an NMI to every CPU except the caller (used to stop the machine on panic).
 pub fn nmi_all_others() {
     let _irq = crate::sync::IrqGuard::new();

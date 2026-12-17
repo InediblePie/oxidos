@@ -64,6 +64,29 @@ pub struct Display {
     firmware: u32,
 }
 
+/// A page flip that was asked for.
+#[derive(Clone, Copy)]
+pub struct Flip {
+    regs: Regs,
+    /// The register that says what the plane shows now.
+    live: u32,
+    surface: u32,
+}
+
+impl Flip {
+    /// Wait until the display shows the surface.
+    pub fn wait(&self) -> Result<(), &'static str> {
+        let start = crate::time::monotonic_ns();
+        while self.regs.read(self.live) & 0xFFFF_F000 != self.surface {
+            if crate::time::monotonic_ns() - start > 200_000_000 {
+                return Err("a page flip did not happen");
+            }
+            crate::sched::yield_now();
+        }
+        Ok(())
+    }
+}
+
 impl Display {
     /// Find the one plane that shows the boot framebuffer, in a form this driver can take over.
     pub fn find(regs: Regs, screen: &Screen, framebuffer_offset: u64) -> Result<Display, &'static str> {
@@ -123,15 +146,13 @@ impl Display {
     /// Scan out from global GTT address `surface` from the next vertical blank on, and wait for
     /// that moment.
     pub fn flip(&self, surface: u32) -> Result<(), &'static str> {
+        self.start_flip(surface).wait()
+    }
+
+    /// Ask for `surface` at the next vertical blank, without waiting for it.
+    pub fn start_flip(&self, surface: u32) -> Flip {
         self.write(PLANE_SURF, surface);
-        let start = crate::time::monotonic_ns();
-        while self.read(PLANE_SURFLIVE) & 0xFFFF_F000 != surface {
-            if crate::time::monotonic_ns() - start > 200_000_000 {
-                return Err("a page flip did not happen");
-            }
-            crate::sched::yield_now();
-        }
-        Ok(())
+        Flip { regs: self.regs, live: PLANE_SURFLIVE + self.pipe, surface }
     }
 
     pub fn restore(&self) {

@@ -275,6 +275,7 @@ dependencies = [
  "rfs",
  "slab",
  "smoltcp",
+ "sound",
  "spin",
  "usb",
  "ustar",
@@ -496,6 +497,10 @@ dependencies = [
 
 [[package]]
 name = "sntp"
+version = "0.1.0"
+
+[[package]]
+name = "sound"
 version = "0.1.0"
 
 [[package]]

@@ -6,7 +6,8 @@ use crate::mem::phys_to_virt;
 use crate::vfs::{Inode, Result, next_inode_id};
 use abi::{Errno, FileKind};
 use alloc::vec::Vec;
-use gfxabi::Rect;
+use gfxabi::pixels::{self, Axis, Matrix};
+use gfxabi::{Frame, Rect};
 
 pub struct Surface {
     pub width: u32,
@@ -31,6 +32,10 @@ impl Surface {
             s.frames.push(crate::pmm::alloc_frame_keeping(crate::pmm::USER_RESERVE)?);
         }
         Some(s)
+    }
+
+    pub fn size_bytes(&self) -> u64 {
+        self.frames.len() as u64 * 4096
     }
 
     pub fn frames(&self) -> &[u64] {
@@ -99,6 +104,93 @@ impl Surface {
             let i = if backwards { rect.h - 1 - i } else { i };
             src.read_row(sx, sy + i, &mut row);
             self.write_row(rect.x, rect.y + i, &row);
+        }
+    }
+}
+
+/// Scaled copies and video on the CPU (`gfxabi::pixels` has the arithmetic).
+impl Surface {
+    /// Copy bytes from `off` on. The range must lie inside the surface.
+    fn read_bytes(&self, off: u64, out: &mut [u8]) {
+        let mut done = 0;
+        while done < out.len() {
+            let (ptr, room) = self.at(off + done as u64);
+            let n = room.min(out.len() - done);
+            // SAFETY: `n` bytes inside a frame of this surface.
+            unsafe { core::ptr::copy_nonoverlapping(ptr, out[done..].as_mut_ptr(), n) };
+            done += n;
+        }
+    }
+
+    /// Stretch `from` of `src` (inside it) over `rect` of this surface, which may reach outside.
+    pub fn blit_from(&self, rect: Rect, src: &Surface, from: Rect, over: bool) {
+        let (across, down) = pixels::visible(rect, self.width, self.height);
+        if across.is_empty() {
+            return;
+        }
+        let x_axis = Axis::new(from.x, from.w, rect.w, src.width);
+        let y_axis = Axis::new(from.y, from.h, rect.h, src.height);
+        let mut top = alloc::vec![0u32; src.width as usize];
+        let mut bottom = alloc::vec![0u32; src.width as usize];
+        let mut out = alloc::vec![0u32; across.len()];
+        for dy in down {
+            let (y0, y1, fy) = y_axis.at(dy);
+            src.read_row(0, y0 as i32, &mut top);
+            src.read_row(0, y1 as i32, &mut bottom);
+            let (x, y) = (rect.x + across.start, rect.y + dy);
+            if over {
+                self.read_row(x, y, &mut out);
+            }
+            for (o, dx) in out.iter_mut().zip(across.clone()) {
+                let (x0, x1, fx) = x_axis.at(dx);
+                let p = pixels::blend4_argb((top[x0], top[x1]), (bottom[x0], bottom[x1]), fx, fy);
+                *o = if over { pixels::over(p, *o) } else { p };
+            }
+            self.write_row(x, y, &out);
+        }
+    }
+
+    /// Show the part `from` of the video frame in `src` as `rect` of this surface. The frame
+    /// has been checked to lie inside `src` (`Frame::fits`).
+    pub fn video_from(&self, rect: Rect, src: &Surface, from: Rect, frame: &Frame) {
+        let (across, down) = pixels::visible(rect, self.width, self.height);
+        if across.is_empty() {
+            return;
+        }
+        let (cw, ch) = frame.chroma_size();
+        let x_axis = Axis::new(from.x, from.w, rect.w, frame.width);
+        let y_axis = Axis::new(from.y, from.h, rect.h, frame.height);
+        let (cx_axis, cy_axis) = (x_axis.halved(cw), y_axis.halved(ch));
+        let matrix = Matrix::new(frame.colors);
+        let nv12 = frame.layout == pixels::NV12;
+        let row = |offset: u32, stride: u32, y: usize, out: &mut [u8]| src.read_bytes(u64::from(offset) + u64::from(stride) * y as u64, out);
+        // Two rows of each plane.
+        let mut luma = [alloc::vec![0u8; frame.width as usize], alloc::vec![0u8; frame.width as usize]];
+        let chroma_bytes = cw as usize * if nv12 { 2 } else { 1 };
+        let mut u = [alloc::vec![0u8; chroma_bytes], alloc::vec![0u8; chroma_bytes]];
+        let mut v = [alloc::vec![0u8; chroma_bytes], alloc::vec![0u8; chroma_bytes]];
+        let mut out = alloc::vec![0u32; across.len()];
+        for dy in down {
+            let (y0, y1, fy) = y_axis.at(dy);
+            let (c0, c1, cf) = cy_axis.at(dy);
+            for (i, (l, c)) in [(y0, c0), (y1, c1)].into_iter().enumerate() {
+                row(frame.y_offset, frame.y_stride, l, &mut luma[i]);
+                row(frame.u_offset, frame.uv_stride, c, &mut u[i]);
+                if !nv12 {
+                    row(frame.v_offset, frame.uv_stride, c, &mut v[i]);
+                }
+            }
+            for (o, dx) in out.iter_mut().zip(across.clone()) {
+                let (x0, x1, fx) = x_axis.at(dx);
+                let (a, b, f) = cx_axis.at(dx);
+                let y = pixels::blend4((luma[0][x0], luma[0][x1]), (luma[1][x0], luma[1][x1]), fx, fy);
+                let sample = |p: &[alloc::vec::Vec<u8>; 2], step: usize, at: usize| {
+                    pixels::blend4((p[0][a * step + at], p[0][b * step + at]), (p[1][a * step + at], p[1][b * step + at]), f, cf)
+                };
+                let (cb, cr) = if nv12 { (sample(&u, 2, 0), sample(&u, 2, 1)) } else { (sample(&u, 1, 0), sample(&v, 1, 0)) };
+                *o = matrix.argb(y, cb, cr);
+            }
+            self.write_row(rect.x + across.start, rect.y + dy, &out);
         }
     }
 }

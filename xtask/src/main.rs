@@ -16,6 +16,7 @@
 //!                              development root disk target/root.img (its system is refreshed
 //!                              from the build on every run, your files stay; rootimg.rs)
 //!
+//!   audio-test                 play tones on QEMU's HDA codec and check the recorded WAV file
 //!   sntp-test                  sntp against a fake NTP server on the host: steps, refusals, forged answers
 //!   tls-test                   boot and fetch https:// pages from test servers on the host
 //!   cargo-fetch-test           boot with cargo and let it fetch a crate from a mock HTTPS registry
@@ -53,6 +54,7 @@
 //!   screenshot                 dump the screen to target/qemu/screen.ppm
 //!   stop                       quit the background VM
 
+mod audiotest;
 mod json;
 mod licenses;
 mod patches;
@@ -1111,6 +1113,7 @@ fn main() {
         Some("telnet-test") => remote::test(),
         Some("tls-test") => tlstest::test(),
         Some("cargo-fetch-test") => cargofetchtest::test(),
+        Some("audio-test") => audiotest::test(),
         Some("sntp-test") => sntptest::test(),
         Some("ssh-test") => sshtest::test(),
         Some("ssh-client-test") => sshclienttest::test(),
@@ -1131,7 +1134,7 @@ fn main() {
             println!("{}", out.display());
         }
         _ => {
-            eprintln!("usage: cargo xtask <build|fetch|patch|limine|ovmf|unwind|image|run|test|stress|fsck|std-setup|std-build|start|stop|monitor|serial|screenshot|usb|usb-run|usb-fsck|usb-test|installer|hwtest-installer|hwtest-installer-run|hwtest-installer-test|hwtest-report|telnet-test|tls-test|sntp-test|ssh-test|ssh-client-test|cargo-fetch-test> [--release] [--gdb] [--headless]");
+            eprintln!("usage: cargo xtask <build|fetch|patch|limine|ovmf|unwind|image|run|test|stress|fsck|std-setup|std-build|start|stop|monitor|serial|screenshot|usb|usb-run|usb-fsck|usb-test|installer|hwtest-installer|hwtest-installer-run|hwtest-installer-test|hwtest-report|telnet-test|tls-test|audio-test|sntp-test|ssh-test|ssh-client-test|cargo-fetch-test> [--release] [--gdb] [--headless]");
             exit(2);
         }
     }

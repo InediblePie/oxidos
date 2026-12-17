@@ -5,6 +5,7 @@
 mod print;
 mod acpi;
 mod apic;
+mod audio;
 mod arch;
 mod boot;
 mod bufcache;
@@ -43,6 +44,7 @@ mod umem;
 mod usercopy;
 mod vfs;
 mod virtio_blk;
+mod watchdog;
 mod wlan;
 mod qemu;
 mod serial;
@@ -140,11 +142,13 @@ extern "C" fn _start() -> ! {
     sched::init();
     syscall::init();
     smp::init();
+    watchdog::init();
     let pci_devices = pci::init();
     let disks = storage::probe(&pci_devices);
     vfs::init(disks);
     wlan::init(&pci_devices);
     gpu::init(&pci_devices);
+    audio::init(&pci_devices);
     net::init(&pci_devices);
     if let Err(e) = serial::init_rx() {
         warn!("serial input unavailable: {e}");

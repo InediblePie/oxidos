@@ -534,6 +534,14 @@ name = "gpt"
 version = "0.1.0"
 
 [[package]]
+name = "gputest"
+version = "0.1.0"
+dependencies = [
+ "gfxabi",
+ "gui",
+]
+
+[[package]]
 name = "grep"
 version = "0.1.0"
 dependencies = [
@@ -883,6 +891,14 @@ checksum = "451913da69c775a56034ea8d9003d27ee8948e12443eae7c038ba100a4f21cb7"
 dependencies = [
  "der",
  "spki",
+]
+
+[[package]]
+name = "play"
+version = "0.1.0"
+dependencies = [
+ "sound",
+ "utils",
 ]
 
 [[package]]
@@ -1310,6 +1326,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sound"
+version = "0.1.0"
+
+[[package]]
 name = "spki"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1561,6 +1581,13 @@ dependencies = [
  "accounts",
  "acpitab",
  "lineedit",
+]
+
+[[package]]
+name = "volume"
+version = "0.1.0"
+dependencies = [
+ "utils",
 ]
 
 [[package]]

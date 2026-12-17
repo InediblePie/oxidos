@@ -34,18 +34,26 @@ pub struct Frame {
     pub icon: gui::Icon,
     /// The content rectangle to go back to while maximized.
     pub restore: Option<Rect>,
+    /// While it has the whole screen: the content rectangle to go back to.
+    pub fullscreen: Option<Rect>,
 }
 
 impl Frame {
     /// The window with its title bar and one pixel of border.
     pub fn outer(&self) -> Rect {
         let c = self.content;
+        if self.fullscreen.is_some() {
+            return c;
+        }
         Rect::new(c.x - 1, c.y - TITLE, c.w + 2, c.h + TITLE + 1)
     }
 
     /// Everything drawn for it, shadow included.
     pub fn extent(&self) -> Rect {
         let o = self.outer();
+        if self.fullscreen.is_some() {
+            return o;
+        }
         Rect::new(o.x - SHADOW, o.y - SHADOW + DROP, o.w + 2 * SHADOW, o.h + 2 * SHADOW)
     }
 
@@ -57,6 +65,9 @@ impl Frame {
 
     fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         let c = self.content;
+        if self.fullscreen.is_some() {
+            return c.contains(x, y).then_some(Hit::Content);
+        }
         if self.resizable && self.restore.is_none() {
             let near_right = x >= c.right() - 2 && x < c.right() + GRIP;
             let near_bottom = y >= c.bottom() - 2 && y < c.bottom() + GRIP;
@@ -121,6 +132,11 @@ impl Stack {
         self.frames.iter()
     }
 
+    /// Whether the topmost window shown has the whole screen: the panel is not there then.
+    pub fn covers_panel(&self) -> bool {
+        self.frames.iter().rev().find(|f| !f.minimized).is_some_and(|f| f.fullscreen.is_some())
+    }
+
     /// The window that has the keyboard: the topmost one shown.
     pub fn focused(&self) -> Option<u32> {
         self.frames.iter().rev().find(|f| !f.minimized).map(|f| f.id)
@@ -176,7 +192,7 @@ mod tests {
     use super::*;
 
     fn frame(id: u32, x: i32, y: i32) -> Frame {
-        Frame { id, content: Rect::new(x, y, 300, 200), resizable: true, minimized: false, icon: gui::Icon::Program, restore: None }
+        Frame { id, content: Rect::new(x, y, 300, 200), resizable: true, minimized: false, icon: gui::Icon::Program, restore: None, fullscreen: None }
     }
 
     #[test]

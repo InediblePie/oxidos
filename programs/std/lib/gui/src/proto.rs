@@ -37,6 +37,8 @@ pub enum ToServer {
     GetClipboard,
     /// The preferences file has changed: tell everyone.
     PrefsChanged,
+    /// Show this window alone on the whole screen, without its frame or the panel (or stop).
+    Fullscreen(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,6 +137,7 @@ impl ToServer {
             ToServer::SetClipboard(t) => Message::new(8).bytes(t.as_bytes()),
             ToServer::GetClipboard => Message::new(9),
             ToServer::PrefsChanged => Message::new(10),
+            ToServer::Fullscreen(on) => Message::new(11).flag(*on),
         }
         .end()
     }
@@ -154,6 +157,7 @@ impl ToServer {
             8 => ToServer::SetClipboard(f.text()),
             9 => ToServer::GetClipboard,
             10 => ToServer::PrefsChanged,
+            11 => ToServer::Fullscreen(f.flag()?),
             _ => return None,
         })
     }
@@ -242,6 +246,7 @@ mod tests {
             ToServer::SetClipboard("a\nb".into()),
             ToServer::GetClipboard,
             ToServer::PrefsChanged,
+            ToServer::Fullscreen(true),
         ];
         for m in up {
             assert_eq!(ToServer::decode(&body(m.encode())), Some(m));

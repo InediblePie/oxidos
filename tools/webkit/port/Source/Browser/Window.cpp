@@ -137,7 +137,7 @@ public:
     int run(const std::string& url)
     {
         createWindow();
-        m_view = View::create(*this, m_width, m_height - toolbarHeight);
+        m_view = View::create(*this, m_width, m_height - toolbar());
         if (url.empty()) {
             m_editing = true;
             m_selected = true;
@@ -190,6 +190,8 @@ private:
             break;
         case Gui::FromServer::Presented:
             if (event.u32() == m_serial) {
+                if (m_waiting)
+                    m_statistics.waiting += std::chrono::steady_clock::now() - m_committed;
                 m_waiting = false;
                 draw();
             }
@@ -208,7 +210,7 @@ private:
         }
         case Gui::FromServer::Scroll:
             // A notch of the wheel.
-            m_view->wheel(m_pointerX, m_pointerY - toolbarHeight, 0, event.i32() * 100.0f);
+            m_view->wheel(m_pointerX, m_pointerY - toolbar(), 0, event.i32() * 100.0f);
             break;
         case Gui::FromServer::Key:
             for (auto& key : Keys::parse(event.rest()))
@@ -262,7 +264,7 @@ private:
         m_height = height;
         m_front = 1;
         m_waiting = false;
-        m_view->resize(width, height > toolbarHeight ? height - toolbarHeight : 1);
+        m_view->resize(width, height > toolbar() ? height - toolbar() : 1);
         scheduleDraw();
     }
 
@@ -283,15 +285,17 @@ private:
     {
         if (!m_dirty || m_waiting || !m_surfaces[0].cairo)
             return;
+        auto started = std::chrono::steady_clock::now();
         int buffer = 1 - m_front;
         auto* context = cairo_create(m_surfaces[buffer].cairo);
         cairo_save(context);
-        cairo_translate(context, 0, toolbarHeight);
-        cairo_rectangle(context, 0, 0, m_width, m_height - toolbarHeight);
+        cairo_translate(context, 0, toolbar());
+        cairo_rectangle(context, 0, 0, m_width, m_height - toolbar());
         cairo_clip(context);
-        m_view->paint(context, 0, 0, m_width, m_height - toolbarHeight);
+        m_view->paint(context, 0, 0, m_width, m_height - toolbar());
         cairo_restore(context);
-        drawToolbar(context);
+        if (!m_fullScreen)
+            drawToolbar(context);
         cairo_destroy(context);
         cairo_surface_flush(m_surfaces[buffer].cairo);
 
@@ -300,11 +304,32 @@ private:
         m_front = buffer;
         m_waiting = true;
         m_dirty = false;
+        report(started);
+    }
+
+    // With BROWSER_MEDIA_STATS=1, a line to the console every five seconds (docs/BROWSER.md).
+    void report(std::chrono::steady_clock::time_point started)
+    {
+        static const bool wanted = getenv("BROWSER_MEDIA_STATS");
+        m_committed = std::chrono::steady_clock::now();
+        if (!wanted)
+            return;
+        ++m_statistics.draws;
+        m_statistics.drawing += m_committed - started;
+        std::chrono::duration<double> period = m_committed - m_statistics.since;
+        if (period.count() < 5)
+            return;
+        auto each = [this](std::chrono::steady_clock::duration total) {
+            return std::chrono::duration<double, std::milli>(total).count() / m_statistics.draws;
+        };
+        fprintf(stderr, "window: %.1f drawn per second, %.1f ms drawing, %.1f ms until on the screen\n",
+            m_statistics.draws / period.count(), each(m_statistics.drawing), each(m_statistics.waiting));
+        m_statistics = { m_committed };
     }
 
     void drawButton(cairo_t* context, int index, bool enabled)
     {
-        double x = 8 + index * buttonStep, y = (toolbarHeight - buttonSize) / 2;
+        double x = 8 + index * buttonStep, y = (toolbar() - buttonSize) / 2;
         if (enabled && m_pointerY >= y && m_pointerY < y + buttonSize && m_pointerX >= x && m_pointerX < x + buttonSize) {
             colour(context, 0x353C50);
             roundedRectangle(context, x, y, buttonSize, buttonSize, 6);
@@ -352,13 +377,13 @@ private:
     void drawToolbar(cairo_t* context)
     {
         colour(context, 0x1E222E);
-        cairo_rectangle(context, 0, 0, m_width, toolbarHeight);
+        cairo_rectangle(context, 0, 0, m_width, toolbar());
         cairo_fill(context);
         drawButton(context, 0, m_state.canGoBack);
         drawButton(context, 1, m_state.canGoForward);
         drawButton(context, 2, true);
 
-        double x = addressLeft, width = m_width - addressLeft - 8, height = 30, y = (toolbarHeight - height) / 2;
+        double x = addressLeft, width = m_width - addressLeft - 8, height = 30, y = (toolbar() - height) / 2;
         colour(context, 0x171A24);
         roundedRectangle(context, x, y, width, height, 8);
         cairo_fill_preserve(context);
@@ -399,19 +424,19 @@ private:
 
         if (m_state.loading) {
             colour(context, 0x6C9BFF);
-            cairo_rectangle(context, 0, toolbarHeight - 2, m_width * m_state.progress, 2);
+            cairo_rectangle(context, 0, toolbar() - 2, m_width * m_state.progress, 2);
             cairo_fill(context);
         }
     }
 
     void motion(int x, int y)
     {
-        bool overToolbar = y < toolbarHeight || m_pointerY < toolbarHeight;
+        bool overToolbar = y < toolbar() || m_pointerY < toolbar();
         m_pointerX = x;
         m_pointerY = y;
         // A button held keeps the pointer with the page even over the toolbar.
-        if (y >= toolbarHeight || m_buttons)
-            m_view->mouse(MouseType::Move, heldButton(), m_buttons, x, y - toolbarHeight, 0, 0);
+        if (y >= toolbar() || m_buttons)
+            m_view->mouse(MouseType::Move, heldButton(), m_buttons, x, y - toolbar(), 0, 0);
         if (overToolbar)
             scheduleDraw();
     }
@@ -434,7 +459,7 @@ private:
         auto button = number == leftButton ? MouseButton::Left : number == rightButton ? MouseButton::Right : MouseButton::Middle;
         unsigned bit = number == leftButton ? 1 : number == rightButton ? 2 : 4;
 
-        if (y < toolbarHeight && !(m_buttons & bit)) {
+        if (y < toolbar() && !(m_buttons & bit)) {
             if (down && number == leftButton)
                 pressToolbar(x);
             return;
@@ -453,7 +478,7 @@ private:
             return;
         else
             m_buttons &= ~bit;
-        m_view->mouse(down ? MouseType::Down : MouseType::Up, button, m_buttons, x, y - toolbarHeight, m_clicks, 0);
+        m_view->mouse(down ? MouseType::Down : MouseType::Up, button, m_buttons, x, y - toolbar(), m_clicks, 0);
     }
 
     void pressToolbar(int x)
@@ -514,6 +539,14 @@ private:
     {
         bool control = key.modifiers & ControlModifier;
         bool alt = key.modifiers & AltModifier;
+        // The way out of a page's full screen, whatever the page does with the key.
+        if (m_fullScreen && key.code == Keys::Escape) {
+            m_view->exitFullScreen();
+            return;
+        }
+        // There is no address bar to type in then.
+        if (control && key.code == 'L' && m_fullScreen)
+            return;
         if (control && key.code == 'L') {
             m_editing = false;
             startEditing();
@@ -612,6 +645,20 @@ private:
     // Client
     void needsDisplay(int, int, int, int) final { scheduleDraw(); }
 
+    // The desktop answers with a new size; if the window already had the screen's, only the
+    // toolbar's room changes.
+    void fullScreenChanged(bool fullScreen) final
+    {
+        m_fullScreen = fullScreen;
+        m_editing = false;
+        Gui::Message message(Gui::ToServer::Fullscreen);
+        m_gui.send(message.flag(fullScreen));
+        m_view->resize(m_width, m_height > toolbar() ? m_height - toolbar() : 1);
+        scheduleDraw();
+    }
+
+    int toolbar() const { return m_fullScreen ? 0 : toolbarHeight; }
+
     void stateChanged() final
     {
         if (!m_view)
@@ -631,6 +678,14 @@ private:
     State m_state;
     std::string m_title;
 
+    struct Statistics {
+        std::chrono::steady_clock::time_point since;
+        unsigned draws { 0 };
+        std::chrono::steady_clock::duration drawing { };
+        std::chrono::steady_clock::duration waiting { };
+    };
+    Statistics m_statistics;
+    std::chrono::steady_clock::time_point m_committed;
     Surface m_surfaces[2];
     uint32_t m_serial { 0 };
     int m_width { 1024 };
@@ -642,6 +697,7 @@ private:
 
     int m_pointerX { 0 };
     int m_pointerY { 0 };
+    bool m_fullScreen { false };
     unsigned m_buttons { 0 };
     int m_clicks { 0 };
     uint32_t m_lastButton { 0 };

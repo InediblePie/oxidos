@@ -1,0 +1,87 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>media: loading</title>
+<body style="margin:0;background:#202028;color:#eee;font:13px monospace">
+<video id="video" width="640" height="360"></video>
+<pre id="log" style="margin:4px"></pre>
+<script>
+  // Feeds `v.EXT` and `a.EXT` (fragmented video and audio, as video sites send them) through
+  // Media Source Extensions, plays them, seeks back once and says how it went.
+  // `?webm` picks WebM with VP9 and Opus; without it MP4 with H.264 and AAC.
+  const webm = location.search === '?webm';
+  const sources = webm
+    ? [['video/webm; codecs="vp9"', 'v.webm'], ['audio/webm; codecs="opus"', 'a.webm']]
+    : [['video/mp4; codecs="avc1.64001e"', 'v.mp4'], ['audio/mp4; codecs="mp4a.40.2"', 'a.mp4']];
+  const say = (text) => {
+    console.log('media: ' + text);
+    log.textContent = (log.textContent + text + '\n').split('\n').slice(-14).join('\n');
+    fetch('/typed?media ' + text).catch(() => {});
+  };
+  const once = (target, name) => new Promise((done) => target.addEventListener(name, done, { once: true }));
+  const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+  async function append(buffer, url) {
+    const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+    // Pieces that cut segments anywhere, as a network does.
+    for (let at = 0; at < bytes.length; at += 37000) {
+      buffer.appendBuffer(bytes.subarray(at, at + 37000));
+      await once(buffer, 'updateend');
+    }
+  }
+
+  // The brightness of nine places of the picture.
+  function sample() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 360;
+    const context = canvas.getContext('2d');
+    context.drawImage(video, 0, 0, 640, 360);
+    const values = [];
+    for (let y = 60; y < 360; y += 120) {
+      for (let x = 100; x < 640; x += 210) {
+        const [r, g, b] = context.getImageData(x, y, 1, 1).data;
+        values.push(Math.round((r + g + b) / 3));
+      }
+    }
+    return values.join(',');
+  }
+
+  async function main() {
+    for (const [type] of sources)
+      say(`supported ${type} ${MediaSource.isTypeSupported(type)}`);
+    say(`refused av1 ${!MediaSource.isTypeSupported('video/mp4; codecs="av01.0.05M.08"')}`);
+    const source = new MediaSource();
+    video.src = URL.createObjectURL(source);
+    video.addEventListener('error', () => say(`error ${video.error.code} ${video.error.message}`));
+    await once(source, 'sourceopen');
+    const buffers = sources.map(([type]) => source.addSourceBuffer(type));
+    await Promise.all(buffers.map((buffer, i) => append(buffer, sources[i][1])));
+    source.endOfStream();
+    const ranges = video.buffered;
+    say(`buffered ${ranges.length ? ranges.start(0).toFixed(1) + '-' + ranges.end(0).toFixed(1) : 'nothing'} of ${video.duration.toFixed(1)}`);
+    say(`size ${video.videoWidth}x${video.videoHeight}`);
+    const started = performance.now();
+    await video.play();
+    say('playing');
+    for (let i = 0; i < 16; i++) {
+      await sleep(200);
+      say(`early ${((performance.now() - started) / 1000).toFixed(2)} s at ${video.currentTime.toFixed(3)} ready ${video.readyState}`);
+    }
+    while (video.currentTime < 3 && !video.error && performance.now() - started < 30000)
+      await sleep(100);
+    say(`at ${video.currentTime.toFixed(1)} after ${((performance.now() - started) / 1000).toFixed(1)} s picture ${sample()}`);
+    video.currentTime = 1;
+    await once(video, 'seeked');
+    say(`seeked to ${video.currentTime.toFixed(1)}`);
+    const again = performance.now();
+    // Where it is, once a second, until it is over.
+    const report = setInterval(() => say(`now ${video.currentTime.toFixed(3)} paused ${video.paused} ready ${video.readyState}`), 1000);
+    await once(video, 'ended');
+    clearInterval(report);
+    const quality = video.getVideoPlaybackQuality();
+    say(`ended at ${video.currentTime.toFixed(1)} after ${((performance.now() - again) / 1000).toFixed(1)} s`);
+    say(`frames ${quality.totalVideoFrames} dropped ${quality.droppedVideoFrames} picture ${sample()}`);
+    document.title = 'media: done';
+  }
+  main().catch((error) => say(`failed ${error.name} ${error.message}`));
+</script>

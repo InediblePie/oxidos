@@ -82,6 +82,8 @@ const SPACE_PAGES: u64 = 512 * TABLE_PAGES;
 pub struct Ppgtt {
     directory: DmaBuf,
     empty_directory: DmaBuf,
+    /// Where entries without a mapping point: the engines read ahead past the end of a surface.
+    scratch: DmaBuf,
     tables: Vec<Option<DmaBuf>>,
     /// Free ranges as (first page, pages), in order.
     free: Vec<(u64, u64)>,
@@ -94,6 +96,7 @@ impl Ppgtt {
         Some(Ppgtt {
             directory: DmaBuf::new(1)?,
             empty_directory: DmaBuf::new(1)?,
+            scratch: DmaBuf::new(1)?,
             tables,
             // Page 0 stays unmapped.
             free: alloc::vec![(1, SPACE_PAGES - 1)],
@@ -110,12 +113,18 @@ impl Ppgtt {
         let dir = (page / TABLE_PAGES) as usize;
         if self.tables[dir].is_none() {
             let Some(table) = DmaBuf::new(1) else { return false };
+            let scratch = self.scratch_entry();
+            (0..TABLE_PAGES as usize).for_each(|i| table.write(i * 8, scratch));
             self.directory.write(dir * 8, igpu::page_directory_entry(table.phys()));
             self.tables[dir] = Some(table);
         }
         let table = self.tables[dir].as_ref().expect("just made");
         table.write((page % TABLE_PAGES) as usize * 8, value);
         true
+    }
+
+    fn scratch_entry(&self) -> u64 {
+        igpu::ppgtt_entry(self.scratch.phys(), Cache::Coherent)
     }
 
     /// Map `frames`; the address they are at.
@@ -138,8 +147,9 @@ impl Ppgtt {
     }
 
     fn unmap_pages(&mut self, first: u64, n: u64) {
+        let scratch = self.scratch_entry();
         for page in first..first + n {
-            self.entry(page, 0);
+            self.entry(page, scratch);
         }
     }
 

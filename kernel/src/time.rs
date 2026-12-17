@@ -213,6 +213,7 @@ pub fn init() {
             crate::sched::on_tick(now);
         }
         crate::cpuinfo::tick();
+        crate::watchdog::tick();
         crate::sched::tick_local();
     });
     start_local_timer();

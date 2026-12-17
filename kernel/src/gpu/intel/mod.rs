@@ -1,13 +1,14 @@
 //! Intel Gen9 graphics (Skylake to Comet Lake; the Latitude 7490's UHD 620 is one): fills and
-//! copies on the blitter engine, page flips at vertical blank and the hardware cursor. The
-//! display mode is the one the firmware set.
+//! copies on the blitter engine, scaled copies and video on the render engine, page flips at
+//! vertical blank and the hardware cursor. The display mode is the one the firmware set.
 
 pub mod regs;
 mod display;
 mod engine;
 mod gtt;
+mod renderer;
 
-pub use display::panic_restore;
+pub use display::{Flip, panic_restore};
 
 use super::surface::Surface;
 use super::{Backend, Error, Op, Screen};
@@ -18,10 +19,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 use display::Display;
-use engine::Blitter;
+use engine::Engine;
 use gfxabi::Rect;
 use gfxabi::proto::{CURSOR_SIZE, caps};
 use gtt::{GlobalGtt, Ppgtt};
+use renderer::Renderer;
 use igpu::{Cache, Target};
 use regs::Regs;
 
@@ -51,7 +53,9 @@ pub struct Intel {
     mmio: u64,
     display: Display,
     space: Ppgtt,
-    blitter: Blitter,
+    blitter: Engine,
+    /// For scaled copies and video; without it the CPU does them.
+    renderer: Result<Renderer, String>,
     scanouts: [Scanout; 2],
     /// Which one is on screen; `None` while the firmware's surface still is.
     front: Option<usize>,
@@ -61,6 +65,9 @@ pub struct Intel {
     /// Per-process address of each attached surface, by its inode.
     attached: BTreeMap<u64, u64>,
     presents: u64,
+    /// The last flip asked for, and whether someone has still to wait for it.
+    flip: Option<Flip>,
+    unwaited: bool,
 }
 
 impl Intel {
@@ -81,7 +88,7 @@ impl Intel {
         let display = Display::find(regs, &screen, offset)?;
         let mut global = GlobalGtt::new(regs, bar0, igpu::gtt_table_bytes(dev.addr.read16(0x50))).ok_or("the GTT is too small")?;
         let mut space = Ppgtt::new().ok_or("out of memory")?;
-        let blitter = Blitter::new(regs, &mut global, &space)?;
+        let blitter = Engine::new(&engine::BLITTER, regs, &mut global, &space)?;
 
         let mut scanout = || -> Option<Scanout> {
             let bytes = u64::from(screen.pitch) * u64::from(screen.height);
@@ -102,8 +109,20 @@ impl Intel {
             None
         };
         let cursor_note = reserved.err();
-        let mut intel = Intel { cursor_note, screen, mmio: bar0, display, space, blitter, scanouts, front: None, cursor, attached: BTreeMap::new(), presents: 0 };
+        // `norender` leaves the render engine alone: copies that scale, blend or convert video
+        // are then done by the processor.
+        let renderer = if crate::boot::has_flag("norender") {
+            Err(String::from("off (norender)"))
+        } else {
+            Renderer::new(regs, dev.device, &mut global, &mut space).map_err(String::from)
+        };
+        let mut intel = Intel { cursor_note, screen, mmio: bar0, display, space, blitter, renderer, scanouts, front: None, cursor, attached: BTreeMap::new(), presents: 0, flip: None, unwaited: false };
         intel.self_test()?;
+        if intel.renderer.is_ok() {
+            if let Err(why) = intel.render_test() {
+                intel.stop_renderer(why);
+            }
+        }
         Ok(intel)
     }
 
@@ -144,6 +163,45 @@ impl Intel {
         self.blitter.run(commands).map_err(Error::Failed)
     }
 
+    /// A scaled copy and a video frame on the render engine, against what they should look like.
+    fn render_test(&mut self) -> Result<(), &'static str> {
+        let no_memory = "out of memory";
+        let (target, source) = (Surface::new(64, 64).ok_or(no_memory)?, Surface::new(64, 64).ok_or(no_memory)?);
+        self.attach(&target).map_err(|_| "cannot map a surface")?;
+        self.attach(&source).map_err(|_| "cannot map a surface")?;
+        let result = renderer::self_test(self, &target, &source);
+        self.detach(&target);
+        self.detach(&source);
+        result
+    }
+
+    /// The render engine failed: stop it for good, the CPU takes over its work.
+    fn stop_renderer(&mut self, why: &'static str) {
+        let Ok(r) = &self.renderer else { return };
+        crate::warn!("gpu: no render engine: {why}");
+        let mut note = alloc::format!("{why}\n");
+        if let Some(_awake) = regs::Forcewake::get(Regs::map(self.mmio)) {
+            note.push_str(if r.engine.hang.is_empty() { "" } else { &r.engine.hang });
+            note.push_str(&r.engine.registers());
+            // So that it cannot write anywhere later.
+            let _ = r.engine.reset();
+        }
+        self.renderer = Err(note);
+    }
+
+    /// Draw on the render engine; false if there is none.
+    fn render(&mut self, dst: &Surface, src: &Surface, what: renderer::What<'_>) -> bool {
+        let (Some(&to), Some(&from)) = (self.attached.get(&dst.id()), self.attached.get(&src.id())) else { return false };
+        let Ok(r) = &mut self.renderer else { return false };
+        match r.draw((dst, to), (src, from), what) {
+            Ok(()) => true,
+            Err(why) => {
+                self.stop_renderer(why);
+                false
+            }
+        }
+    }
+
     fn scanout_target(&self, i: usize) -> Target {
         Target { address: self.scanouts[i].local, pitch: self.screen.pitch }
     }
@@ -155,7 +213,8 @@ impl Backend for Intel {
     }
 
     fn caps(&self) -> u32 {
-        caps::FILL | caps::COPY | caps::FLIP | if self.cursor.is_some() { caps::CURSOR } else { 0 }
+        let render = if self.renderer.is_ok() { caps::SCALE | caps::VIDEO } else { 0 };
+        caps::FILL | caps::COPY | caps::FLIP | if self.cursor.is_some() { caps::CURSOR } else { 0 } | render
     }
 
     fn attach(&mut self, s: &Surface) -> Result<(), Error> {
@@ -185,6 +244,7 @@ impl Backend for Intel {
             c.visible = false;
             self.display.cursor_off();
         }
+        (self.flip, self.unwaited) = (None, false);
         if self.front.take().is_some() {
             self.display.restore();
         }
@@ -209,6 +269,21 @@ impl Backend for Intel {
                 Op::Copy { dst, src, rect, sx, sy } => {
                     commands.extend_from_slice(&igpu::copy(self.target(dst)?, rect, self.target(src)?, sx, sy));
                 }
+                // Another engine, or the CPU: in both cases after everything before.
+                Op::Blit { dst, src, rect, from, over } => {
+                    self.run(&commands)?;
+                    commands.clear();
+                    if !self.render(dst, src, renderer::What::Blit { rect, from, over }) {
+                        dst.blit_from(rect, src, from, over);
+                    }
+                }
+                Op::Video { dst, src, rect, from, frame } => {
+                    self.run(&commands)?;
+                    commands.clear();
+                    if !self.render(dst, src, renderer::What::Video { rect, from, frame: &frame }) {
+                        dst.video_from(rect, src, from, &frame);
+                    }
+                }
             }
         }
         self.run(&commands)
@@ -217,6 +292,10 @@ impl Backend for Intel {
     fn present(&mut self, src: &Surface, damage: &[Rect]) -> Result<(), Error> {
         if damage.is_empty() {
             return Ok(());
+        }
+        // The buffer about to be drawn was on screen until the last flip.
+        if let Some(flip) = self.flip.take() {
+            flip.wait().map_err(Error::Failed)?;
         }
         let back = self.front.map_or(0, |f| 1 - f);
         let mut rects = core::mem::take(&mut self.scanouts[back].missing);
@@ -231,7 +310,8 @@ impl Backend for Intel {
             commands.extend_from_slice(&igpu::copy(to, *r, from, r.x, r.y));
         }
         self.run(&commands)?;
-        self.display.flip(self.scanouts[back].global).map_err(Error::Failed)?;
+        self.flip = Some(self.display.start_flip(self.scanouts[back].global));
+        self.unwaited = true;
         self.front = Some(back);
         let other = &mut self.scanouts[1 - back].missing;
         other.extend_from_slice(damage);
@@ -240,6 +320,10 @@ impl Backend for Intel {
         }
         self.presents += 1;
         Ok(())
+    }
+
+    fn take_flip(&mut self) -> Option<Flip> {
+        if core::mem::take(&mut self.unwaited) { self.flip } else { None }
     }
 
     fn cursor_image(&mut self, s: &Surface, hot_x: i32, hot_y: i32) -> Result<(), Error> {
@@ -284,7 +368,9 @@ impl Backend for Intel {
     }
 
     fn stats(&self, out: &mut String) {
-        let _ = writeln!(out, "busy_ns {}\nbatches {}\npresents {}\nvblanks {}", self.blitter.busy_ns(), self.blitter.batches(), self.presents, self.display.frames());
+        let (render_ns, renders) = self.renderer.as_ref().map_or((0, 0), |r| (r.engine.busy_ns(), r.engine.batches()));
+        let _ = writeln!(out, "busy_ns {}\nbatches {}\npresents {}\nvblanks {}", self.blitter.busy_ns() + render_ns, self.blitter.batches() + renders, self.presents, self.display.frames());
+        let _ = writeln!(out, "render_ns {render_ns}\nrenders {renders}");
         if let Some(_awake) = regs::Forcewake::get(Regs::map(self.mmio)) {
             let (now, asked, low, high) = self.blitter.clocks();
             let _ = writeln!(out, "freq_mhz {now}\nrequest_mhz {asked}\nmin_mhz {low}\nmax_mhz {high}");
@@ -310,6 +396,16 @@ impl Backend for Intel {
         match regs::Forcewake::get(Regs::map(self.mmio)) {
             Some(_awake) => out.push_str(&self.blitter.registers()),
             None => out.push_str("blitter: the GPU does not wake up\n"),
+        }
+        match &self.renderer {
+            Ok(r) => {
+                if let Some(_awake) = regs::Forcewake::get(Regs::map(self.mmio)) {
+                    out.push_str(&r.engine.registers());
+                }
+            }
+            Err(why) => {
+                let _ = writeln!(out, "render: not in use: {why}");
+            }
         }
         self.display.report(out);
         if let Some(why) = self.cursor_note {

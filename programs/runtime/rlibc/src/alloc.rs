@@ -1,5 +1,9 @@
 //! `malloc` & co.: power-of-two size classes carved from 64 KiB chunks, large blocks mapped
 //! directly. Every block has a 16-byte header, so payloads are 16-byte aligned.
+//!
+//! Freed large blocks are kept for the next request of about their size: programs that make and
+//! drop a picture for every frame would otherwise unmap it (which interrupts the other CPUs to
+//! forget the pages) and take a page fault on each page of the next one.
 use crate::sys::{self, Spin};
 use core::ffi::c_void;
 
@@ -10,7 +14,37 @@ const LARGE: u64 = 1 << 63;
 const ALIGNED: u64 = 1 << 62;
 const CHUNK: usize = 64 * 1024;
 
+/// Large blocks kept: at most this many, this much in all, and none bigger than `LARGEST_KEPT`.
+const KEPT_BLOCKS: usize = 32;
+const KEPT_BYTES: usize = 64 << 20;
+const LARGEST_KEPT: usize = 16 << 20;
+
+/// The kept blocks, the one freed longest ago first.
+struct Kept {
+    blocks: [(usize, usize); KEPT_BLOCKS],
+    count: usize,
+    bytes: usize,
+}
+
+impl Kept {
+    /// The smallest block of at least `total` bytes that does not waste more than a quarter.
+    fn take(&mut self, total: usize) -> Option<(*mut u8, usize)> {
+        let fits = |len: usize| len >= total && len - total <= total / 4;
+        let i = (0..self.count).filter(|&i| fits(self.blocks[i].1)).min_by_key(|&i| self.blocks[i].1)?;
+        Some(self.remove(i))
+    }
+
+    fn remove(&mut self, i: usize) -> (*mut u8, usize) {
+        let (address, len) = self.blocks[i];
+        self.blocks.copy_within(i + 1..self.count, i);
+        self.count -= 1;
+        self.bytes -= len;
+        (address as *mut u8, len)
+    }
+}
+
 static LOCK: Spin = Spin::new();
+static mut KEPT: Kept = Kept { blocks: [(0, 0); KEPT_BLOCKS], count: 0, bytes: 0 };
 static mut FREE: [*mut u8; CLASSES] = [core::ptr::null_mut(); CLASSES];
 
 fn class_for(size: usize) -> Option<usize> {
@@ -25,12 +59,19 @@ pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
             sys::set_errno(12);
             return core::ptr::null_mut();
         };
-        let p = sys::map(total);
+        LOCK.lock();
+        // SAFETY: the lock serialises access to KEPT.
+        let kept = unsafe { (*&raw mut KEPT).take(total) };
+        LOCK.unlock();
+        let (p, total) = match kept {
+            Some(block) => block,
+            None => (sys::map(total), total),
+        };
         if p.is_null() {
             sys::set_errno(12);
             return p as *mut c_void;
         }
-        // SAFETY: fresh mapping of `total` bytes.
+        // SAFETY: a mapping of `total` bytes that nothing else refers to.
         unsafe { (p as *mut u64).write(total as u64 | LARGE) };
         return unsafe { p.add(HDR) } as *mut c_void;
     };
@@ -78,7 +119,7 @@ pub unsafe extern "C" fn free(p: *mut c_void) {
             return;
         }
         if tag & LARGE != 0 {
-            sys::unmap(hdr, (tag & !LARGE) as usize);
+            release(hdr, (tag & !LARGE) as usize);
             return;
         }
         LOCK.lock();
@@ -86,6 +127,35 @@ pub unsafe extern "C" fn free(p: *mut c_void) {
         (p as *mut *mut u8).write(FREE[c]);
         FREE[c] = p as *mut u8;
         LOCK.unlock();
+    }
+}
+
+/// Keep a large block for later, making room by unmapping the ones freed longest ago.
+///
+/// # Safety
+/// `block` is a whole mapping of `len` bytes from `malloc` that nothing refers to any more.
+unsafe fn release(block: *mut u8, len: usize) {
+    if len > LARGEST_KEPT {
+        // SAFETY: as promised by the caller.
+        unsafe { sys::unmap(block, len) };
+        return;
+    }
+    loop {
+        LOCK.lock();
+        // SAFETY: the lock serialises access to KEPT.
+        let kept = unsafe { &mut *&raw mut KEPT };
+        if kept.count < KEPT_BLOCKS && kept.bytes + len <= KEPT_BYTES {
+            kept.blocks[kept.count] = (block as usize, len);
+            kept.count += 1;
+            kept.bytes += len;
+            LOCK.unlock();
+            return;
+        }
+        let (old, old_len) = kept.remove(0);
+        LOCK.unlock();
+        // Not under the lock: unmapping is a system call.
+        // SAFETY: it was kept here, so nothing else refers to it.
+        unsafe { sys::unmap(old, old_len) };
     }
 }
 

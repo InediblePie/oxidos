@@ -18,12 +18,7 @@ static PANICKING: AtomicBool = AtomicBool::new(false);
 pub fn init() {
     idt::register(RESCHED_VECTOR, |_| percpu::this_cpu().sched.request_resched());
     idt::register(TLB_VECTOR, |_| service_tlb());
-    idt::register(2, |_| {
-        // NMI: only ever sent by a panicking CPU.
-        if PANICKING.load(Ordering::Relaxed) {
-            crate::arch::halt_forever();
-        }
-    });
+    idt::register(2, crate::watchdog::on_nmi);
 
     let Some(resp) = boot::SMP.get_response() else {
         info!("smp: bootloader gave no MP response; running on one cpu");
@@ -138,6 +133,11 @@ pub fn tlb_shootdown(root: u64) {
             core::hint::spin_loop();
         }
     }
+}
+
+/// Whether the machine is being stopped (a panic, or power off).
+pub fn stopping() -> bool {
+    PANICKING.load(Ordering::Relaxed)
 }
 
 /// Panic path: claim the panic (returns false if another CPU already did, in which case the

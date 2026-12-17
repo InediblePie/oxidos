@@ -291,8 +291,9 @@ Use the background mode so a session can inspect the VM without blocking:
 
 ## GUI and graphics (ADR 0024, docs/GUI.md)
 - `startgui` (= `programs/std/bin/guiserver`) takes `/dev/gpu` and `/dev/input`; apps `gterm`, `gmon` and more (below); toolkit `programs/std/lib/gui` (immediate mode). `guictl` drives a running GUI from a shell or SSH (`screenshot`, `move`, `click`, `type`, `quit`): use it to test on the laptop. A GUI started over SSH ends with the session, so run test steps in one script.
-- Kernel: `gpu/mod.rs` (layer: validates, clips, owns surfaces, falls back), `gpu/soft.rs`, `gpu/intel/` (Gen9 blitter via execlists, flips, cursor), `input.rs`, `mouse.rs`. Nothing is touched until a device is used. `/sys/gpu` (includes engine registers and a read-only probe), `/sys/input`, `nogpu`, `nomouse`. Ctrl-Alt-Esc (PS/2 and USB) takes the screen back.
+- Kernel: `gpu/mod.rs` (layer: validates, clips, owns surfaces, falls back), `gpu/soft.rs`, `gpu/intel/` (Gen9 blitter via execlists, flips, cursor), `input.rs`, `mouse.rs`. Nothing is touched until a device is used. `/sys/gpu` (includes engine registers and a read-only probe), `/sys/input`, `nogpu`, `norender` (no render engine: scaling and video on the CPU), `nomouse`. Ctrl-Alt-Esc (PS/2 and USB) takes the screen back.
 - QEMU has no supported GPU: it exercises the software backend only. The Intel driver is tested on the laptop.
+- Scaled/blended copies and video (ADR 0029): `Draw::{Blit,Video}`, on the render engine (`intel/renderer.rs`, `igpu/src/render.rs`; Intel's shaders in `shaders.rs`), else the CPU (`Surface::{blit_from,video_from}`); `gfxabi::pixels` is the reference. `gputest` compares and times (no screen needed, over SSH is fine); `/sys/gpu` has the engine's registers and why it is off. `/dev/gpu` is 0666: keep screen operations root-only and drawing limited to the caller's surfaces.
 - `crates/gfxabi` (requests, events), `crates/igpu` (Gen9 formats). Host tests: `cargo test -p gfxabi -p igpu`; in `programs/std`: `cargo test --offline -p gui -p guiserver -p gterm -p guictl`.
 - QEMU's `sendkey`/`mouse_move` in the monitor reach the guest's USB keyboard and PS/2 mouse; small mouse steps avoid pointer acceleration (2 px each with ~10 ms between, or events are lost; `mouse_button` 1 = left, 2 = right). `screendump` writes PPM.
 - Desktop (ADR 0025): `gfiles`, `gtext`, `gview`, `gcalc`, `gsettings`, `gmon` (task manager); shared pieces in `lib/gui` (`ui`, `editor`, `chooser`, `prefs`, `icons`), `lib/syntax` (shared with rano) and `crates/picture` (PNG). The panel and Start menu are `guiserver/src/shell.rs`. Statistics: `/sys/{cpustat,gpustat,iostat,procstat}`; sensor MSRs only on real Intel (a missing MSR panics the kernel).
@@ -309,4 +310,20 @@ Use the background mode so a session can inspect the VM without blocking:
 - `tools/webkit/rustos-cc` / `rustos-c++` compile and link C/C++ for rust_os (static-PIE, rlibc, libc++ from `target/webkit/cxx`); WebKit changes are `patches/webkit` (`OS(RUSTOS)`, `PLATFORM(RUSTOS)`, `__rustos__`) plus the port's own files in `tools/webkit/port`; after editing `target/webkit/src`, run `tools/webkit/save-patches.sh` or the edits are lost.
 - Painting is Cairo on the CPU (no OpenGL, so no Skia). `struct stat` in rlibc must keep its offsets: prebuilt LLVM inside rustc uses it (`st_rdev` sits in former padding).
 - Gotchas: the kernel saves SSE state only (no AVX: programs must check `OSXSAVE`); `cargo xtask build` builds just the kernel, `std-build` rebuilds `libc.a`; use `JOBS=7` or less for WebKit.
+
+## Sound and video (ADR 0028)
+- `/dev/audio` (0666): each open is a 48 kHz stereo s16le stream; `read` returns how much was heard. `/dev/audioctl`, `/sys/audio`, `play`, `volume`. `kernel/src/audio/{mod,hda}.rs`, `crates/sound` (mixing, codec graph, WAV; `cargo test -p sound`). Nothing is touched until first use.
+- The mixer pads with silence only when less than 20 ms is queued ahead, and waits up to 10 ms at a start: a program's write arrives in page-sized pieces.
+- Test: `cargo xtask audio-test` (QEMU `intel-hda` records a WAV; checks pitch, level, length, no breaks).
+- Browser media: Media Source + static FFmpeg (`tools/webkit/build-ffmpeg.sh`), engine in `tools/webkit/port/Source/WebCore/platform/rustos/media/`. `BROWSER_MEDIA_STATS=1`, `BROWSER_CONSOLE=1`. No AV1. AVFormat/engine files include `config.h` first.
+- YouTube: repeated fresh, signed-out test sessions were followed by refusals after about a minute (`STREAM_PROTECTION_STATUS` 3; a stock Firefox on the same network too; signing in to a Google account on the laptop fixed it). Test media with a local page where possible and keep YouTube runs few.
+- Element full screen: `ToServer::Fullscreen` to the desktop, `fullscreen.html` in `webkit-browser-test`.
+- Open (docs/BROWSER.md): full-screen video drops frames, and the browser flickers now and then on YouTube.
+- Video frames are converted (GPU where it can, ADR 0029) and painted on the CPU. A CSS blur behind a video is ruinous (YouTube's is hidden by a user style sheet in `BrowserView.cpp`).
+
+## CPU clocks and hangs
+- `cpustate::init_frequency` turns on Intel HWP (not under a hypervisor, so QEMU never runs it; `nohwp`). `/sys/cpu` shows it, `/sys/cpustat` has `awake_pct`.
+- `watchdog.rs`: a CPU that takes no tick for 4 s gets an NMI and records where it is; `/sys/stuck` (`none` = healthy) and the log. Read it first when the machine is hot but idle or a program hangs.
+- Scheduler rule: a woken task that is still switching away (`on_cpu`) is queued on that same CPU, and stealing skips it. No CPU may wait for another's switch: waits formed a ring and hung five CPUs (selftest "tasks woken while still leaving their cpu...").
+- Laptop stress that found it: `stdtest memstress 320 16` (copy `target/userstd/x86_64-unknown-rustos/release/stdtest` over; run it in the foreground of the SSH session).
 

@@ -51,10 +51,15 @@ vendor/<crate>/, and in each pinned source (docs/BUILD-INPUTS.md).
   license: LGPL-2.1 and BSD-2-Clause (file by file); ported files are BSD-2-Clause
   text:    licenses/browser/webkit/
 
-* Libraries linked into /bin/browser: ICU, zlib, libpng, libjpeg-turbo, libwebp, Brotli, FreeType, HarfBuzz, libxml2, SQLite, OpenSSL, curl, nghttp2, libpsl, pixman, fontconfig, cairo
-  version: icu 79.1, zlib 1.4, libpng 1.6.59, libjpeg-turbo 3.2.1, libwebp 1.6.0, brotli 1.2.0, freetype 2.15.0, harfbuzz 15.2.0, libxml2 2.15.4, sqlite 3.55.0, openssl 3.5.10, curl 8.24.0, nghttp2 1.71.0, libpsl 0.21.5, pixman 0.46.4, fontconfig 2.16.0, cairo 1.18.6
-  license: each project's own (ICU, zlib, libpng, IJG and BSD, BSD, MIT, FreeType License, MIT, MIT, public domain, Apache-2.0, curl, MIT, MIT, MIT, MIT, LGPL-2.1 or MPL-1.1)
+* Libraries linked into /bin/browser: ICU, zlib, libpng, libjpeg-turbo, libwebp, Brotli, FreeType, HarfBuzz, libxml2, SQLite, OpenSSL, curl, nghttp2, libpsl, pixman, fontconfig, cairo, FFmpeg
+  version: icu 79.1, zlib 1.4, libpng 1.6.59, libjpeg-turbo 3.2.1, libwebp 1.6.0, brotli 1.2.0, freetype 2.15.0, harfbuzz 15.2.0, libxml2 2.15.4, sqlite 3.55.0, openssl 3.5.10, curl 8.24.0, nghttp2 1.71.0, libpsl 0.21.5, pixman 0.46.4, fontconfig 2.16.0, cairo 1.18.6, ffmpeg 8.1.4
+  license: each project's own (ICU, zlib, libpng, IJG and BSD, BSD, MIT, FreeType License, MIT, MIT, public domain, Apache-2.0, curl, MIT, MIT, MIT, MIT, LGPL-2.1 or MPL-1.1, LGPL-2.1-or-later for FFmpeg built without its GPL or nonfree parts)
   text:    licenses/browser/
+
+* Intel's Gen9 pixel programs (crates/igpu/src/shaders.rs, in the kernel), from the VA-API driver
+  version: intel-vaapi-driver fd727a4e9cb8b2878a1e93d4dddc8dd1c1a4e0ea
+  license: MIT, Copyright (c) 2010-2014 Intel Corporation
+  text:    licenses/intel-vaapi-driver/shaders.rs (the file's header)
 
 * Intel 8265 Wi-Fi firmware (/lib/firmware; a binary by Intel, not built here)
   version: 36 (linux-firmware 20261124)

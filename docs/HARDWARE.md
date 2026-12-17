@@ -23,7 +23,7 @@ The production `cargo xtask installer` image contains none of this.
 | Boot | Limine 9.x, UEFI only | HW (E2-9000e) | Secure Boot off. No legacy BIOS. |
 | CPU / SMP | LAPIC/IO-APIC, AP bring-up, 100 Hz timer | HW (single laptop) | xAPIC, and x2APIC when the firmware enables it (QEMU-tested). |
 | Display | Limine framebuffer text console | HW | RAM character grid, never reads VRAM. |
-| Graphics | `kernel/src/gpu` (ADR 0024) | HW (Intel UHD 620 `8086:5917`), QEMU (software) | Intel Gen9: blitter, page flips, cursor, firmware mode only. Other ids of the generation are untested. Elsewhere the CPU draws. |
+| Graphics | `kernel/src/gpu` (ADR 0024) | HW (Intel UHD 620 `8086:5917`), QEMU (software) | Intel Gen9: blitter, render engine (scaled copies and video, ADR 0029), page flips, cursor, firmware mode only. Other ids of the generation are untested. Elsewhere the CPU draws. |
 | Pointer (PS/2 port) | `kernel/src/mouse.rs` | HW (Latitude 7490 touchpad), QEMU | Mouse protocol; a laptop touchpad answers as one. No gestures or scrolling from the touchpad. |
 | Keyboard (PS/2) | i8042 via IO-APIC | HW | Laptop keyboards are almost always PS/2 behind the EC. Absence of an i8042 is tolerated. |
 | Keyboard (USB) | xHCI + HID boot protocol (`kernel/src/usb`) | QEMU | Root-port devices present at boot only. |
@@ -34,7 +34,8 @@ The production `cargo xtask installer` image contains none of this.
 | virtio-blk | `virtio_blk.rs` | QEMU | |
 | Ethernet (Intel e1000e) | `kernel/src/net/e1000e.rs` | HW (I219-LM `8086:15d7`), QEMU (82574L) | DHCP and ping only, no sockets yet (ADR 0018). I217/I218 and other I219 ids are untested. |
 | Serial | 16550 COM1 | HW if present | |
-| CPU clocks | `/sys/cpu` (read only) | HW (AMD fam 15h) | |
+| CPU clocks | `/sys/cpu`, `cpustate.rs` | HW (i7-8650U HWP; AMD fam 15h read only) | Intel hardware P-states are turned on (`nohwp` leaves them alone). Elsewhere read only. |
+| Sound | `kernel/src/audio` (ADR 0028) | HW (ALC256 on `8086:9d71`; not yet heard by anyone), QEMU | Intel HD Audio playback: speaker and headphone socket. No recording, no AMD ACP, no HDMI. |
 | Power | QEMU ports, i8042/0xCF9 reset | QEMU only | ACPI S5 (FADT PM1 + DSDT `_S5`) and RESET_REG implemented; not yet confirmed on hardware. |
 
 ## Installing onto the laptop's internal disk
@@ -67,6 +68,10 @@ PHY, linked at 1000 on this laptop. The driver now reapplies the PHY's low-power
 bits after the reset and falls back to 100 if that does not work (ADR 0018); **the link is at
 1000 Mbit/s again with that image (2026-12-11, reported by the user).** `/sys/net` ends with a log of
 what was tried.
+
+`/sys/stuck` lists any processor that stopped taking timer ticks (interrupts off for more than 4 s)
+and where it was; `none` is the healthy answer. The other processors keep running, so it can be
+read over SSH.
 
 `cat /sys/net` shows the state. With no lease: `wire_sent` 0 means the chip does not transmit;
 `wire_sent` counting up with `dhcp_replies` 0 means nothing answers; `dhcp_replies` above 0 means the
@@ -133,7 +138,7 @@ failed": its initramfs carried a second system inside the 32 MiB kernel heap); f
     (CDC-ECM/ASIX/Realtek, for machines without a port) and Realtek r8169. Wi-Fi needs firmware
     blobs: the Latitude 7490's Intel 8265 works with WPA2-Personal (ADR 0023: it joins, gets an
     address and serves SSH); MT7922 and Intel 9560 are not planned.
-11. **Audio** (Intel HDA, AMD ACP/Ryzen audio), **Bluetooth** (USB btusb), **webcam** (UVC),
+11. **Audio** (Intel HDA is done; AMD ACP/Ryzen audio, HDMI, recording), **Bluetooth** (USB btusb), **webcam** (UVC),
     **SD card reader** (Realtek USB/PCI), **fingerprint reader**: low priority.
 12. **Security / robustness.** SMEP/SMAP, guard pages on kernel stacks, Secure Boot signing
     (shim + MOK), bounds checks on device-supplied sizes in drivers.

@@ -8,6 +8,21 @@ checklists as things land.
 
 ## Status
 
+**Video and sound work, YouTube included** (2026-12-14, ADR 0028). On the laptop a watch page
+plays 480p in the maximized window at 30 of 30 frames a second and 1080p at 24 of 24, with no
+audio underruns. Video plays through Media Source Extensions only (not a plain `<video src>`),
+decoded on the processor; there is no AV1 and no DRM. YouTube's home and watch pages render.
+On Intel graphics the decoded frames are converted and stretched by the GPU (ADR 0029).
+Sound is audible on the laptop's speaker (confirmed by the user, 2026-12-17). Signed in to a Google
+account, YouTube plays on the laptop again (see "Known issues").
+
+**A page can have the whole screen** (2026-12-14): element full screen is on
+(`ENABLE_FULLSCREEN_API`), the window asks the desktop for the screen without frame or panel, and
+Escape leaves. `navigator.platform` now says `Linux x86_64` (it was empty) and
+`outerWidth`/`outerHeight` the window's size (they were 0). On the laptop it works (confirmed by
+the user), but video in full screen drops frames and plays slowly (see "Known issues"). The
+current kernel is marked good (`kupdate --good`, user, 2026-12-17).
+
 **There is a working browser** (2026-12-13, in QEMU and on the Latitude 7490). `browser` opens a window on the
 desktop with an address bar, back, forward and reload, and takes mouse, wheel and keyboard. Over
 HTTPS it loaded example.com, a Wikipedia article, Hacker News and a GitHub repository page, the
@@ -34,10 +49,28 @@ sandbox between them.
 To be fixed or explained; missing features are listed further down.
 
 **Pages**
-- [ ] YouTube's home page stays at grey placeholders (seen on the laptop). The user also saw it crash
-      with the first build; no crash there since the fixes below, but no cause was tied to that
-      report. Not diagnosed. A first step would be to print the page's console messages (WebKit's
-      `LogsPageMessagesToSystemConsole` preference) and look for a JavaScript error or a missing API.
+- [ ] **Full-screen video is slow** (user, 2026-12-17, on the laptop, YouTube): the frame rate
+      drops a lot during playback in full screen. Not yet investigated. Suspects: the full-screen
+      frame is 1920x1080 (every page repaint is a full-screen CPU paint and upload, where the
+      window case is smaller), the video's GPU path may not apply to the full-screen layer, or the
+      page's own scaling. Start with `BROWSER_MEDIA_STATS=1` (dropped vs shown frames, GPU vs CPU
+      path) and `/sys/cpustat`/`/sys/gpustat` while a video plays full screen.
+- [ ] **The browser flickers every little while** (user, 2026-12-17, seen on YouTube only; other
+      sites not tried). Not yet investigated. Unknown whether it is the page, the window being
+      repainted or flipped (partial frames, a missing flip, the cursor) or the GPU path. Try other
+      sites first, then watch `/sys/gpu` counters and screenshots (`guictl screenshot`) around a
+      flicker.
+- [x] YouTube stopped after about a minute of video with "Something went wrong" (2026-12-14, on
+      the laptop, signed out). The server answered `STREAM_PROTECTION_STATUS` 3 and sent no more
+      media: it rejected the player's proof-of-origin token. A stock Firefox ESR on the same
+      network stopped the same way, so it was not specific to the port. **Fixed on the user's
+      side**: the user could reproduce it on the laptop, and signing in to a Google account
+      made it play (2026-12-17). Probably YouTube treated the signed-out sessions from that
+      address as suspicious (dozens of test sessions); keep signed-out test runs few.
+- [ ] The user saw YouTube crash with the first build; no crash since, but no cause was tied to
+      that report.
+- [ ] One playback stall of about 1.8 s in QEMU, at the time `sntp` first stepped the clock. It did
+      not happen when the browser started later. Cause not confirmed.
 - [ ] copy.sh/v86: the machine list shows, but booting the Linux image in the emulator stopped at
       "Booting the kernel" with 0.0 mIPS (seen in QEMU before the `Loop` fix; not retried since).
       Not diagnosed.
@@ -81,8 +114,10 @@ To be fixed or explained; missing features are listed further down.
   certificate or go on anyway.
 - Emoji, Chinese, Japanese, Korean and other scripts DejaVu lacks show as boxes (it covers Latin,
   Greek, Cyrillic, Arabic and Hebrew).
-- Video, audio, WebGL, printing.
-- Painting is on the CPU (no AVX yet), so large animated pages will be slow on the laptop.
+- `<video src>` without Media Source, AV1, DRM, picture-in-picture, microphone and camera.
+- WebGL, printing.
+- Painting the page and decoding video are on the processor (no AVX yet), so large animated
+  pages will be slow on the laptop. Only the conversion and stretching of video use the GPU.
 
 ## Build and test
 
@@ -91,6 +126,7 @@ tools/webkit/build.sh          # pinned sources -> target/webkit (about 20 minut
 cargo xtask jsc-test           # JavaScript on rust_os in QEMU (tools/webkit/tests/jsc-test.js)
 cargo xtask webkit-deps-test   # the libraries on rust_os (tools/webkit/tests/deps-test.cpp)
 cargo xtask webkit-render-test # WebCore renders tools/webkit/tests/render-test.html to a PNG
+cargo xtask audio-test          # sound on QEMU's HD Audio controller, checked in a recording
 cargo xtask webkit-browser-test # the browser loads pages from a server on the host and its window
                                 # is clicked and typed into (pictures: target/webkit/browser-*.png)
 RUSTOS_MEM=2G RUSTOS_DISK_BINS="jsc=$PWD/target/webkit/jsc x.js=x.js" \
@@ -101,6 +137,7 @@ RUSTOS_MEM=2G RUSTOS_DISK_BINS="jsc=$PWD/target/webkit/jsc x.js=x.js" \
 |---|---|
 | `build-webkit.sh`, `save-patches.sh` | WebCore (and WebKit) of the `RustOS` port; edits back into patches |
 | `prepare.sh` | unpacks WebKit (with `patches/webkit`) and ICU into `target/webkit` |
+| `build-ffmpeg.sh` | the FFmpeg libraries media playback uses |
 | `run.sh` | runs a command in the `rustos-webkit` container (`--image` builds it) |
 | `rustos-cc`, `rustos-c++` | compiler and linker for rust_os programs in C and C++ |
 | `build-cxx.sh`, `build-icu.sh`, `build-jsc.sh`, `build-deps.sh` | libc++, ICU, JavaScriptCore, the libraries |
@@ -219,6 +256,18 @@ Kernel (ABI v12, ADR 0027): `socketpair`, `sendmsg`/`recvmsg` with handle passin
   (`pthread_getattr_np`).
 
 ## Porting notes
+- Video on the GPU: `media/engine/GpuVideo.cpp` speaks `/dev/gpu`'s requests
+  (`crates/gfxabi/src/proto.rs`; keep the two in step). It uploads the planes into a surface, has
+  the kernel draw them at the size shown, and wraps the result as a Cairo surface, one that nobody
+  else still holds. Without the `VIDEO` capability, for other pixel formats, or with
+  `BROWSER_NO_GPU=1`, FFmpeg's swscale does it on the processor.
+- To watch playback: run with `BROWSER_MEDIA_STATS=1` (frames decoded, dropped and painted every
+  5 s, conversion and window drawing times) and `BROWSER_CONSOLE=1` (page console messages).
+  `tools/webkit/tests/media.html` exercises Media Source with clips served beside it (by hand: it
+  is not part of an xtask test).
+- A WebM initialisation segment alone does not open in FFmpeg: the demuxer appends an empty
+  Cluster. Opus priming samples are trimmed only at the start of the stream, not at every cluster.
+- Engine sources need `config.h` first, or WebCore's `new`/`delete` macros do not compile.
 - A process may pass a connection that already has handles queued on it. The kernel refused that
   with `Loop` (to prevent cycles), WebKit printed "Error sending IPC message: error" and the load
   hung: mostly with a warm cache, when answers are queued before the other end is handed over. The

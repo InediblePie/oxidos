@@ -12,8 +12,9 @@
 //!   task with a Blocked -> Ready compare-exchange, so exactly one party enqueues it.
 //! * A task may be woken and picked up by another CPU while its own CPU is still switching away
 //!   from it. `Task::on_cpu` covers that window: it is set when a CPU starts running the task and
-//!   cleared by the *next* task on that CPU once the old stack pointer has been saved; a CPU that
-//!   pops a task with `on_cpu` set waits for it. Dead tasks are only freed when `on_cpu` is clear.
+//!   cleared by the *next* task on that CPU once the old stack pointer has been saved. Such a
+//!   task is queued only on that CPU, and stealing skips it, so no CPU ever waits for another to
+//!   finish a switch (waiting could form a ring). Dead tasks are only freed when `on_cpu` is clear.
 //!
 //! Lock order (outermost first): `WaitQueue::q` / futex lists -> `SLEEPERS` -> a run queue ->
 //! heap. Two run queues are never locked at once.
@@ -405,7 +406,19 @@ fn pick_cpu(t: &Task) -> &'static PerCpu {
 fn enqueue(t: Arc<Task>) {
     let _irq = IrqGuard::new();
     let me = percpu::this_cpu();
-    let target = pick_cpu(&t);
+    let mut target = pick_cpu(&t);
+    // A task that is still switching away (woken as it went to sleep) stays on that CPU's queue:
+    // any other CPU would have to wait for it, and CPUs waiting like that for each other in a
+    // ring never move again. Stealing already passes it over.
+    let mut spare = None;
+    if t.on_cpu.load(Ordering::Acquire) {
+        let own = percpu::cpu(t.last_cpu.load(Ordering::Relaxed)).expect("a running task without a cpu");
+        if own.id != target.id {
+            // The one that would have taken it can steal it once it has left.
+            spare = Some(target);
+            target = own;
+        }
+    }
     {
         let mut rq = target.sched.rq.lock();
         rq.push_back(t);
@@ -420,6 +433,9 @@ fn enqueue(t: Arc<Task>) {
             // This CPU is idle, so we are in an interrupt handler: its exit will schedule.
             me.sched.request_resched();
         }
+    }
+    if let Some(spare) = spare.filter(|c| c.id != me.id && !c.sched.busy.load(Ordering::Relaxed)) {
+        crate::smp::kick(spare);
     }
 }
 
@@ -488,6 +504,13 @@ fn steal(me: &PerCpu) -> Option<Arc<Task>> {
     None
 }
 
+static TAKEN_TOO_EARLY: AtomicU64 = AtomicU64::new(0);
+
+/// Times a CPU picked a task that another CPU had not switched away from yet (should be never).
+pub fn taken_too_early() -> u64 {
+    TAKEN_TOO_EARLY.load(Ordering::Relaxed)
+}
+
 pub fn schedule() {
     let _irq = IrqGuard::new();
     let cpu = percpu::this_cpu();
@@ -527,7 +550,11 @@ pub fn schedule() {
         cur.set_state(State::Running);
         return;
     }
-    // Another CPU may still be switching away from `next` (it was woken first); wait for it.
+    // `enqueue` and `steal` never hand a CPU a task that another one is still running; if that
+    // ever breaks, waiting beats resuming a stale stack (and the self-test sees the count).
+    if next.on_cpu.load(Ordering::Acquire) {
+        TAKEN_TOO_EARLY.fetch_add(1, Ordering::Relaxed);
+    }
     while next.on_cpu.load(Ordering::Acquire) {
         crate::smp::service_tlb();
         core::hint::spin_loop();

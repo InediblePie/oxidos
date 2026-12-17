@@ -49,6 +49,8 @@ public:
     virtual void needsDisplay(int x, int y, int width, int height) = 0;
     virtual void stateChanged() = 0;
     virtual void cursorChanged(Cursor) { }
+    // An element of the page is to have the whole screen, or no longer is.
+    virtual void fullScreenChanged(bool) { }
     // The main resource has been loaded and laid out, or `error` says why it was not.
     virtual void loadFinished(const std::string& error) { }
 };
@@ -77,6 +79,8 @@ public:
     virtual void wheel(int x, int y, float deltaX, float deltaY) = 0;
     // A key pressed and released.
     virtual void key(const Key&) = 0;
+    // Ask the page to give up the whole screen.
+    virtual void exitFullScreen() = 0;
 };
 
 // The engine runs its web and network processes from this same program: call this first in

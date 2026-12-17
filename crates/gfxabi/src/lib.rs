@@ -10,7 +10,9 @@
 extern crate alloc;
 
 pub mod input;
+pub mod pixels;
 pub mod proto;
 mod rect;
 
+pub use pixels::Frame;
 pub use rect::Rect;

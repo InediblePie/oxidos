@@ -65,6 +65,12 @@ pub fn is_guard_address(addr: u64) -> bool {
     addr >= REGION && addr < end && (addr - REGION) % SLOT < 4096
 }
 
+/// The end of the kernel stack `addr` is in, if it is in one of these.
+pub fn top_of(addr: u64) -> Option<u64> {
+    let end = NEXT.load(Ordering::Relaxed);
+    (addr >= REGION && addr < end).then(|| REGION + ((addr - REGION) / SLOT + 1) * SLOT)
+}
+
 /// Physical frames currently held by kernel stacks (live or pooled) and the page tables mapping
 /// them. Stacks are never given back to the frame allocator, so leak checks add this to
 /// `pmm::free_frames()`.

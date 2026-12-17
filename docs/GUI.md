@@ -22,6 +22,10 @@ side for half the screen. Drag the right or bottom edge (or their corner) to res
 double-click a title bar to maximize. The buttons at the right of a title bar minimize, maximize
 and close.
 
+A program can ask for the whole screen (the browser does when a page's full-screen button is
+used): its window has no frame then and the panel is hidden. Escape leaves it in the browser.
+Alt+M and dragging do nothing to such a window.
+
 The panel has the Start menu, the pinned programs, the windows (clicking the focused one
 minimizes it), a graph of processor use, the network state and the clock with a calendar. The
 desktop has icons (double-click) and a menu on the right button.
@@ -89,7 +93,7 @@ text area, `gui::chooser` picks files, `gui::prefs` has the user's units; `ui.ca
 program            draws into one of its window's two surfaces (CPU)
    | loopback TCP: "frame ready", "frame shown", pointer, keys
 startgui           composes: wallpaper, windows, frames, panel
-   | /dev/gpu: fill, copy, present, cursor          /dev/input: keys, pointer
+   | /dev/gpu: fill, copy, scale, video, present    /dev/input: keys, pointer
 kernel/src/gpu     checks and clips; surfaces; owner
    Backend         soft (any framebuffer) | intel (Gen9)
 ```
@@ -101,8 +105,21 @@ kernel/src/gpu     checks and clips; surfaces; owner
 - `programs/std/lib/gui`: devices, drawing, fonts, window protocol, widgets.
 - `programs/std/bin/guiserver`: the display server.
 
-A driver for other hardware implements `gpu::Backend` (attach a surface, fill and copy, present,
-optionally a cursor) and is selected in `gpu::start`.
+A driver for other hardware implements `gpu::Backend` (attach a surface, draw, present,
+optionally a cursor) and is selected in `gpu::start`. Operations it cannot do it hands to the
+CPU implementations on `Surface`.
+
+## Drawing without the screen
+Any program may open `/dev/gpu`, create surfaces and draw on them (`gui::device::Gpu`); only
+root takes the screen. Besides `Fill` and `Copy` there are (ADR 0029):
+
+- `Blit`: a part of one surface stretched over a rectangle of another, filtered, optionally
+  blended (premultiplied alpha).
+- `Video`: a 4:2:0 frame (I420 or NV12) lying in a surface's bytes, converted to RGB and
+  stretched.
+
+`Info::caps` says which the hardware does (`SCALE`, `VIDEO`); without it the kernel does them on
+the processor. `gputest` checks and times them.
 
 Host tests:
 `cargo test -p gfxabi -p igpu`, and in `programs/std`,
@@ -113,7 +130,8 @@ and `cargo test -p picture`.
 - One screen, in the mode the firmware set. No external displays or suspend. Backlight control
   needs the Intel driver.
 - The session needs root and runs its programs as root.
-- Only fills and copies are accelerated; the driver polls instead of using interrupts.
+- Windows are composed with fills and copies only, though the hardware also scales; the driver
+  polls instead of using interrupts, and waits for each request.
 - The clipboard holds text only; no drag and drop; US keyboard layout; a terminal does not
   re-wrap on resize.
 - A touchpad is used as a PS/2 mouse: no gestures and no two-finger scrolling.

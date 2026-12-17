@@ -42,6 +42,8 @@ _M1(exp) _M1(exp2) _M1(expm1) _M1(log) _M1(log2) _M1(log10) _M1(log1p)
 _M1(sqrt) _M1(cbrt) _M1(fabs) _M1(floor) _M1(ceil) _M1(round) _M1(trunc) _M1(rint)
 _M2(pow) _M2(atan2) _M2(fmod) _M2(hypot) _M2(fmin) _M2(fmax) _M2(copysign)
 _M1(asinh) _M1(acosh) _M1(atanh) _M1(erf) _M1(erfc) _M1(tgamma) _M1(lgamma) _M1(nearbyint)
+/* Bessel functions (XSI). */
+_M1(j0) _M1(j1) _M1(y0) _M1(y1)
 _M2(remainder) _M2(nextafter) _M2(fdim)
 double fma(double, double, double); float fmaf(float, float, float);
 double scalbn(double, int); float scalbnf(float, int);

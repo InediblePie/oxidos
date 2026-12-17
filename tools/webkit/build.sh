@@ -11,6 +11,7 @@ docker image inspect rustos-webkit >/dev/null 2>&1 || tools/webkit/run.sh --imag
 [ -f target/webkit/icu-out/lib/libicuuc.a ] || tools/webkit/run.sh tools/webkit/build-icu.sh
 tools/webkit/run.sh tools/webkit/build-jsc.sh
 [ -f target/webkit/deps/lib/libcairo.a ] && [ -f target/webkit/deps-test ] || tools/webkit/run.sh tools/webkit/build-deps.sh
+[ -f target/webkit/deps/lib/libavcodec.a ] || tools/webkit/run.sh tools/webkit/build-ffmpeg.sh
 tools/webkit/run.sh llvm-strip -o target/webkit/jsc target/webkit/jsc-build/bin/jsc
 tools/webkit/run.sh tools/webkit/build-webkit.sh browser renderpage
 tools/webkit/run.sh llvm-strip -o target/webkit/browser target/webkit/webkit-build/bin/browser

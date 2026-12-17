@@ -553,6 +553,8 @@ pub fn webkit_browser_test() {
     // window) is clicked and typed into, which the page reports to the server.
     let window = format!("startgui \"browser {site}/network-test.html\" \"sh /root/probe.sh\" &");
     let hopping = format!("startgui \"browser {site}/hop.html\" &");
+    // A page that asks for the whole screen when clicked, and Escape to take it back.
+    let full = format!("startgui \"browser {site}/fullscreen.html\" &");
     let commands = [
         "sleep 3",
         &network,
@@ -566,6 +568,17 @@ pub fn webkit_browser_test() {
         "guictl screenshot /root/window.png",
         "sleep 2",
         "ps",
+        "guictl quit",
+        "sleep 2",
+        "cat /tmp/gui.log",
+        "rm /tmp/gui.log",
+        &full,
+        "sleep 20",
+        "guictl move 400 400 click",
+        "sleep 6",
+        "guictl screenshot /root/full.png",
+        "guictl type '\\e'",
+        "sleep 6",
         "guictl quit",
         "sleep 2",
         "cat /tmp/gui.log",
@@ -597,13 +610,18 @@ pub fn webkit_browser_test() {
     if !reported.lines().any(|l| l == "typed hello") {
         die(&format!("webkit-browser-test: what was typed in the window did not reach the page (console: target/webkit-browser-test.console.log); the server heard: {reported:?}"));
     }
+    // "full-WxH-of-WxH": the page had the whole screen, and gave it back.
+    let whole = reported.lines().any(|l| l.strip_prefix("typed full-").and_then(|r| r.split_once("-of-")).is_some_and(|(page, screen)| page == screen));
+    if !whole || !reported.lines().any(|l| l == "typed left-true") {
+        die(&format!("webkit-browser-test: a page did not get the whole screen and give it back; the server heard: {reported:?}"));
+    }
     if !reported.lines().any(|l| l == "typed hopped") {
         die(&format!("webkit-browser-test: moving from site to site stopped short; the server heard: {reported:?}"));
     }
-    for (file, name) in [("/root/net.png", "browser-network.png"), ("/root/page.png", "browser-page.png"), ("/root/window.png", "browser-window.png")] {
+    for (file, name) in [("/root/net.png", "browser-network.png"), ("/root/page.png", "browser-page.png"), ("/root/window.png", "browser-window.png"), ("/root/full.png", "browser-full-screen.png")] {
         save_picture(&img, file, &root().join("target/webkit").join(name), "webkit-browser-test");
     }
-    println!("xtask: webkit-browser-test PASSED (pages load over HTTP and run on rustos without root, the window takes clicks and keys and moves between sites; pictures in target/webkit/)");
+    println!("xtask: webkit-browser-test PASSED (pages load over HTTP and run on rustos without root, the window takes clicks and keys, gives a page the whole screen and moves between sites; pictures in target/webkit/)");
 }
 
 /// Copy a PNG out of a test disk, failing if there is none worth the name.

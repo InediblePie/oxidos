@@ -316,7 +316,10 @@ is not secure. Order matters: each step needs the one before.
 - [x] Kernel statistics (`/sys/cpustat`, `gpustat`, `iostat`, `procstat`), backlight control
 - [ ] Confirm sensors, graphics figures and backlight on the Latitude 7490
 - [ ] Battery indicator (needs an ACPI AML interpreter)
-- [ ] Web browser (its own project)
+- [x] Web browser (its own project, ADR 0026, `docs/BROWSER.md`)
+- [x] Sound (`/dev/audio`, Intel HD Audio) and video in the browser; YouTube plays (ADR 0028)
+- [x] GPU scaling, blending and colour conversion (the Gen9 render engine, ADR 0029)
+- [ ] Hardware video decoding (the Gen9 VCS engine)
 
 ## Standing tasks
 - [ ] Keep `docs/DESIGN.md` and `docs/ABI.md` in sync with code

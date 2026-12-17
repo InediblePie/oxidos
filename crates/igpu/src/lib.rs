@@ -5,6 +5,11 @@
 
 #![cfg_attr(not(test), no_std)]
 
+extern crate alloc;
+
+pub mod render;
+mod shaders;
+
 use gfxabi::Rect;
 
 /// PCI device ids of the graphics this driver is for: generation 9 and 9.5.
@@ -146,7 +151,16 @@ pub const CONTEXT_TAIL: usize = 7;
 /// the image; `ring` the ring's global GTT address and size; `directories` the four page
 /// directories of the 32-bit per-process address space.
 pub fn context_state(state: &mut [u32], ring: u32, ring_bytes: u32, directories: [u64; 4]) {
-    let reg = |r: u32| BCS_BASE + r;
+    engine_context(state, BCS_BASE, 0x200, ring, ring_bytes, directories);
+}
+
+/// The same for the render engine, whose last register asks for slices (0: the usual).
+pub fn render_context_state(state: &mut [u32], ring: u32, ring_bytes: u32, directories: [u64; 4]) {
+    engine_context(state, render::RCS_BASE, 0x0C8, ring, ring_bytes, directories);
+}
+
+fn engine_context(state: &mut [u32], base: u32, last: u32, ring: u32, ring_bytes: u32, directories: [u64; 4]) {
+    let reg = |r: u32| base + r;
     let mut at = 0;
     let mut put = |v: u32| {
         state[at] = v;
@@ -192,7 +206,7 @@ pub fn context_state(state: &mut [u32], ring: u32, ring_bytes: u32, directories:
         put(MI_NOOP);
     }
     put(MI_LOAD_REGISTER_IMM | MI_LRI_FORCE_POSTED | 1);
-    put(reg(0x200));
+    put(reg(last));
     put(0);
     put(MI_BATCH_BUFFER_END);
 }
@@ -268,6 +282,14 @@ mod tests {
         assert_eq!((s[50], s[51]), (0x22270, 0x1000)); // PDP0 last
         assert_eq!(s[65], 0x1100_1001);
         assert_eq!(s[68], 0x0500_0000);
+    }
+
+    #[test]
+    fn render_context_image() {
+        let mut s = [0u32; 1024];
+        render_context_state(&mut s, 0xF800_0000, 16384, [0x1000, 0x2000, 0x3000, 0x4000]);
+        assert_eq!((s[2], s[34]), (0x2244, 0x23A8));
+        assert_eq!((s[65], s[66]), (0x1100_1001, 0x20C8));
     }
 
     #[test]

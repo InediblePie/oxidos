@@ -189,10 +189,29 @@ pub fn class_name(class: u8, subclass: u8) -> &'static str {
         (0x06, 0x00) => "host bridge",
         (0x06, 0x01) => "isa bridge",
         (0x06, 0x04) => "pci bridge",
+        (0x04, 0x01) | (0x04, 0x03) => "audio device",
         (0x06, _) => "bridge",
         (0x0C, 0x03) => "usb controller",
         _ => "other",
     }
+}
+
+/// `/sys/pci`: every function with its id, class and first memory BAR.
+pub fn report() -> alloc::string::String {
+    use core::fmt::Write;
+    let mut out = alloc::string::String::new();
+    for d in enumerate() {
+        let _ = write!(
+            out,
+            "{:02x}:{:02x}.{} {:04x}:{:04x} class {:02x}{:02x}{:02x}",
+            d.addr.bus, d.addr.dev, d.addr.func, d.vendor, d.device, d.class, d.subclass, d.prog_if
+        );
+        if let Some(bar) = d.bar_mem(0) {
+            let _ = write!(out, " bar0 {bar:#x}");
+        }
+        let _ = writeln!(out, " {}", class_name(d.class, d.subclass));
+    }
+    out
 }
 
 pub fn init() -> Vec<Device> {

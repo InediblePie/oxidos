@@ -2,6 +2,10 @@
 #define _ASSERT_H
 #include <stdio.h>
 #include <stdlib.h>
+/* C11 spells it as a keyword with a macro here; C++ and C23 have the word built in. */
+#if !defined(__cplusplus) && (!defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L)
+#define static_assert _Static_assert
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif

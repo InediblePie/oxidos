@@ -427,6 +427,93 @@ const TESTS: &[Test] = &[
         crate::pmm::free_frame(fa);
         crate::pmm::free_frame(fb);
     }),
+    ("tasks woken while still leaving their cpu do not deadlock the scheduler", || {
+        // A wake that lands while the sleeper is still switching away once let another cpu take
+        // it and wait, and cpus waiting like that for each other in a ring never moved again.
+        // So: many tasks going to sleep at odd moments, all woken at once, again and again.
+        use alloc::sync::Arc;
+        use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        fn jitter(seed: &mut u64, most: u64) {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            for _ in 0..*seed % most {
+                core::hint::spin_loop();
+            }
+        }
+        let cpus = crate::percpu::count();
+        for tasks in [cpus + 1, 2 * cpus, 4 * cpus] {
+            let shared = Arc::new((crate::sync::WaitQueue::new(), AtomicU64::new(0), AtomicBool::new(false), AtomicU64::new(0)));
+            let sleepers: alloc::vec::Vec<_> = (0..tasks)
+                .map(|n| {
+                    let shared = shared.clone();
+                    crate::sched::spawn("churn", move || {
+                        let (wq, round, stop, woken) = &*shared;
+                        let mut seed = n as u64 + 1;
+                        while !stop.load(Ordering::SeqCst) {
+                            let seen = round.load(Ordering::SeqCst);
+                            jitter(&mut seed, 300);
+                            wq.wait_until_uninterruptible(|| round.load(Ordering::SeqCst) != seen || stop.load(Ordering::SeqCst));
+                            woken.fetch_add(1, Ordering::Relaxed);
+                        }
+                    })
+                })
+                .collect();
+            let (wq, round, stop, woken) = &*shared;
+            let (end, mut seed) = (crate::time::uptime_ms() + 1000, 99);
+            while crate::time::uptime_ms() < end {
+                jitter(&mut seed, 500);
+                round.fetch_add(1, Ordering::SeqCst);
+                wq.wake_all();
+            }
+            stop.store(true, Ordering::SeqCst);
+            wq.wake_all();
+            for t in sleepers {
+                t.join();
+            }
+            assert!(woken.load(Ordering::Relaxed) > 100, "the tasks hardly ran");
+        }
+        assert_eq!(crate::sched::taken_too_early(), 0, "a task was taken while another cpu still ran it");
+    }),
+    ("watchdog: a cpu spinning with interrupts off is noticed and reported", || {
+        use alloc::sync::Arc;
+        use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+        if crate::percpu::count() == 1 {
+            return;
+        }
+        assert_eq!(crate::watchdog::report(), "none\n", "a cpu was already reported stuck");
+        let stop = Arc::new(AtomicBool::new(false));
+        // Not on the boot processor: it keeps the clock, without which nothing here would wake.
+        let spinner = loop {
+            let (stop2, placed) = (stop.clone(), Arc::new(AtomicU8::new(0)));
+            let placed2 = placed.clone();
+            let task = crate::sched::spawn("stuck", move || {
+                let _irq = crate::sync::IrqGuard::new();
+                let elsewhere = crate::percpu::this_cpu().id != 0;
+                placed2.store(if elsewhere { 1 } else { 2 }, Ordering::SeqCst);
+                while elsewhere && !stop2.load(Ordering::Relaxed) {
+                    // Others must still be able to change page tables meanwhile.
+                    crate::smp::service_tlb();
+                    core::hint::spin_loop();
+                }
+            });
+            while placed.load(Ordering::SeqCst) == 0 {
+                crate::sched::sleep_ms(10);
+            }
+            if placed.load(Ordering::SeqCst) == 1 {
+                break task;
+            }
+            task.join();
+        };
+        let t0 = crate::time::uptime_ms();
+        while crate::watchdog::report() == "none\n" && crate::time::uptime_ms() - t0 < 15000 {
+            crate::sched::sleep_ms(100);
+        }
+        let report = crate::watchdog::report();
+        stop.store(true, Ordering::Relaxed);
+        spinner.join();
+        assert!(report.contains("stopped ticking") && report.contains("interrupts off"), "no report: {report}");
+    }),
     ("initramfs contains /bin/hello as an ELF", || {
         let f = crate::initramfs::find("/bin/hello").expect("no /bin/hello");
         assert_eq!(&f[..4], b"\x7fELF");

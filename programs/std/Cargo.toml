@@ -34,6 +34,7 @@ lineedit = { path = "../../crates/lineedit" }
 picture = { path = "../../crates/picture" }
 rfs = { path = "../../crates/rfs" }
 rld = { path = "../../crates/rld" }
+sound = { path = "../../crates/sound" }
 shlang = { path = "../../crates/shlang" }
 sntp = { path = "../../crates/sntp" }
 svc = { path = "../../crates/svc" }

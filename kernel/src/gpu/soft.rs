@@ -54,6 +54,8 @@ impl Backend for Soft {
             match *op {
                 Op::Fill { dst, rect, color } => dst.fill(rect, color),
                 Op::Copy { dst, src, rect, sx, sy } => dst.copy_from(rect, src, sx, sy),
+                Op::Blit { dst, src, rect, from, over } => dst.blit_from(rect, src, from, over),
+                Op::Video { dst, src, rect, from, frame } => dst.video_from(rect, src, from, &frame),
             }
         }
         Ok(())

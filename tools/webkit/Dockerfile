@@ -16,7 +16,7 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/* \
     done > /etc/apt/sources.list.d/snapshot.list \
  && printf 'Acquire::Check-Valid-Until "false";\nAcquire::Retries "5";\nAPT::Install-Recommends "false";\n' > /etc/apt/apt.conf.d/90rustos \
  && apt-get update \
- && apt-get install -y clang-21 lld-21 llvm-21 cmake ninja-build make ruby gperf perl python3 unifdef bison flex file patch xz-utils meson pkgconf \
+ && apt-get install -y clang-21 lld-21 llvm-21 cmake ninja-build make ruby gperf perl python3 unifdef bison flex file patch xz-utils meson pkgconf nasm \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin \
  && for t in clang clang++ ld.lld llvm-ar llvm-ranlib llvm-objcopy llvm-strip llvm-nm llvm-readelf; do ln -sf /usr/lib/llvm-21/bin/$t /usr/local/bin/$t; done \
  && dpkg-query -W -f '${Package}=${Version}\n' | sort > /usr/share/rustos-webkit-versions.txt

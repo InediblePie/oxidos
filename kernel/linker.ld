@@ -16,6 +16,7 @@ SECTIONS
     __kernel_start = .;
 
     .text : { *(.text .text.*) } :text
+    __text_end = .;
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
     .rodata : { *(.rodata .rodata.*) } :rodata

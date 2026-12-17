@@ -1,5 +1,5 @@
 //! Device filesystem: `/dev/console`, `null`, `zero`, `random`, `urandom`, `clock`,
-//! `wlan`, `gpu`, `gpubuf`, `input`.
+//! `wlan`, `gpu`, `gpubuf`, `input`, `audio`, `audioctl`.
 
 use super::*;
 
@@ -19,15 +19,20 @@ enum Dev {
     Clock,
     /// The wireless card (`wlan::open`): commands and the log, or the daemon's messages.
     Wlan,
-    /// The display and drawing (`gpu`, ADR 0024): root only.
+    /// The display and drawing (`gpu`, ADR 0024): anyone may draw on surfaces of their own,
+    /// only root may take the screen.
     Gpu,
     /// Maps a surface for whoever knows its key.
     GpuBuf,
     /// Keyboard and pointer (`input`): root only.
     Input,
+    /// Sound out (`audio`, ADR 0028): every open file is a stream that the kernel mixes.
+    Audio,
+    /// The master volume: read it, or write `volume N` / `mute on|off`.
+    AudioControl,
 }
 
-const DEVICES: [(&str, Dev); 11] = [
+const DEVICES: [(&str, Dev); 13] = [
     ("console", Dev::Console),
     ("null", Dev::Null),
     ("zero", Dev::Zero),
@@ -39,6 +44,8 @@ const DEVICES: [(&str, Dev); 11] = [
     ("gpu", Dev::Gpu),
     ("gpubuf", Dev::GpuBuf),
     ("input", Dev::Input),
+    ("audio", Dev::Audio),
+    ("audioctl", Dev::AudioControl),
 ];
 
 struct DevRoot {
@@ -103,7 +110,7 @@ impl Inode for CharDev {
         FileKind::Char
     }
     fn mode(&self) -> u32 {
-        if matches!(self.dev, Dev::Clock | Dev::Wlan | Dev::Gpu | Dev::Input) { 0o600 } else { 0o666 }
+        if matches!(self.dev, Dev::Clock | Dev::Wlan | Dev::Input) { 0o600 } else { 0o666 }
     }
     fn read_at(&self, off: u64, buf: &mut [u8]) -> Result<usize> {
         match self.dev {
@@ -117,11 +124,14 @@ impl Inode for CharDev {
                 crate::entropy::fill(buf);
                 Ok(buf.len())
             }
-            Dev::Console | Dev::Ptmx | Dev::Wlan | Dev::Gpu | Dev::GpuBuf | Dev::Input => Err(Errno::Inval), // reached only via open_special
-            Dev::Clock => {
-                let text = match crate::rtc::unix_ns() {
-                    Some(ns) => alloc::format!("{ns}\n"),
-                    None => String::from("unset\n"),
+            Dev::Console | Dev::Ptmx | Dev::Wlan | Dev::Gpu | Dev::GpuBuf | Dev::Input | Dev::Audio => Err(Errno::Inval), // reached only via open_special
+            Dev::Clock | Dev::AudioControl => {
+                let text = match self.dev {
+                    Dev::AudioControl => crate::audio::settings(),
+                    _ => match crate::rtc::unix_ns() {
+                        Some(ns) => alloc::format!("{ns}\n"),
+                        None => String::from("unset\n"),
+                    },
                 };
                 let from = (off as usize).min(text.len());
                 let n = buf.len().min(text.len() - from);
@@ -139,7 +149,11 @@ impl Inode for CharDev {
                 crate::entropy::mix_in(buf);
                 Ok(buf.len())
             }
-            Dev::Console | Dev::Ptmx | Dev::Wlan | Dev::Gpu | Dev::GpuBuf | Dev::Input => Err(Errno::Inval),
+            Dev::Console | Dev::Ptmx | Dev::Wlan | Dev::Gpu | Dev::GpuBuf | Dev::Input | Dev::Audio => Err(Errno::Inval),
+            Dev::AudioControl => {
+                crate::audio::control(core::str::from_utf8(buf).map_err(|_| Errno::Inval)?)?;
+                Ok(buf.len())
+            }
             Dev::Clock => {
                 let text = core::str::from_utf8(buf).map_err(|_| Errno::Inval)?;
                 let mut words = text.split_whitespace();
@@ -164,6 +178,7 @@ impl Inode for CharDev {
             Dev::Gpu => Some(crate::gpu::open()),
             Dev::GpuBuf => Some(crate::gpu::open_buf()),
             Dev::Input => Some(crate::input::open()),
+            Dev::Audio => Some(crate::audio::open()),
             _ => None,
         }
     }

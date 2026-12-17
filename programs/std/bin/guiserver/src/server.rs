@@ -474,7 +474,7 @@ impl Server {
         client.content = Some(content);
         client.title = title;
         let rect = wm::keep_reachable(Rect::new(x, y, w, h), area);
-        self.stack.add(Frame { id, content: rect, resizable, minimized: false, restore: None, icon: gui::Icon::from_number(icon) });
+        self.stack.add(Frame { id, content: rect, resizable, minimized: false, restore: None, fullscreen: None, icon: gui::Icon::from_number(icon) });
         self.damage_frame(id);
         self.update_focus();
         self.damage_panel();
@@ -591,7 +591,7 @@ impl Server {
     fn maximize(&mut self, id: u32) {
         let area = self.work_area();
         let Some(f) = self.stack.get_mut(id) else { return };
-        if !f.resizable {
+        if !f.resizable || f.fullscreen.is_some() {
             return;
         }
         let old = f.extent();
@@ -606,6 +606,36 @@ impl Server {
         self.damage.add(old);
         self.damage_frame(id);
         self.resize(id, target.w, target.h);
+    }
+
+    /// Give a window the whole screen, without its frame or the panel, or put it back.
+    fn set_fullscreen(&mut self, id: u32, on: bool) {
+        let screen = self.screen;
+        let Some(f) = self.stack.get_mut(id) else { return };
+        if !f.resizable || f.fullscreen.is_some() == on {
+            return;
+        }
+        let old = f.extent();
+        let target = match f.fullscreen.take() {
+            Some(back) => back,
+            None => {
+                f.fullscreen = Some(f.content);
+                screen
+            }
+        };
+        (f.content.x, f.content.y) = (target.x, target.y);
+        self.damage.add(old);
+        self.resize(id, target.w, target.h);
+        self.damage_frame(id);
+        self.damage_panel();
+    }
+
+    /// The panel or a popup under a point. A window with the whole screen hides the panel.
+    fn shell_at(&self, x: i32, y: i32, tasks: &[Task]) -> Option<Spot> {
+        if self.stack.covers_panel() && self.shell.popup == Popup::None {
+            return None;
+        }
+        self.shell.at(x, y, tasks)
     }
 
     fn minimize(&mut self, id: u32) {
@@ -725,7 +755,7 @@ impl Server {
     /// The pointer moved with no button held: update what is highlighted.
     fn hover(&mut self, x: i32, y: i32) {
         let tasks = self.tasks();
-        let spot = self.shell.at(x, y, &tasks);
+        let spot = self.shell_at(x, y, &tasks);
         if spot != self.hover_spot {
             self.hover_spot = spot;
             self.damage_panel();
@@ -765,7 +795,7 @@ impl Server {
     fn pressed(&mut self, code: u32) {
         let (x, y) = self.pointer.at();
         let tasks = self.tasks();
-        if let Some(spot) = self.shell.at(x, y, &tasks) {
+        if let Some(spot) = self.shell_at(x, y, &tasks) {
             if code == button::LEFT {
                 self.clicked(spot);
             }
@@ -1012,6 +1042,7 @@ impl Server {
                 }
             }
             ToServer::PrefsChanged => self.apply_prefs(),
+            ToServer::Fullscreen(on) => self.set_fullscreen(id, on),
             ToServer::Commit { serial, buffer } => self.commit(id, serial, buffer),
             ToServer::Title(t) => {
                 if let Some(c) = self.clients.get_mut(&id) {
@@ -1099,7 +1130,7 @@ impl Server {
             }
             let Some(client) = self.clients.get(&f.id) else { continue };
             let Some(content) = &client.content else { continue };
-            if cover != Some(f.id) {
+            if cover != Some(f.id) && f.fullscreen.is_none() {
                 // The CPU draws over what the GPU has put there so far.
                 self.gpu.draw(&std::mem::take(&mut ops))?;
                 let hover = self.hover_button.filter(|h| h.0 == f.id).map(|h| h.1);
@@ -1126,6 +1157,7 @@ impl Server {
         }
         self.gpu.draw(&ops)?;
 
+        let panel_shown = !self.stack.covers_panel();
         let (shell, fonts, hover, snap) = (&self.shell, &self.fonts, self.hover_spot, self.snap);
         self.back.map.canvas().clipped(rect, |c| {
             if let Some(s) = snap {
@@ -1133,7 +1165,7 @@ impl Server {
                 c.rounded(outline, 12, gui::canvas::fade(theme::accent(), 60));
                 c.outline(outline, 12, theme::accent());
             }
-            if !shell.panel().intersect(&rect).is_empty() {
+            if panel_shown && !shell.panel().intersect(&rect).is_empty() {
                 shell.draw_panel(c, fonts, &tasks, hover);
             }
             if !shell.popup_area().intersect(&rect).is_empty() {

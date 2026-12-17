@@ -138,6 +138,12 @@ pub fn report() -> String {
     let _ = writeln!(s, "vendor {}\nbrand {}\nfamily {} model {} stepping {}", i.vendor, i.brand, i.family, i.model, i.stepping);
     let _ = writeln!(s, "cpus_online {}", crate::percpu::online_count());
     let _ = writeln!(s, "boot_measurement {}", summary());
+    let _ = writeln!(s, "{}", crate::cpustate::frequency_report());
+    // Whether a halted core also drops to its lowest voltage ("C1E"). Only asked on the models
+    // whose registers are known.
+    if SENSORS.get().is_some_and(|s| s.rapl) {
+        let _ = writeln!(s, "c1e {}", if rdmsr(MSR_POWER_CTL) >> 1 & 1 != 0 { "on" } else { "off" });
+    }
     if i.amd_pstates && i.family == 0x15 {
         let cur = rdmsr(MSR_PSTATE_STAT) & 0x7;
         let lim = rdmsr(MSR_PSTATE_CUR_LIM);
@@ -158,6 +164,7 @@ pub fn report() -> String {
 // ---- Live readings for `/sys/cpustat` (load, clock, temperature, power) ----------------------
 
 const MSR_THERM_STATUS: u32 = 0x19C;
+const MSR_POWER_CTL: u32 = 0x1FC;
 const MSR_TEMPERATURE_TARGET: u32 = 0x1A2;
 const MSR_PACKAGE_THERM_STATUS: u32 = 0x1B1;
 const MSR_RAPL_POWER_UNIT: u32 = 0x606;
@@ -192,6 +199,9 @@ static MHZ: [AtomicU32; MAX_CPUS] = [NONE; MAX_CPUS];
 static TEMP: [AtomicU32; MAX_CPUS] = [NONE; MAX_CPUS];
 static LAST_APERF: [AtomicU64; MAX_CPUS] = [ZERO; MAX_CPUS];
 static LAST_MPERF: [AtomicU64; MAX_CPUS] = [ZERO; MAX_CPUS];
+static LAST_TSC: [AtomicU64; MAX_CPUS] = [ZERO; MAX_CPUS];
+/// Share of its last half second each CPU was not halted, in percent, plus one (0 = unknown).
+static AWAKE: [AtomicU32; MAX_CPUS] = [NONE; MAX_CPUS];
 static COUNTDOWN: [AtomicU32; MAX_CPUS] = [NONE; MAX_CPUS];
 
 fn probe_sensors(i: &Info) -> Sensors {
@@ -292,6 +302,13 @@ pub fn tick() {
         let (a, m) = (rdmsr(MSR_APERF), rdmsr(MSR_MPERF));
         let da = a.wrapping_sub(LAST_APERF[cpu].swap(a, Ordering::Relaxed));
         let dm = m.wrapping_sub(LAST_MPERF[cpu].swap(m, Ordering::Relaxed));
+        // MPERF counts at the TSC's rate, and only while the CPU is not halted.
+        // SAFETY: every x86_64 CPU has a time stamp counter.
+        let now = unsafe { core::arch::x86_64::_rdtsc() };
+        let elapsed = now.wrapping_sub(LAST_TSC[cpu].swap(now, Ordering::Relaxed));
+        if elapsed > 0 {
+            AWAKE[cpu].store((dm as u128 * 100 / elapsed as u128).min(100) as u32 + 1, Ordering::Relaxed);
+        }
         if dm > 0 {
             let tsc_mhz = TSC_KHZ.load(Ordering::Relaxed) / 1000;
             MHZ[cpu].store((tsc_mhz as u128 * da as u128 / dm as u128) as u32, Ordering::Relaxed);
@@ -339,6 +356,9 @@ pub fn stat_report() -> String {
         let mhz = MHZ.get(c.id).map_or(0, |m| m.load(Ordering::Relaxed));
         if mhz > 0 {
             let _ = write!(out, " mhz {mhz}");
+        }
+        if let Some(a) = AWAKE.get(c.id).map(|a| a.load(Ordering::Relaxed)).filter(|&a| a > 0) {
+            let _ = write!(out, " awake_pct {}", a - 1);
         }
         if let Some(t) = TEMP.get(c.id).map(|t| t.load(Ordering::Relaxed)).filter(|&t| t > 0) {
             let _ = write!(out, " temp_c {}", t - 1);

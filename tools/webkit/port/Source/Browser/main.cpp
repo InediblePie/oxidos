@@ -54,7 +54,8 @@ private:
         m_finished = true;
         m_error = error;
         // Time for scripts that run after the load, and for the page to be painted.
-        Browser::callOnMainAfter(2, [this] { save(); });
+        const char* wait = getenv("BROWSER_WAIT");
+        Browser::callOnMainAfter(wait ? atof(wait) : 2, [this] { save(); });
     }
 
     void save()

@@ -154,6 +154,19 @@ diff -ruN a/Source/WebCore/page/ChromeClient.h b/Source/WebCore/page/ChromeClien
      virtual void postAccessibilityNotification(AccessibilityObject&, AXNotification) = 0;
      virtual void postAccessibilityNodeTextChangeNotification(AccessibilityObject*, AXTextChange, unsigned, const String&) = 0;
      virtual void postAccessibilityFrameLoadingEventNotification(AccessibilityObject*, AXLoadingEvent) = 0;
+diff -ruN a/Source/WebCore/page/NavigatorBase.cpp b/Source/WebCore/page/NavigatorBase.cpp
+--- a/Source/WebCore/page/NavigatorBase.cpp
++++ b/Source/WebCore/page/NavigatorBase.cpp
+@@ -110,6 +110,9 @@
+     return "Win32"_s;
+ #elif OS(HAIKU)
+     return "Haiku"_s;
++#elif OS(RUSTOS)
++    // What the user agent string says (UserAgentRustOS.cpp): sites compare the two.
++    return "Linux x86_64"_s;
+ #else
+     return ""_s;
+ #endif
 diff -ruN a/Source/WebCore/platform/Pasteboard.h b/Source/WebCore/platform/Pasteboard.h
 --- a/Source/WebCore/platform/Pasteboard.h
 +++ b/Source/WebCore/platform/Pasteboard.h
@@ -200,6 +213,31 @@ diff -ruN a/Source/WebCore/platform/PlatformPasteboard.h b/Source/WebCore/platfo
  #if USE(LIBWPE)
      struct wpe_pasteboard* m_pasteboard;
      int64_t m_changeCount { 0 };
+diff -ruN a/Source/WebCore/platform/graphics/MediaPlayer.cpp b/Source/WebCore/platform/graphics/MediaPlayer.cpp
+--- a/Source/WebCore/platform/graphics/MediaPlayer.cpp
++++ b/Source/WebCore/platform/graphics/MediaPlayer.cpp
+@@ -80,6 +80,10 @@
+ #endif
+ #endif // USE(GSTREAMER)
+ 
++#if PLATFORM(RUSTOS) && ENABLE(MEDIA_SOURCE)
++#include "MediaPlayerPrivateRustOS.h"
++#endif
++
+ #if USE(MEDIA_FOUNDATION)
+ #include "MediaPlayerPrivateMediaFoundation.h"
+ #endif
+@@ -348,6 +352,10 @@
+     }
+ #endif
+ 
++#if PLATFORM(RUSTOS) && ENABLE(MEDIA_SOURCE)
++    MediaPlayerPrivateRustOS::registerMediaEngine(addMediaEngine);
++#endif
++
+ #if USE(MEDIA_FOUNDATION)
+     MediaPlayerPrivateMediaFoundation::registerMediaEngine(addMediaEngine);
+ #endif
 diff -ruN a/Source/WebCore/platform/libwpe/PasteboardLibWPE.cpp b/Source/WebCore/platform/libwpe/PasteboardLibWPE.cpp
 --- a/Source/WebCore/platform/libwpe/PasteboardLibWPE.cpp
 +++ b/Source/WebCore/platform/libwpe/PasteboardLibWPE.cpp

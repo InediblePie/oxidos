@@ -1,0 +1,8 @@
+[package]
+name = "play"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sound.workspace = true
+utils.workspace = true

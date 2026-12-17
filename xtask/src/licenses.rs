@@ -167,15 +167,21 @@ pub fn notice_text() -> String {
             "licenses/browser/webkit/".into(),
         ),
         (
-            "Libraries linked into /bin/browser: ICU, zlib, libpng, libjpeg-turbo, libwebp, Brotli, FreeType, HarfBuzz, libxml2, SQLite, OpenSSL, curl, nghttp2, libpsl, pixman, fontconfig, cairo".into(),
+            "Libraries linked into /bin/browser: ICU, zlib, libpng, libjpeg-turbo, libwebp, Brotli, FreeType, HarfBuzz, libxml2, SQLite, OpenSSL, curl, nghttp2, libpsl, pixman, fontconfig, cairo, FFmpeg".into(),
             [
                 "icu", "zlib", "libpng", "libjpeg-turbo", "libwebp", "brotli", "freetype", "harfbuzz", "libxml2", "sqlite", "openssl", "curl", "nghttp2", "libpsl", "pixman",
-                "fontconfig", "cairo",
+                "fontconfig", "cairo", "ffmpeg",
             ]
             .map(|n| format!("{n} {}", ver(n)))
             .join(", "),
-            "each project's own (ICU, zlib, libpng, IJG and BSD, BSD, MIT, FreeType License, MIT, MIT, public domain, Apache-2.0, curl, MIT, MIT, MIT, MIT, LGPL-2.1 or MPL-1.1)".into(),
+            "each project's own (ICU, zlib, libpng, IJG and BSD, BSD, MIT, FreeType License, MIT, MIT, public domain, Apache-2.0, curl, MIT, MIT, MIT, MIT, LGPL-2.1 or MPL-1.1, LGPL-2.1-or-later for FFmpeg built without its GPL or nonfree parts)".into(),
             "licenses/browser/".into(),
+        ),
+        (
+            "Intel's Gen9 pixel programs (crates/igpu/src/shaders.rs, in the kernel), from the VA-API driver".into(),
+            "intel-vaapi-driver fd727a4e9cb8b2878a1e93d4dddc8dd1c1a4e0ea".into(),
+            "MIT, Copyright (c) 2010-2014 Intel Corporation".into(),
+            "licenses/intel-vaapi-driver/shaders.rs (the file's header)".into(),
         ),
         (
             "Intel 8265 Wi-Fi firmware (/lib/firmware; a binary by Intel, not built here)".into(),
@@ -284,7 +290,7 @@ pub fn install_browser(dir: &Path) {
     }
     copy_files(&license_files(&webkit.join("icu")), &dir.join("icu"));
     // SQLite has no license file: it is in the public domain.
-    for name in ["zlib", "libpng", "libjpeg-turbo", "libwebp", "brotli", "freetype", "harfbuzz", "libxml2", "openssl", "curl", "nghttp2", "libpsl", "pixman", "fontconfig", "cairo"] {
+    for name in ["zlib", "libpng", "libjpeg-turbo", "libwebp", "brotli", "freetype", "harfbuzz", "libxml2", "openssl", "curl", "nghttp2", "libpsl", "pixman", "fontconfig", "cairo", "ffmpeg"] {
         let mut files = license_files(&webkit.join("deps-src").join(name));
         // Two projects name theirs differently.
         files.extend(["LICENSE.TXT", "Copyright"].iter().map(|f| webkit.join("deps-src").join(name).join(f)).filter(|p| p.is_file()));
@@ -320,6 +326,8 @@ pub fn install(dir: &Path, toolchain: bool) {
         let d = root().join("vendor").join(format!("{}-{}", c.name, c.version));
         copy_files(&license_files(&d), &dir.join("crates").join(format!("{}-{}", c.name, c.version)));
     }
+    // The notice is the header of the file that holds the code.
+    copy_files(&[root().join("crates/igpu/src/shaders.rs")], &dir.join("intel-vaapi-driver"));
     let llvm = llvm_src();
     let parts = ["llvm", "libunwind", "libcxx", "libcxxabi", "libc", "compiler-rt"];
     if parts.iter().all(|p| llvm.join(p).join("LICENSE.TXT").exists()) {

@@ -27,7 +27,7 @@ if [ ! -d "$W/icu" ]; then
 fi
 # The libraries WebCore needs (build-deps.sh), one directory each, without the version in the name.
 for dep in zlib libpng libjpeg-turbo libwebp freetype harfbuzz libxml2 sqlite \
-    openssl curl nghttp2 brotli libpsl pixman cairo fontconfig; do
+    openssl curl nghttp2 brotli libpsl pixman cairo fontconfig ffmpeg; do
   [ -d "$W/deps-src/$dep" ] && continue
   SRC=$(cd "$R" && cargo xtask fetch "$dep")
   rm -rf "$W/deps-src/$dep.tmp" && mkdir -p "$W/deps-src/$dep.tmp"

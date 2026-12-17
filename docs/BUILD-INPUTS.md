@@ -106,6 +106,7 @@ entries.
 | `pixman` | 0.46.4 | `.sha512` of the release |
 | `cairo` | 1.18.6 | `.sha256sum` of the release |
 | `fontconfig` | 2.16.0 | computed from the download |
+| `ffmpeg` | 8.1.4 | computed from the download; release signature (key FCF986EA15E6E293A5644F10B4322F04D67658D8) checked when pinned |
 | `cacert` | 2026-12-03 | `cacert-2026-12-03.pem.sha256` on curl.se |
 
 The hashes marked "computed" pin what was downloaded; their upstream signatures were not checked.

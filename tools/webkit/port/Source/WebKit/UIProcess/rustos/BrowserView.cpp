@@ -18,6 +18,7 @@
 #include "WebFramePolicyListenerProxy.h"
 #include "WebKit2Initialize.h"
 #include "WebPageProxy.h"
+#include "WebPreferences.h"
 #include "WebProcessMain.h"
 #include "WebProcessPool.h"
 #include "WebViewRustOS.h"
@@ -30,7 +31,13 @@
 #include <WebCore/SharedBuffer.h>
 #include <WebCore/WindowsKeyboardCodes.h>
 #include <cairo.h>
+#include <stdlib.h>
 #include <string.h>
+#include "APIContentWorld.h"
+#include "APIUIClient.h"
+#include "APIUserStyleSheet.h"
+#include "WebUserContentControllerProxy.h"
+#include <WebCore/UserStyleSheet.h>
 #include <wtf/MainThread.h>
 #include <wtf/RunLoop.h>
 #include <wtf/TZoneMallocInlines.h>
@@ -129,15 +136,52 @@ WebViewRustOS::WebViewRustOS(Browser::Client& client, IntSize size)
 
 WebViewRustOS::~WebViewRustOS() = default;
 
+// The window's frame, which pages read as outerWidth and outerHeight: zero tells a page that it
+// has no window at all. The view is what is known of the window here.
+class UIClientRustOS final : public API::UIClient {
+    WTF_MAKE_TZONE_ALLOCATED_INLINE(UIClientRustOS);
+public:
+    explicit UIClientRustOS(WebViewRustOS& view)
+        : m_view(view)
+    {
+    }
+
+private:
+    void windowFrame(WebPageProxy&, Function<void(WebCore::FloatRect)>&& completionHandler) final
+    {
+        completionHandler({ { }, WebCore::FloatSize(m_view.viewSize()) });
+    }
+
+    WebViewRustOS& m_view;
+};
+
+// Where a site's styling costs far more here than the site can know. Painting is done by the
+// processor: a CSS filter is computed again every time something over it changes.
+static void addSiteStyles(WebUserContentControllerProxy& controller)
+{
+    // YouTube lays a blurred copy of the thumbnail under the player, out of sight behind the
+    // video, and blurring it took nine tenths of the time of painting each frame.
+    WebCore::UserStyleSheet sheet { ".player-container-background-image { visibility: hidden !important; }"_s,
+        WTF::URL { "rustos:site-styles"_s }, { "*://*.youtube.com/*"_s } };
+    controller.addUserStyleSheet(API::UserStyleSheet::create(WTF::move(sheet), API::ContentWorld::pageContentWorldSingleton()).get());
+}
+
 void WebViewRustOS::initialize()
 {
     auto configuration = API::PageConfiguration::create();
     configuration->setProcessPool(&sharedProcessPool());
+    // Off unless a port says so: players ask for it on a button.
+    configuration->preferences().setFullScreenEnabled(true);
+    // For debugging pages: their console on the browser's error output.
+    if (getenv("BROWSER_CONSOLE"))
+        configuration->preferences().setLogsPageMessagesToSystemConsoleEnabled(true);
     m_page = sharedProcessPool().createWebPage(*m_pageClient, WTF::move(configuration));
     m_page->setNavigationClient(makeUniqueRef<NavigationClientRustOS>(*this));
+    m_page->setUIClient(makeUnique<UIClientRustOS>(*this));
     m_page->pageLoadState().addObserver(*this);
 
     auto& pageConfiguration = m_page->configuration();
+    addSiteStyles(pageConfiguration.userContentController());
     m_page->initializeWebPage(pageConfiguration.openedSite(), pageConfiguration.initialSandboxFlags(), pageConfiguration.initialReferrerPolicy());
     if (auto* drawingArea = m_page->drawingArea())
         drawingArea->setSize(m_viewSize);
@@ -158,6 +202,27 @@ void WebViewRustOS::setViewState(OptionSet<ActivityState> state)
     m_viewState = state;
     if (changed)
         m_page->activityStateDidChange(changed);
+}
+
+// The window is what changes size; the page is told when it has it.
+void WebViewRustOS::setFullScreen(bool fullScreen)
+{
+    if (fullScreen == m_fullScreen)
+        return;
+    m_fullScreen = fullScreen;
+    m_client.fullScreenChanged(fullScreen);
+}
+
+void WebViewRustOS::enterFullScreen(CompletionHandler<void(bool)>&& completionHandler)
+{
+    setFullScreen(true);
+    completionHandler(true);
+}
+
+void WebViewRustOS::exitFullScreen(CompletionHandler<void()>&& completionHandler)
+{
+    setFullScreen(false);
+    completionHandler();
 }
 
 void WebViewRustOS::setViewNeedsDisplay(const Region& region)
@@ -372,6 +437,12 @@ private:
             WebKeyboardEvent event({ type, toModifiers(key.modifiers), MonotonicTime::now() }, text, text, name, code, identifier, key.code, key.code, key.character, false, false, system);
             page().handleKeyboardEvent(NativeWebKeyboardEvent(event));
         }
+    }
+
+    void exitFullScreen() final
+    {
+        if (auto* manager = page().fullScreenManager())
+            manager->requestExitFullScreen();
     }
 
     const Ref<WebViewRustOS> m_view;

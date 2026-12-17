@@ -1,6 +1,6 @@
 //! `/dev/gpu`.
 
-use crate::Rect;
+use crate::{Frame, Rect};
 use alloc::vec::Vec;
 
 /// Capabilities in [`Info::caps`]: what the hardware does itself. Without a bit the kernel still
@@ -12,6 +12,10 @@ pub mod caps {
     pub const FLIP: u32 = 4;
     /// The pointer is a plane of its own: `CursorImage`/`CursorMove` work.
     pub const CURSOR: u32 = 8;
+    /// [`super::Draw::Blit`] is done by the hardware.
+    pub const SCALE: u32 = 16;
+    /// [`super::Draw::Video`] is done by the hardware.
+    pub const VIDEO: u32 = 32;
 }
 
 /// Largest side of a surface.
@@ -41,6 +45,13 @@ pub enum Draw {
     Fill { dst: u32, rect: Rect, color: u32 },
     /// Copy the `rect.w` x `rect.h` pixels at (`sx`, `sy`) of `src` to `rect` of `dst`.
     Copy { dst: u32, src: u32, rect: Rect, sx: i32, sy: i32 },
+    /// Stretch the pixels of `from` (inside `src`) over `rect` of `dst`, filtered. With `over`
+    /// they are blended onto what is there (both premultiplied); otherwise they replace it.
+    /// `dst` and `src` must differ.
+    Blit { dst: u32, src: u32, rect: Rect, from: Rect, over: bool },
+    /// Convert the part `from` of a video frame held in `src`'s bytes to RGB and stretch it
+    /// over `rect` of `dst`. `dst` and `src` must differ.
+    Video { dst: u32, src: u32, rect: Rect, from: Rect, frame: Frame },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,6 +153,17 @@ impl Request {
                             put_rect(&mut o, rect);
                             put(&mut o, &[*sx as u32, *sy as u32]);
                         }
+                        Draw::Blit { dst, src, rect, from, over } => {
+                            put(&mut o, &[2, *dst, *src, u32::from(*over)]);
+                            put_rect(&mut o, rect);
+                            put_rect(&mut o, from);
+                        }
+                        Draw::Video { dst, src, rect, from, frame: f } => {
+                            put(&mut o, &[3, *dst, *src]);
+                            put_rect(&mut o, rect);
+                            put_rect(&mut o, from);
+                            put(&mut o, &[f.width, f.height, f.layout, f.colors, f.y_offset, f.y_stride, f.u_offset, f.v_offset, f.uv_stride]);
+                        }
                     }
                 }
             }
@@ -180,6 +202,26 @@ impl Request {
                         1 => {
                             let (dst, src) = (w.u32()?, w.u32()?);
                             Draw::Copy { dst, src, rect: w.rect()?, sx: w.i32()?, sy: w.i32()? }
+                        }
+                        2 => {
+                            let (dst, src, over) = (w.u32()?, w.u32()?, w.u32()? != 0);
+                            Draw::Blit { dst, src, over, rect: w.rect()?, from: w.rect()? }
+                        }
+                        3 => {
+                            let (dst, src) = (w.u32()?, w.u32()?);
+                            let (rect, from) = (w.rect()?, w.rect()?);
+                            let frame = Frame {
+                                width: w.u32()?,
+                                height: w.u32()?,
+                                layout: w.u32()?,
+                                colors: w.u32()?,
+                                y_offset: w.u32()?,
+                                y_stride: w.u32()?,
+                                u_offset: w.u32()?,
+                                v_offset: w.u32()?,
+                                uv_stride: w.u32()?,
+                            };
+                            Draw::Video { dst, src, rect, from, frame }
                         }
                         _ => return None,
                     });
@@ -239,6 +281,7 @@ impl Created {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Frame;
     use alloc::vec;
 
     #[test]
@@ -251,6 +294,14 @@ mod tests {
             Request::Draw(vec![
                 Draw::Fill { dst: 1, rect: Rect::new(-1, 2, 3, 4), color: 0xff00_1122 },
                 Draw::Copy { dst: 1, src: 2, rect: Rect::new(5, 6, 7, 8), sx: -9, sy: 10 },
+                Draw::Blit { dst: 1, src: 2, rect: Rect::new(-5, 6, 70, 80), from: Rect::new(1, 2, 3, 4), over: true },
+                Draw::Video {
+                    dst: 3,
+                    src: 4,
+                    rect: Rect::new(0, 0, 640, 360),
+                    from: Rect::new(0, 0, 320, 180),
+                    frame: Frame { width: 320, height: 180, layout: 1, colors: 3, y_offset: 0, y_stride: 320, u_offset: 57600, v_offset: 0, uv_stride: 320 },
+                },
             ]),
             Request::Present { id: 1, damage: vec![Rect::new(0, 0, 10, 10)] },
             Request::CursorImage { id: 3, hot_x: 1, hot_y: 1 },

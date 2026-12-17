@@ -23,12 +23,16 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt::Write;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use gfxabi::Rect;
+use gfxabi::{Frame, Rect};
 use gfxabi::proto::{self, Created, Draw, Info, Request};
 use surface::Surface;
 
 /// Most surface memory at one time.
 const MAX_SURFACE_BYTES: u64 = 768 * 1024 * 1024;
+/// Most that one open file of a program that is not root's may hold.
+const MAX_USER_BYTES: u64 = 128 * 1024 * 1024;
+/// Largest side and distance from the origin of a scaled copy's destination.
+const MAX_STRETCH: i32 = 16 * 1024;
 
 /// The framebuffer the boot loader set up.
 #[derive(Clone, Copy)]
@@ -60,6 +64,11 @@ pub enum Op<'a> {
     Fill { dst: &'a Surface, rect: Rect, color: u32 },
     /// `rect` is where the pixels go; they come from (`sx`, `sy`) of `src`.
     Copy { dst: &'a Surface, src: &'a Surface, rect: Rect, sx: i32, sy: i32 },
+    /// `from` (inside `src`) stretched over `rect`, which may reach outside `dst` but overlaps
+    /// it. `src` is another surface than `dst`.
+    Blit { dst: &'a Surface, src: &'a Surface, rect: Rect, from: Rect, over: bool },
+    /// The same for part of the video frame that lies (checked) in `src`'s bytes.
+    Video { dst: &'a Surface, src: &'a Surface, rect: Rect, from: Rect, frame: Frame },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -90,6 +99,11 @@ pub trait Backend: Send {
     fn draw(&mut self, ops: &[Op<'_>]) -> core::result::Result<(), Error>;
     /// Show the `damage` of a screen-sized surface. The surface may be changed again on return.
     fn present(&mut self, src: &Surface, damage: &[Rect]) -> core::result::Result<(), Error>;
+    /// The flip `present` started, if the caller has yet to wait for it. It does so without the
+    /// lock: others draw in the meantime.
+    fn take_flip(&mut self) -> Option<intel::Flip> {
+        None
+    }
     /// A `CURSOR_SIZE` square picture, only for backends with `caps::CURSOR`.
     fn cursor_image(&mut self, _s: &Surface, _hot_x: i32, _hot_y: i32) -> core::result::Result<(), Error> {
         Err(Error::Unsupported)
@@ -247,7 +261,8 @@ impl Gpu {
             return Err(Errno::Inval);
         }
         let used: u64 = self.surfaces.values().map(|o| o.surface.size()).sum();
-        if used + Surface::bytes_for(width, height) > MAX_SURFACE_BYTES {
+        let own: u64 = self.surfaces.values().filter(|o| o.file == file).map(|o| o.surface.size()).sum();
+        if used + Surface::bytes_for(width, height) > MAX_SURFACE_BYTES || (!is_root() && own + Surface::bytes_for(width, height) > MAX_USER_BYTES) {
             return Err(Errno::NoMem);
         }
         let surface = Arc::new(Surface::new(width, height).ok_or(Errno::NoMem)?);
@@ -265,11 +280,12 @@ impl Gpu {
         Ok(created)
     }
 
-    fn draw(&mut self, draws: &[Draw]) -> Result<()> {
+    fn draw(&mut self, file: u64, draws: &[Draw]) -> Result<()> {
         let mut ops = Vec::with_capacity(draws.len());
         // Only the surfaces are borrowed by `ops`: the backend is used while they are.
         let surfaces = &self.surfaces;
-        let surface = |id: u32| surfaces.get(&id).map(|o| &*o.surface).ok_or(Errno::NoEnt);
+        // Drawing is on the file's own surfaces: ids are easy to guess.
+        let surface = |id: u32| surfaces.get(&id).filter(|o| o.file == file).map(|o| &*o.surface).ok_or(Errno::NoEnt);
         for d in draws {
             match *d {
                 Draw::Fill { dst, rect, color } => {
@@ -286,6 +302,23 @@ impl Gpu {
                     let r = rect.intersect(&dst.bounds()).intersect(&src.bounds().translate(dx, dy));
                     if !r.is_empty() {
                         ops.push(Op::Copy { dst, src, rect: r, sx: r.x - dx, sy: r.y - dy });
+                    }
+                }
+                Draw::Blit { dst, src, rect, from, over } => {
+                    let (dst, src) = (surface(dst)?, surface(src)?);
+                    check_stretch(dst, src, rect, from, src.bounds())?;
+                    if rect.intersects(&dst.bounds()) {
+                        ops.push(Op::Blit { dst, src, rect, from, over });
+                    }
+                }
+                Draw::Video { dst, src, rect, from, frame } => {
+                    let (dst, src) = (surface(dst)?, surface(src)?);
+                    if !frame.fits(src.size_bytes()) {
+                        return Err(Errno::Inval);
+                    }
+                    check_stretch(dst, src, rect, from, Rect::new(0, 0, frame.width as i32, frame.height as i32))?;
+                    if rect.intersects(&dst.bounds()) {
+                        ops.push(Op::Video { dst, src, rect, from, frame });
                     }
                 }
             }
@@ -329,6 +362,10 @@ impl Gpu {
                 return Ok(info.encode());
             }
             Request::Acquire => {
+                // The screen is root's; surfaces and drawing on them are anybody's.
+                if !is_root() {
+                    return Err(Errno::Acces);
+                }
                 if self.owner != 0 && self.owner != file {
                     return Err(Errno::Again);
                 }
@@ -353,7 +390,7 @@ impl Gpu {
                 }
                 self.destroy(id);
             }
-            Request::Draw(draws) => self.draw(&draws)?,
+            Request::Draw(draws) => self.draw(file, &draws)?,
             Request::Present { id, damage } => self.present(file, id, &damage)?,
             Request::CursorImage { id, hot_x, hot_y } => {
                 if self.owner != file {
@@ -371,7 +408,12 @@ impl Gpu {
                 }
                 self.backend.cursor_move(x, y, visible);
             }
-            Request::Backlight { percent } => return Ok(self.backend.backlight(percent).to_le_bytes().to_vec()),
+            Request::Backlight { percent } => {
+                if percent != 0 && !is_root() {
+                    return Err(Errno::Acces);
+                }
+                return Ok(self.backend.backlight(percent).to_le_bytes().to_vec());
+            }
             Request::Capture { id } => {
                 let s = self.full_screen(id)?;
                 if let Err(e) = self.backend.capture(&s) {
@@ -383,6 +425,20 @@ impl Gpu {
         }
         Ok(Vec::new())
     }
+}
+
+fn is_root() -> bool {
+    crate::proc::current().is_some_and(|p| p.cred.lock().uid == 0)
+}
+
+/// A scaled copy must read inside its source and have a destination of sane size.
+fn check_stretch(dst: &Surface, src: &Surface, rect: Rect, from: Rect, source: Rect) -> Result<()> {
+    let near = |v: i32| (-MAX_STRETCH..=MAX_STRETCH).contains(&v);
+    let sane = near(rect.x) && near(rect.y) && (1..=MAX_STRETCH).contains(&rect.w) && (1..=MAX_STRETCH).contains(&rect.h);
+    if !sane || from.is_empty() || from.intersect(&source) != from || core::ptr::eq(dst, src) {
+        return Err(Errno::Inval);
+    }
+    Ok(())
 }
 
 /// `/dev/gpu`.
@@ -410,6 +466,13 @@ impl FileOps for GpuFile {
         gpu.reap();
         let reply = gpu.handle(self.id, req)?;
         *self.reply.lock() = reply;
+        let flip = gpu.backend.take_flip();
+        drop(slot);
+        // A present returns once its frame is on the screen. A flip that never happens is found
+        // by the next one.
+        if let Some(flip) = flip {
+            let _ = flip.wait();
+        }
         Ok(buf.len())
     }
 
