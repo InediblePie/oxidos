@@ -8,6 +8,16 @@ checklists as things land.
 
 ## Status
 
+**Tabs and a default search** (2026-12-17, QEMU and the laptop). The window has a strip of tabs above
+the toolbar; links with a target and `window.open` open a tab, a new tab shows a start page with a
+DuckDuckGo search box, and the address bar searches DuckDuckGo for anything that is not an address
+(`searchAddress` in `Browser/Window.cpp`, its scriptless `html` page: light for a CPU that paints
+everything). Each tab is a page of its own (its own page process: about 100-200 MiB each, so at most
+20 tabs); a tab that is not shown is hidden to its page (`visibilitychange`, timers slow down) and a
+tab that is closed ends its page (`~WebViewRustOS` calls `WebPageProxy::close`). Covered by
+`webkit-browser-test` (link opens a tab, hide/show events, clicks on tabs, `+` and crosses). Not
+done: dragging tabs, reordering, session restore, favicons.
+
 **Video and sound work, YouTube included** (2026-12-14, ADR 0028). On the laptop a watch page
 plays 480p in the maximized window at 30 of 30 frames a second and 1080p at 24 of 24, with no
 audio underruns. Video plays through Media Source Extensions only (not a plain `<video src>`),
@@ -124,7 +134,10 @@ To be fixed or explained; missing features are listed further down.
   `/bin/browser` exists). From a terminal in the desktop: `browser [ADDRESS]`.
 - The address bar takes an address, a path to a file, or words to search for (DuckDuckGo).
   Addresses get `https://`, numbered ones and `localhost` get `http://`.
-- Ctrl-L address bar, Ctrl-R reload, Ctrl-W or Ctrl-Q close, Alt-Left/Right back and forward.
+- Tabs: Ctrl-T new tab, Ctrl-W close the tab (the last one closes the browser), Ctrl-PageDown/PageUp
+  next/previous, Alt-1 to Alt-8 the first eight, Alt-9 the last; or click a tab, its cross, the
+  `+`; the middle button closes a tab. Not in a page's full screen, where keys are the page's.
+- Ctrl-L address bar, Ctrl-R reload, Ctrl-Q quit, Alt-Left/Right back and forward.
 - Without a window: `browser --screenshot ADDRESS FILE.png [WIDTH HEIGHT]`.
 - Looking at what it does (environment variables, on the processor that runs it):
   `BROWSER_MEDIA_STATS=1` every 5 s on stderr: `media:` (frames decoded, dropped, painted, conversion
@@ -142,7 +155,8 @@ To be fixed or explained; missing features are listed further down.
 
 ## What the browser still lacks
 - Drop-down menus (`<select>`), context menus, JavaScript dialogs, file choosers, downloads.
-- Copy and paste with the desktop's clipboard; tabs and more than one window; bookmarks, history.
+- Copy and paste of page content with the desktop's clipboard; more than one window; bookmarks,
+  history; a choice of search engine (it is DuckDuckGo).
 - A certificate error shows curl's message on an error page; there is no way to see the
   certificate or go on anyway.
 - Emoji, Chinese, Japanese, Korean and other scripts DejaVu lacks show as boxes (it covers Latin,

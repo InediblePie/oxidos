@@ -53,6 +53,9 @@ public:
     virtual void fullScreenChanged(bool) { }
     // The main resource has been loaded and laid out, or `error` says why it was not.
     virtual void loadFinished(const std::string& error) { }
+    // The page wants `url` in a window of its own (a link with a target, `window.open`); empty
+    // for a blank one.
+    virtual void openInNewTab(const std::string& url) { }
 };
 
 class View {
@@ -67,8 +70,12 @@ public:
     // What shows where the page has not been drawn yet (after a resize): white, or black in full
     // screen, where a white flash would be the first thing seen.
     virtual void setBackdropBlack(bool) = 0;
+    // A page that is not shown (another tab's) stops painting and its timers slow down.
+    virtual void setVisible(bool) = 0;
 
     virtual void load(const std::string& url) = 0;
+    // Shows a page made of this HTML, whose address is `about:blank`.
+    virtual void loadHTML(const std::string& html) = 0;
     virtual void goBack() = 0;
     virtual void goForward() = 0;
     virtual void reload() = 0;

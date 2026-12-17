@@ -553,6 +553,8 @@ pub fn webkit_browser_test() {
     // window) is clicked and typed into, which the page reports to the server.
     let window = format!("startgui \"browser {site}/network-test.html\" \"sh /root/probe.sh\" &");
     let hopping = format!("startgui \"browser {site}/hop.html\" &");
+    // A page whose link opens a tab; the strip's tabs, new-tab button and crosses are clicked.
+    let tabs = format!("startgui \"browser {site}/tabs.html\" &");
     // A page that asks for the whole screen when clicked, and Escape to take it back.
     let full = format!("startgui \"browser {site}/fullscreen.html\" &");
     let commands = [
@@ -563,7 +565,7 @@ pub fn webkit_browser_test() {
         "echo drawing status $?",
         &window,
         "sleep 20",
-        "guictl move 221 353 click sleep 500 type hello",
+        "guictl move 221 387 click sleep 500 type hello",
         "sleep 3",
         "guictl screenshot /root/window.png",
         "sleep 2",
@@ -583,6 +585,31 @@ pub fn webkit_browser_test() {
         "sleep 2",
         "cat /tmp/gui.log",
         "rm /tmp/gui.log",
+        &tabs,
+        "sleep 20",
+        "guictl screenshot /root/tabs-start.png",
+        "guictl move 400 300 click",
+        "sleep 8",
+        "guictl screenshot /root/tabs-two.png",
+        // The window is at (60, 40) on the 1280x800 screen: tabs at y 92, the first at x 170, the
+        // second at 390, the new-tab button at 526 (with two), the third tab's cross at 711.
+        "guictl move 170 92 click",
+        "sleep 3",
+        "guictl screenshot /root/tabs-one.png",
+        "guictl move 390 92 click",
+        "sleep 3",
+        "guictl move 526 92 click",
+        "sleep 4",
+        "guictl screenshot /root/tabs-new.png",
+        "guictl move 711 92 click",
+        "sleep 3",
+        "guictl move 491 92 click",
+        "sleep 3",
+        "guictl screenshot /root/tabs-closed.png",
+        "guictl quit",
+        "sleep 2",
+        "cat /tmp/gui.log",
+        "rm /tmp/gui.log",
         &hopping,
         "sleep 30",
         "guictl quit",
@@ -594,6 +621,10 @@ pub fn webkit_browser_test() {
     let clean = crate::usb::boot_script_with(cmd, &commands).replace('\r', "");
     drop(server.stdin.take());
     let reported = server.wait_with_output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    // First, so that a failure below can be looked at.
+    for (file, name) in [("/root/net.png", "browser-network.png"), ("/root/page.png", "browser-page.png"), ("/root/window.png", "browser-window.png"), ("/root/full.png", "browser-full-screen.png"), ("/root/tabs-start.png", "browser-tabs-start.png"), ("/root/tabs-two.png", "browser-tabs-two.png"), ("/root/tabs-one.png", "browser-tabs-one.png"), ("/root/tabs-new.png", "browser-tabs-new.png"), ("/root/tabs-closed.png", "browser-tabs-closed.png")] {
+        save_picture(&img, file, &root().join("target/webkit").join(name), "webkit-browser-test");
+    }
     need(
         &clean,
         "webkit-browser-test",
@@ -615,11 +646,21 @@ pub fn webkit_browser_test() {
     if !whole || !reported.lines().any(|l| l == "typed left-true") {
         die(&format!("webkit-browser-test: a page did not get the whole screen and give it back; the server heard: {reported:?}"));
     }
+    // The link made a tab (shown at once), the one behind it was hidden; the keys went back and forth.
+    let mut heard: Vec<&str> = reported.lines().filter_map(|l| l.strip_prefix("typed ")).filter(|l| l.starts_with("one-") || l.starts_with("two-")).collect();
+    // Opening a tab, and each switch, hide one page and show the other, in either order.
+    for pair in 0..3 {
+        if heard.len() >= pair * 2 + 2 {
+            heard[pair * 2..pair * 2 + 2].sort_unstable();
+        }
+    }
+    // Then: the link; each tab selected by a click; the new-tab button hides the second; closing the new tab shows
+    // the second again, closing that shows the first.
+    if heard != ["one-hidden", "two-loaded-visible", "one-visible", "two-hidden", "one-hidden", "two-visible", "two-hidden", "two-visible", "one-visible"] {
+        die(&format!("webkit-browser-test: the tabs did not open, hide and show as expected; the server heard: {heard:?}"));
+    }
     if !reported.lines().any(|l| l == "typed hopped") {
         die(&format!("webkit-browser-test: moving from site to site stopped short; the server heard: {reported:?}"));
-    }
-    for (file, name) in [("/root/net.png", "browser-network.png"), ("/root/page.png", "browser-page.png"), ("/root/window.png", "browser-window.png"), ("/root/full.png", "browser-full-screen.png")] {
-        save_picture(&img, file, &root().join("target/webkit").join(name), "webkit-browser-test");
     }
     println!("xtask: webkit-browser-test PASSED (pages load over HTTP and run on rustos without root, the window takes clicks and keys, gives a page the whole screen and moves between sites; pictures in target/webkit/)");
 }

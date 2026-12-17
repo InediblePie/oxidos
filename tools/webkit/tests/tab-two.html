@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>tab two</title>
+<body style="margin:0;background:#edc;color:#321;font:32px sans-serif;padding:40px">
+tab two
+<script>
+  const say = (text) => fetch(`/typed?${text}`);
+  say(`two-loaded-${document.visibilityState}`);
+  document.addEventListener('visibilitychange', () => say(`two-${document.visibilityState}`));
+</script>

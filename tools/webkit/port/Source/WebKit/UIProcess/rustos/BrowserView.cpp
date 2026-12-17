@@ -83,10 +83,10 @@ public:
 private:
     void decidePolicyForNavigationAction(WebPageProxy& page, Ref<API::NavigationAction>&& action, Ref<WebFramePolicyListenerProxy>&& listener) final
     {
-        // There is one page per window: what would open a new one is loaded in this one.
+        // What would open a new window is opened as a tab.
         if (!action->targetFrame()) {
             listener->ignore();
-            page.loadRequest(ResourceRequest { action->request() });
+            m_view.client().openInNewTab(std::string(action->request().url().string().utf8().data()));
             return;
         }
         listener->use();
@@ -134,7 +134,16 @@ WebViewRustOS::WebViewRustOS(Browser::Client& client, IntSize size)
 {
 }
 
-WebViewRustOS::~WebViewRustOS() = default;
+// A tab that is closed ends its page: the process behind it, its sound, its timers.
+WebViewRustOS::~WebViewRustOS()
+{
+    if (!m_page)
+        return;
+    m_page->pageLoadState().removeObserver(*this);
+    m_page->setNavigationClient(makeUniqueRef<API::NavigationClient>());
+    m_page->setUIClient(makeUnique<API::UIClient>());
+    m_page->close();
+}
 
 // The window's frame, which pages read as outerWidth and outerHeight: zero tells a page that it
 // has no window at all. The view is what is known of the window here.
@@ -150,6 +159,14 @@ private:
     void windowFrame(WebPageProxy&, Function<void(WebCore::FloatRect)>&& completionHandler) final
     {
         completionHandler({ { }, WebCore::FloatSize(m_view.viewSize()) });
+    }
+
+    // A link with a target, `window.open`: a tab. The page that asked gets no handle on it.
+    void createNewPage(WebPageProxy&, Ref<API::PageConfiguration>&&, Ref<API::NavigationAction>&& action, CompletionHandler<void(RefPtr<WebPageProxy>&&)>&& completionHandler) final
+    {
+        auto url = action->request().url();
+        m_view.client().openInNewTab(url.isEmpty() ? std::string() : std::string(url.string().utf8().data()));
+        completionHandler(nullptr);
     }
 
     WebViewRustOS& m_view;
@@ -363,6 +380,13 @@ private:
 
     void setBackdropBlack(bool black) final { m_backdropBlack = black; }
 
+    void setVisible(bool visible) final
+    {
+        auto state = m_view->viewState();
+        state.set(ActivityState::IsVisible, visible);
+        m_view->setViewState(state);
+    }
+
     void paint(cairo_t* context, int x, int y, int width, int height) final
     {
         IntRect rect { x, y, width, height };
@@ -383,6 +407,11 @@ private:
     void load(const std::string& url) final
     {
         page().loadRequest(ResourceRequest { WTF::URL { String::fromUTF8(url.c_str()) } });
+    }
+
+    void loadHTML(const std::string& html) final
+    {
+        page().loadData(SharedBuffer::create(byteCast<uint8_t>(std::span { html.data(), html.size() })), "text/html"_s, "UTF-8"_s, "about:blank"_s);
     }
 
     void goBack() final { page().goBack(); }
