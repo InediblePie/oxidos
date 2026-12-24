@@ -75,7 +75,7 @@ Limine hands off in 64-bit long mode with: higher-half direct map (HHDM), memory
 - **Layout:** higher-half kernel, HHDM for physical access, user space in the lower half.
 - **PMM:** bitmap allocator (`crates/mm::FrameBitmap`, host-tested) over all frames up to the highest usable address; bitmap lives at the start of the first usable region >= 1 MiB. Frames < 1 MiB and early page-table frames are reserved. **[DECIDED, M3]**
 - **Kernel virtual layout (PML4 slots):** `0xffff_8000_0000_0000` HHDM (Limine-provided, maps RAM only; MMIO/ACPI via `vmm::ensure_mapped`); `0xffff_c000_0000_0000` kernel heap (8 MiB, fixed); `0xffff_d000_...` scratch/test mappings; `0xffff_ffff_8000_0000` kernel image. User space is the lower half.
-- **VMM:** 4-level paging, per-process address spaces (`AddressSpace` owning a PML4), kernel mappings shared. Per-process area list (`mm::VmaMap`), demand paging, copy-on-write, file mappings with a page cache, an OOM killer: ADR 0004 (M14). **[DECIDED, M14]**
+- **VMM:** 4-level paging, per-process address spaces (`AddressSpace` owning a PML4), kernel mappings shared. Per-process area list (`mm::VmaMap`), demand paging, copy-on-write, file mappings with a page cache, an OOM killer: ADR 0004 (M14); processes can volunteer to be ended first, and the browser unloads hidden tabs when memory is low: ADR 0031. No swap or compressed memory. **[DECIDED, M14]**
 - **Kernel heap:** a slab allocator (`crates/slab`, 16-1024 byte classes) in front of `linked_list_allocator` (fixed 32 MiB window, does not grow). Frames: per-CPU caches over the bitmap PMM. **[DECIDED, M14]**
 - **User memory access:** all kernel access to user pointers goes through checked `UserPtr`/`UserSlice` types.
 

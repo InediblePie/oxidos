@@ -1,5 +1,5 @@
 //! Device filesystem: `/dev/console`, `null`, `zero`, `random`, `urandom`, `clock`,
-//! `wlan`, `gpu`, `gpubuf`, `input`, `audio`, `audioctl`.
+//! `wlan`, `gpu`, `gpubuf`, `input`, `audio`, `audioctl`, `oom`.
 
 use super::*;
 
@@ -30,9 +30,12 @@ enum Dev {
     Audio,
     /// The master volume: read it, or write `volume N` / `mute on|off`.
     AudioControl,
+    /// Write `first` to offer the writing process to the out-of-memory killer ahead of others
+    /// (a process can only volunteer itself); read `first` or `normal`.
+    Oom,
 }
 
-const DEVICES: [(&str, Dev); 13] = [
+const DEVICES: [(&str, Dev); 14] = [
     ("console", Dev::Console),
     ("null", Dev::Null),
     ("zero", Dev::Zero),
@@ -46,6 +49,7 @@ const DEVICES: [(&str, Dev); 13] = [
     ("input", Dev::Input),
     ("audio", Dev::Audio),
     ("audioctl", Dev::AudioControl),
+    ("oom", Dev::Oom),
 ];
 
 struct DevRoot {
@@ -125,9 +129,13 @@ impl Inode for CharDev {
                 Ok(buf.len())
             }
             Dev::Console | Dev::Ptmx | Dev::Wlan | Dev::Gpu | Dev::GpuBuf | Dev::Input | Dev::Audio => Err(Errno::Inval), // reached only via open_special
-            Dev::Clock | Dev::AudioControl => {
+            Dev::Clock | Dev::AudioControl | Dev::Oom => {
                 let text = match self.dev {
                     Dev::AudioControl => crate::audio::settings(),
+                    Dev::Oom => {
+                        let first = crate::proc::current().is_some_and(|p| p.oom_first.load(core::sync::atomic::Ordering::Relaxed));
+                        String::from(if first { "first\n" } else { "normal\n" })
+                    }
                     _ => match crate::rtc::unix_ns() {
                         Some(ns) => alloc::format!("{ns}\n"),
                         None => String::from("unset\n"),
@@ -152,6 +160,14 @@ impl Inode for CharDev {
             Dev::Console | Dev::Ptmx | Dev::Wlan | Dev::Gpu | Dev::GpuBuf | Dev::Input | Dev::Audio => Err(Errno::Inval),
             Dev::AudioControl => {
                 crate::audio::control(core::str::from_utf8(buf).map_err(|_| Errno::Inval)?)?;
+                Ok(buf.len())
+            }
+            Dev::Oom => {
+                if core::str::from_utf8(buf).map(str::trim) != Ok("first") {
+                    return Err(Errno::Inval);
+                }
+                let me = crate::proc::current().ok_or(Errno::Inval)?;
+                me.oom_first.store(true, core::sync::atomic::Ordering::Relaxed);
                 Ok(buf.len())
             }
             Dev::Clock => {

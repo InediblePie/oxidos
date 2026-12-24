@@ -1,6 +1,7 @@
 //! Kernel heap: a fixed virtual window mapped from PMM frames, managed by
 //! `linked_list_allocator` (DESIGN.md allows a crate until a slab allocator replaces it).
-//! The heap does not grow yet; `INITIAL_SIZE` is the cap.
+//! The heap does not grow: `init` sizes it from RAM, and that is the cap. What it holds grows
+//! with RAM (cached blocks, tmpfs page indexes, counts of shared frames), so the size does too.
 
 use crate::vmm;
 use crate::sync::IrqLock;
@@ -11,7 +12,12 @@ use core::sync::atomic::AtomicU64;
 use x86_64::structures::paging::PageTableFlags as F;
 
 pub const HEAP_START: u64 = 0xffff_c000_0000_0000;
-pub const INITIAL_SIZE: u64 = 32 * 1024 * 1024;
+/// A sixty-fourth of RAM, within these bounds.
+const MIN_SIZE: u64 = 32 * 1024 * 1024;
+const MAX_SIZE: u64 = 256 * 1024 * 1024;
+
+/// What `init` mapped.
+static SIZE: AtomicU64 = AtomicU64::new(0);
 
 #[global_allocator]
 static ALLOCATOR: KernelHeap = KernelHeap { general: IrqLock::new(Heap::empty()), slab: IrqLock::new(Slab::new(HeapPages)) };
@@ -25,7 +31,7 @@ struct KernelHeap {
 }
 
 /// One bit per heap page: set while the page belongs to the slab allocator.
-static SLAB_PAGES: [AtomicU64; (INITIAL_SIZE / 4096 / 64) as usize] = [const { AtomicU64::new(0) }; (INITIAL_SIZE / 4096 / 64) as usize];
+static SLAB_PAGES: [AtomicU64; (MAX_SIZE / 4096 / 64) as usize] = [const { AtomicU64::new(0) }; (MAX_SIZE / 4096 / 64) as usize];
 
 fn mark_slab_page(page: *mut u8, on: bool) {
     let i = (page as u64 - HEAP_START) / 4096;
@@ -87,18 +93,21 @@ impl KernelHeap {
     fn owns_slab(&self, ptr: *mut u8) -> bool {
         // Slab pages are tracked in `SLAB_PAGES`: a bitmap over the heap window, one bit per page.
         let off = (ptr as u64).wrapping_sub(HEAP_START) / 4096;
-        off < INITIAL_SIZE / 4096 && SLAB_PAGES[(off / 64) as usize].load(core::sync::atomic::Ordering::Relaxed) & (1 << (off % 64)) != 0
+        off < SIZE.load(core::sync::atomic::Ordering::Relaxed) / 4096 && SLAB_PAGES[(off / 64) as usize].load(core::sync::atomic::Ordering::Relaxed) & (1 << (off % 64)) != 0
     }
 }
 
 pub fn init() {
-    for off in (0..INITIAL_SIZE).step_by(4096) {
+    let ram = crate::pmm::total_frames() as u64 * 4096;
+    let size = (ram / 64).clamp(MIN_SIZE, MAX_SIZE) & !0xF_FFFF;
+    SIZE.store(size, core::sync::atomic::Ordering::Relaxed);
+    for off in (0..size).step_by(4096) {
         let frame = crate::pmm::alloc_frame().expect("out of memory while mapping kernel heap");
         vmm::map(HEAP_START + off, frame, F::WRITABLE | F::NO_EXECUTE).expect("heap mapping failed");
     }
     // SAFETY: the range was just mapped read/write and is used for nothing else.
-    unsafe { ALLOCATOR.general.lock().init(HEAP_START as *mut u8, INITIAL_SIZE as usize) };
-    info!("heap: {} MiB at {:#x}", INITIAL_SIZE / (1024 * 1024), HEAP_START);
+    unsafe { ALLOCATOR.general.lock().init(HEAP_START as *mut u8, size as usize) };
+    info!("heap: {} MiB at {:#x}", size / (1024 * 1024), HEAP_START);
 }
 
 /// Bytes in use by callers: the general heap's usage with the slab pages replaced by the bytes

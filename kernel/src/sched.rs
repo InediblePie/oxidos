@@ -310,8 +310,9 @@ pub fn status_report() -> String {
     s
 }
 
-fn new_task(name: &str, entry: Box<dyn FnOnce() + Send>) -> Arc<Task> {
-    let kstack = crate::kstack::KStack::new();
+/// `None` if there is no memory for its kernel stack.
+fn new_task(name: &str, entry: Box<dyn FnOnce() + Send>) -> Option<Arc<Task>> {
+    let kstack = crate::kstack::KStack::new()?;
     let top = kstack.top() & !0xF;
     // Initial frame popped by switch_context: 6 callee-saved regs, then `ret` into the trampoline.
     let rsp = top - 16 - 6 * 8;
@@ -324,7 +325,7 @@ fn new_task(name: &str, entry: Box<dyn FnOnce() + Send>) -> Arc<Task> {
         p.add(6).write(task_trampoline as *const () as usize as u64);
         p.add(7).write(0); // fake return address of the trampoline
     }
-    bare_task(name, State::Ready, Some(kstack), rsp, Some(entry))
+    Some(bare_task(name, State::Ready, Some(kstack), rsp, Some(entry)))
 }
 
 extern "C" fn task_trampoline() -> ! {
@@ -353,7 +354,8 @@ pub fn init() {
     main.on_cpu.store(true, Ordering::Relaxed);
     let idle = new_task("idle", Box::new(|| loop {
         x86_64::instructions::interrupts::enable_and_hlt();
-    }));
+    }))
+    .expect("no memory for the idle task's stack");
     *cpu.sched.current.lock() = Some(main);
     cpu.sched.idle.call_once(|| idle);
     cpu.sched.busy.store(true, Ordering::Relaxed);
@@ -439,18 +441,20 @@ fn enqueue(t: Arc<Task>) {
     }
 }
 
-/// Create a kernel thread and make it runnable.
+/// Create a kernel thread and make it runnable. For the kernel's own threads: it panics without
+/// memory, so what a user program asks for goes through `create_blocked`.
 pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> Arc<Task> {
-    let t = new_task(name, Box::new(f));
+    let t = new_task(name, Box::new(f)).expect("no memory for a kernel thread");
     enqueue(t.clone());
     t
 }
 
-/// Create a task without queueing it (caller sets it up, then calls `make_ready`).
-pub fn create_blocked(name: &str, f: impl FnOnce() + Send + 'static) -> Arc<Task> {
-    let t = new_task(name, Box::new(f));
+/// Create a task without queueing it (caller sets it up, then calls `make_ready`); `None` if
+/// there is no memory for it.
+pub fn create_blocked(name: &str, f: impl FnOnce() + Send + 'static) -> Option<Arc<Task>> {
+    let t = new_task(name, Box::new(f))?;
     t.set_state(State::Blocked);
-    t
+    Some(t)
 }
 
 /// Move a blocked task to a run queue (no-op if it is not blocked; safe against concurrent wakers).

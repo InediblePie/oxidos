@@ -202,8 +202,9 @@ pub fn alloc_frame() -> Option<u64> {
     Some(f)
 }
 
-/// Frames user allocations must leave free, so the kernel can still build page tables and stacks.
-pub const USER_RESERVE: usize = 256;
+/// Frames user allocations must leave free, so the kernel can still build page tables and stacks
+/// (24 frames each: a program that starts threads while memory is full must not find none).
+pub const USER_RESERVE: usize = 2048;
 
 /// Like `alloc_frame`, but fails when fewer than `reserve` frames would remain.
 pub fn alloc_frame_keeping(reserve: usize) -> Option<u64> {

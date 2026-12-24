@@ -124,8 +124,8 @@ macro_rules! tmp_attrs {
             Ok(abi::StatFs {
                 block_size: 4096,
                 _pad: 0,
-                blocks: crate::pmm::total_frames() as u64,
-                free_blocks: crate::pmm::free_frames() as u64,
+                blocks: frame_limit() as u64,
+                free_blocks: frame_limit().saturating_sub(frames()).min(crate::pmm::free_frames()) as u64,
                 files: u32::MAX as u64,
                 free_files: u32::MAX as u64,
             })
@@ -187,9 +187,18 @@ fn page_bytes(frame: u64) -> &'static mut [u8] {
     unsafe { core::slice::from_raw_parts_mut(crate::mem::phys_to_virt(frame) as *mut u8, PAGE as usize) }
 }
 
-/// A zeroed frame for file data, or `NoSpc` when RAM is down to the reserve user memory must
-/// leave (after asking the block caches to give back clean blocks).
+/// The most frames all tmpfs files may hold: half of RAM. The out-of-memory killer cannot get
+/// this memory back, and each page costs kernel heap for its place in the file.
+fn frame_limit() -> usize {
+    crate::pmm::total_frames() / 2
+}
+
+/// A zeroed frame for file data, or `NoSpc` when tmpfs is full or RAM is down to the reserve user
+/// memory must leave (after asking the block caches to give back clean blocks).
 fn data_frame() -> Result<u64> {
+    if frames() >= frame_limit() {
+        return Err(Errno::NoSpc);
+    }
     let f = match crate::pmm::alloc_frame_keeping(crate::pmm::USER_RESERVE) {
         Some(f) => f,
         None => {

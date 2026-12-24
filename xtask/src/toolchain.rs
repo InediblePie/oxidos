@@ -544,6 +544,9 @@ pub fn webkit_browser_test() {
         // root reads, `guictl` has nothing but that to show.
         let probe = "mv /run/gui.display /run/gui.hidden\nguictl type x\necho probe status $?\nmv /run/gui.hidden /run/gui.display\n";
         fs::write(stage.join("root/probe.sh"), probe).unwrap();
+        // Ends the browser's newest process, the page's, as running out of memory would.
+        let end = "grep ' browser$' /sys/memprocs > /tmp/browsers\nwhile read pid rest; do last=$pid; done < /tmp/browsers\nkill -9 $last\necho ended page status $?\n";
+        fs::write(stage.join("root/endpage.sh"), end).unwrap();
     });
     let cmd = crate::qemu_base(&esp, &img);
     let site = format!("http://10.0.2.2:{port}");
@@ -557,6 +560,8 @@ pub fn webkit_browser_test() {
     let tabs = format!("startgui \"browser {site}/tabs.html\" &");
     // A page that asks for the whole screen when clicked, and Escape to take it back.
     let full = format!("startgui \"browser {site}/fullscreen.html\" &");
+    // Told that memory is always short, the browser unloads every tab that is not shown.
+    let kept = format!("startgui \"browser {site}/keep.html\" &");
     let commands = [
         "sleep 3",
         &network,
@@ -615,6 +620,33 @@ pub fn webkit_browser_test() {
         "guictl quit",
         "sleep 2",
         "cat /tmp/gui.log",
+        "rm /tmp/gui.log",
+        "export BROWSER_LOW_MEMORY_MIB=1000000",
+        &kept,
+        "sleep 20",
+        // The page is one big link to a second one; then the new-tab button hides it.
+        "guictl move 400 400 click",
+        "sleep 8",
+        "guictl move 306 92 click",
+        "sleep 8",
+        "echo unloaded-begin",
+        "ps",
+        "echo unloaded-end",
+        "guictl screenshot /root/unloaded.png",
+        // Back to the first tab, which is loaded again; its back button still works.
+        "guictl move 170 92 click",
+        "sleep 12",
+        "guictl move 84 129 click",
+        "sleep 8",
+        "sh /root/endpage.sh",
+        "sleep 5",
+        "guictl screenshot /root/ended.png",
+        "guictl move 156 129 click",
+        "sleep 12",
+        "guictl quit",
+        "sleep 2",
+        "cat /tmp/gui.log",
+        "unset BROWSER_LOW_MEMORY_MIB",
         "sync",
         "poweroff",
     ];
@@ -622,7 +654,7 @@ pub fn webkit_browser_test() {
     drop(server.stdin.take());
     let reported = server.wait_with_output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     // First, so that a failure below can be looked at.
-    for (file, name) in [("/root/net.png", "browser-network.png"), ("/root/page.png", "browser-page.png"), ("/root/window.png", "browser-window.png"), ("/root/full.png", "browser-full-screen.png"), ("/root/tabs-start.png", "browser-tabs-start.png"), ("/root/tabs-two.png", "browser-tabs-two.png"), ("/root/tabs-one.png", "browser-tabs-one.png"), ("/root/tabs-new.png", "browser-tabs-new.png"), ("/root/tabs-closed.png", "browser-tabs-closed.png")] {
+    for (file, name) in [("/root/net.png", "browser-network.png"), ("/root/page.png", "browser-page.png"), ("/root/window.png", "browser-window.png"), ("/root/full.png", "browser-full-screen.png"), ("/root/tabs-start.png", "browser-tabs-start.png"), ("/root/tabs-two.png", "browser-tabs-two.png"), ("/root/tabs-one.png", "browser-tabs-one.png"), ("/root/tabs-new.png", "browser-tabs-new.png"), ("/root/tabs-closed.png", "browser-tabs-closed.png"), ("/root/unloaded.png", "browser-tab-unloaded.png"), ("/root/ended.png", "browser-tab-ended.png")] {
         save_picture(&img, file, &root().join("target/webkit").join(name), "webkit-browser-test");
     }
     need(
@@ -661,6 +693,18 @@ pub fn webkit_browser_test() {
     }
     if !reported.lines().any(|l| l == "typed hopped") {
         die(&format!("webkit-browser-test: moving from site to site stopped short; the server heard: {reported:?}"));
+    }
+    // With the tab behind unloaded there is one page process: the window, the network and it.
+    let unloaded = clean.split("\nunloaded-begin\n").nth(1).and_then(|s| s.split("\nunloaded-end\n").next()).unwrap_or("");
+    let processes = unloaded.lines().filter(|l| l.split_whitespace().nth(4) == Some("browser")).count();
+    if processes != 3 {
+        die(&format!("webkit-browser-test: the hidden tab's process should be gone under memory pressure, found {processes} browser processes"));
+    }
+    // Loaded, followed the link, loaded again after being unloaded, back, and reloaded after its
+    // process was ended.
+    let kept: Vec<&str> = reported.lines().filter_map(|l| l.strip_prefix("typed ")).filter(|l| l.starts_with("keep-")).collect();
+    if kept != ["keep-a", "keep-b", "keep-b", "keep-a", "keep-a"] {
+        die(&format!("webkit-browser-test: an unloaded or ended tab did not come back with its history; the server heard: {kept:?}"));
     }
     println!("xtask: webkit-browser-test PASSED (pages load over HTTP and run on rustos without root, the window takes clicks and keys, gives a page the whole screen and moves between sites; pictures in target/webkit/)");
 }

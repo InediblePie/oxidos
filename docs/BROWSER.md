@@ -8,6 +8,14 @@ checklists as things land.
 
 ## Status
 
+**Hidden tabs are unloaded when memory is low** (2026-12-24, QEMU and the laptop, ADR 0031). The tab left
+longest ago loses its page process and is drawn fainter; selecting it loads it again with its
+history. Page processes are also the first the kernel ends when RAM runs out, and a tab on screen
+whose process ended says so and waits for reload. Covered by `webkit-browser-test`, which forces
+it with `BROWSER_LOW_MEMORY_MIB`. On the laptop (8 GiB) real pressure unloaded two hidden tabs of
+three with about 900 MiB left, and a program that allocated everything had the visible page's
+process ended before itself. Not tried: many heavy tabs over a long session.
+
 **Tabs and a default search** (2026-12-17, QEMU and the laptop). The window has a strip of tabs above
 the toolbar; links with a target and `window.open` open a tab, a new tab shows a start page with a
 DuckDuckGo search box, and the address bar searches DuckDuckGo for anything that is not an address
@@ -137,6 +145,9 @@ To be fixed or explained; missing features are listed further down.
 - Tabs: Ctrl-T new tab, Ctrl-W close the tab (the last one closes the browser), Ctrl-PageDown/PageUp
   next/previous, Alt-1 to Alt-8 the first eight, Alt-9 the last; or click a tab, its cross, the
   `+`; the middle button closes a tab. Not in a page's full screen, where keys are the page's.
+- With little memory left (under an eighth of RAM, between 192 MiB and 1 GiB) hidden tabs are
+  unloaded, one a second; anything typed into their pages is lost. `BROWSER_LOW_MEMORY_MIB=N`
+  sets the mark.
 - Ctrl-L address bar, Ctrl-R reload, Ctrl-Q quit, Alt-Left/Right back and forward.
 - Without a window: `browser --screenshot ADDRESS FILE.png [WIDTH HEIGHT]`.
 - Looking at what it does (environment variables, on the processor that runs it):

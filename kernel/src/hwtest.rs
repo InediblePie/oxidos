@@ -270,7 +270,7 @@ fn smp_parallel() -> Outcome {
 }
 
 fn kstack_guard() -> Outcome {
-    let k = crate::kstack::KStack::new();
+    let Some(k) = crate::kstack::KStack::new() else { return Outcome::Fail("no memory for a kernel stack".into()) };
     let ok = crate::vmm::translate(k.top() - 1).is_some() && crate::vmm::translate(k.guard()).is_none();
     if ok { Pass("stack mapped, guard page unmapped".into()) } else { Fail("guard page missing".into()) }
 }

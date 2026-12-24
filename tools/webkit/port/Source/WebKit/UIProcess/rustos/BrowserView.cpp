@@ -15,6 +15,9 @@
 #include "NativeWebMouseEvent.h"
 #include "NativeWebWheelEvent.h"
 #include "NetworkProcessMain.h"
+#include "SessionState.h"
+#include "WebBackForwardCache.h"
+#include "WebBackForwardList.h"
 #include "WebFramePolicyListenerProxy.h"
 #include "WebKit2Initialize.h"
 #include "WebPageProxy.h"
@@ -31,8 +34,10 @@
 #include <WebCore/SharedBuffer.h>
 #include <WebCore/WindowsKeyboardCodes.h>
 #include <cairo.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "APIContentWorld.h"
 #include "APIUIClient.h"
 #include "APIUserStyleSheet.h"
@@ -113,6 +118,7 @@ private:
     {
         m_view.client().stateChanged();
         m_view.client().loadFinished("the page's process ended unexpectedly");
+        m_view.client().processEnded();
         return true;
     }
 
@@ -358,6 +364,10 @@ static String keyCodeName(int code)
     return keyName(code);
 }
 
+struct SessionSavedState final : SavedState {
+    SessionState session;
+};
+
 class ViewRustOS final : public View {
 public:
     ViewRustOS(Client& client, int width, int height)
@@ -479,6 +489,27 @@ private:
             manager->requestExitFullScreen();
     }
 
+    bool isPlayingAudio() const final { return page().isPlayingAudio(); }
+
+    std::unique_ptr<SavedState> save() const final
+    {
+        auto saved = std::make_unique<SessionSavedState>();
+        saved->session = page().sessionState();
+        auto url = saved->session.provisionalURL;
+        if (url.isEmpty()) {
+            if (RefPtr item = page().backForwardList().currentItem())
+                url = WTF::URL { item->url() };
+        }
+        saved->url = url.string().utf8().data();
+        return saved;
+    }
+
+    void restore(std::unique_ptr<SavedState> saved) final
+    {
+        auto& session = static_cast<SessionSavedState&>(*saved).session;
+        page().restoreFromSessionState(WTF::move(session), true);
+    }
+
     const Ref<WebViewRustOS> m_view;
     bool m_backdropBlack { false };
 };
@@ -496,8 +527,22 @@ int runChildProcess(int argc, char** argv)
     bool web = !strcmp(argv[1], "--webkit-web");
     if (!web && strcmp(argv[1], "--webkit-network"))
         return -1;
+    // A page's process is what to end first when memory runs out: the browser keeps the tab and
+    // can load it again, which it cannot do for itself or for the network process.
+    if (web) {
+        int file = open("/dev/oom", O_WRONLY);
+        if (file >= 0) {
+            [[maybe_unused]] auto written = write(file, "first", 5);
+            close(file);
+        }
+    }
     char* arguments[] = { argv[0], argv[2], argv[3], nullptr };
     return web ? WebProcessMain(3, arguments) : NetworkProcessMain(3, arguments);
+}
+
+void releaseCachedMemory()
+{
+    sharedProcessPool().backForwardCache().clear();
 }
 
 void initialize()

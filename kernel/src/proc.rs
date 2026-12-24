@@ -57,6 +57,8 @@ pub struct Process {
     pub cpu_ns: AtomicU64,
     /// Cap on the total size of `vmas` in bytes (`u64::MAX` = none); inherited by children.
     pub mem_limit: AtomicU64,
+    /// Offered (`/dev/oom`) to be ended first when memory runs out.
+    pub oom_first: AtomicBool,
     /// What the running program was started with (`START_INFO`), and the absolute path of its
     /// file (`EXE_PATH`; empty for programs started from memory). Replaced by `exec`.
     pub start: Mutex<abi::StartInfo>,
@@ -539,6 +541,7 @@ pub fn spawn_as<I: ImageSource + ?Sized>(image: &I, spec: SpawnSpec, pgid: Optio
         cpu_ns: AtomicU64::new(0),
         // Inherited here, not after `make_ready`: the child may run at once on another CPU.
         mem_limit: AtomicU64::new(parent.as_ref().map_or(abi::MEM_UNLIMITED, |p| p.mem_limit.load(Ordering::Relaxed))),
+        oom_first: AtomicBool::new(false),
         start: Mutex::new(info),
         exe: Mutex::new(String::from(image.path())),
     });
@@ -546,7 +549,8 @@ pub fn spawn_as<I: ImageSource + ?Sized>(image: &I, spec: SpawnSpec, pgid: Optio
         // SAFETY: entry/sp/argv/envp were built above inside this process's address space,
         // which the scheduler activated before running this task.
         unsafe { enter_user(entry, sp, argc, argv, envp, info_ptr) }
-    });
+    })
+    .ok_or(Errno::NoMem)?;
     *task.process.lock() = Some(proc.clone());
     proc.threads.lock().push(task.clone());
     TABLE.lock().insert(proc.pid, proc.clone());
@@ -620,6 +624,7 @@ pub fn fork(parent: &Arc<Process>, regs: &crate::syscall::SyscallFrame) -> Resul
         rss: AtomicU64::new(rss),
         cpu_ns: AtomicU64::new(0),
         mem_limit: AtomicU64::new(parent.mem_limit.load(Ordering::Relaxed)),
+        oom_first: AtomicBool::new(false),
         start: Mutex::new(*parent.start.lock()),
         exe: Mutex::new(parent.exe.lock().clone()),
     });
@@ -628,7 +633,8 @@ pub fn fork(parent: &Arc<Process>, regs: &crate::syscall::SyscallFrame) -> Resul
         // SAFETY: the scheduler activated the child's address space, which holds the parent's
         // user stack and code at the same addresses.
         unsafe { enter_user_regs(&frame) }
-    });
+    })
+    .ok_or(Errno::NoMem)?;
     task.set_fs_base(sched::current().fs_base());
     task.sig_blocked.store(sched::current().sig_blocked.load(Ordering::SeqCst), Ordering::SeqCst);
     task.copy_fpu_from_current();
@@ -686,6 +692,7 @@ pub fn exec_replace<I: ImageSource + ?Sized>(me: &Arc<Process>, image: &I, name:
     drop(new_as);
     *me.vmas.lock() = vmas;
     me.rss.store(0, Ordering::Relaxed);
+    me.oom_first.store(false, Ordering::Relaxed);
     *me.name.lock() = String::from(name);
     *me.start.lock() = info;
     *me.exe.lock() = String::from(image.path());
@@ -953,7 +960,8 @@ pub fn thread_create(p: &Arc<Process>, entry: u64, sp: u64, arg: u64, tls: u64) 
     let task = sched::create_blocked(&p.name.lock().clone(), move || {
         // SAFETY: the address space was activated by the scheduler; user code validates its own stack.
         unsafe { enter_user(entry, sp, arg, 0, 0, 0) }
-    });
+    })
+    .ok_or(Errno::NoMem)?;
     task.set_fs_base(tls);
     task.sig_blocked.store(sched::current().sig_blocked.load(Ordering::SeqCst), Ordering::SeqCst);
     *task.process.lock() = Some(p.clone());

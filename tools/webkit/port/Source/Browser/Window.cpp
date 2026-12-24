@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <memory>
 #include <sys/mman.h>
@@ -174,6 +175,7 @@ public:
     {
         createWindow();
         addTab(url, true);
+        checkMemory();
         if (url.empty()) {
             m_editing = true;
             m_selected = true;
@@ -194,7 +196,7 @@ public:
 private:
     // One page and what the window knows of it. It is the page's client: its callbacks say
     // which tab they are about.
-    class Tab final : public Client {
+    class Tab final : public Client, public std::enable_shared_from_this<Tab> {
     public:
         explicit Tab(Window& window)
             : m_window(window)
@@ -207,8 +209,14 @@ private:
             view.reset();
         }
 
+        // Null while the tab is unloaded; `saved` then has what is needed to load it again.
         std::unique_ptr<View> view;
+        std::unique_ptr<SavedState> saved;
         State state;
+        // When it last was on the screen.
+        std::chrono::steady_clock::time_point left;
+        // Its page's process ended while it was on the screen.
+        bool ended { false };
 
     private:
         void needsDisplay(int, int, int, int) final
@@ -220,7 +228,15 @@ private:
         {
             if (m_closed || !view)
                 return;
-            state = view->state();
+            auto next = view->state();
+            // The engine forgets the address of a page whose process went; the tab does not.
+            if (next.url.empty() && !next.loading) {
+                next.url = state.url;
+                next.title = state.title;
+            }
+            if (next.loading)
+                ended = false;
+            state = next;
             m_window.tabChanged(*this);
         }
         void fullScreenChanged(bool fullScreen) final
@@ -232,6 +248,16 @@ private:
         {
             if (!m_closed)
                 m_window.openLater(url);
+        }
+
+        void processEnded() final
+        {
+            if (m_closed)
+                return;
+            callOnMain([this, weak = weak_from_this()] {
+                if (auto tab = weak.lock())
+                    m_window.pageEnded(*tab);
+            });
         }
 
         Window& m_window;
@@ -355,8 +381,118 @@ private:
 
     void resizeTabs()
     {
-        for (auto& tab : m_tabs)
-            tab->view->resize(m_width, pageHeight());
+        for (auto& tab : m_tabs) {
+            if (tab->view)
+                tab->view->resize(m_width, pageHeight());
+        }
+    }
+
+    // Takes the active tab off the screen.
+    void leaveTab()
+    {
+        view().setFocused(false);
+        view().setVisible(false);
+        active().left = std::chrono::steady_clock::now();
+    }
+
+    // Puts the active tab on the screen, loading it again if it was unloaded.
+    void enterTab()
+    {
+        Tab& tab = active();
+        if (!tab.view) {
+            tab.view = View::create(tab, m_width, pageHeight());
+            auto saved = std::move(tab.saved);
+            if (!saved || saved->url.empty() || saved->url == "about:blank")
+                tab.view->loadHTML(startPage);
+            else
+                tab.view->restore(std::move(saved));
+        }
+        view().setVisible(true);
+        view().setFocused(m_focused);
+        m_editing = false;
+    }
+
+    // Ends a hidden tab's page and keeps what brings it back.
+    void unload(Tab& tab)
+    {
+        if (!tab.view || &tab == &active())
+            return;
+        tab.saved = tab.view->save();
+        tab.view.reset();
+        tab.state.loading = false;
+        tab.ended = false;
+        scheduleDraw();
+    }
+
+    void pageEnded(Tab& tab)
+    {
+        if (&tab != &active()) {
+            unload(tab);
+            return;
+        }
+        // Not loaded again by itself: a page that ran the machine out of memory would again.
+        tab.ended = true;
+        scheduleDraw();
+    }
+
+    // With little memory left, the tab that was left longest ago is unloaded: one at a time, so
+    // that what it held is counted before the next. A tab that is playing goes last.
+    void checkMemory()
+    {
+        callOnMainAfter(1, [this] { checkMemory(); });
+        long total = 0, available = 0;
+        if (!readMemory(total, available))
+            return;
+        static const char* wanted = getenv("BROWSER_LOW_MEMORY_MIB");
+        long low = wanted ? atol(wanted) * 1024 : std::clamp(total / 8, 192L * 1024, 1024L * 1024);
+        if (available >= low)
+            return;
+        releaseCachedMemory();
+        auto now = std::chrono::steady_clock::now();
+        Tab* oldest = nullptr;
+        bool oldestPlays = false;
+        for (auto& tab : m_tabs) {
+            if (!tab->view || tab.get() == &active())
+                continue;
+            // One just left is likely to be gone back to: it stays unless memory is really short.
+            if (available >= low / 2 && now - tab->left < std::chrono::seconds(10))
+                continue;
+            bool plays = tab->view->isPlayingAudio();
+            if (!oldest || std::make_pair(plays, tab->left) < std::make_pair(oldestPlays, oldest->left)) {
+                oldest = tab.get();
+                oldestPlays = plays;
+            }
+        }
+        if (oldest) {
+            fprintf(stderr, "browser: %ld MiB of memory left, unloading a tab (%s)\n", available / 1024, oldest->state.url.c_str());
+            unload(*oldest);
+        }
+    }
+
+    // In KiB: all of memory, and what can still be had (free, and cached disk blocks that need
+    // not be written out first).
+    static bool readMemory(long& total, long& available)
+    {
+        FILE* file = fopen("/sys/mem", "r");
+        if (!file)
+            return false;
+        char line[128], name[64];
+        long value = 0, free = -1, cached = 0, dirty = 0;
+        while (fgets(line, sizeof line, file)) {
+            if (sscanf(line, "%63s %ld", name, &value) != 2)
+                continue;
+            if (!strcmp(name, "total_kib"))
+                total = value;
+            else if (!strcmp(name, "free_kib"))
+                free = value;
+            else if (!strcmp(name, "block_cache_kib"))
+                cached = value;
+            else if (!strcmp(name, "block_cache_dirty_kib"))
+                dirty = value;
+        }
+        fclose(file);
+        available = free + std::max(cached - dirty, 0L);
+        return total > 0 && free >= 0;
     }
 
     View& view() { return *m_tabs[m_active]->view; }
@@ -368,10 +504,8 @@ private:
     {
         if (m_tabs.size() >= static_cast<size_t>(tabLimit))
             return false;
-        if (!m_tabs.empty()) {
-            view().setFocused(false);
-            view().setVisible(false);
-        }
+        if (!m_tabs.empty())
+            leaveTab();
         auto tab = std::make_shared<Tab>(*this);
         auto* raw = tab.get();
         size_t at = m_tabs.empty() || atEnd ? m_tabs.size() : m_active + 1;
@@ -407,12 +541,9 @@ private:
     {
         if (index >= m_tabs.size() || index == m_active || m_fullScreen)
             return;
-        view().setFocused(false);
-        view().setVisible(false);
+        leaveTab();
         m_active = index;
-        view().setVisible(true);
-        view().setFocused(m_focused);
-        m_editing = false;
+        enterTab();
         showActive();
     }
 
@@ -430,9 +561,7 @@ private:
             --m_active;
         else if (index == m_active) {
             m_active = std::min(index, m_tabs.size() - 1);
-            view().setVisible(true);
-            view().setFocused(m_focused);
-            m_editing = false;
+            enterTab();
         }
         showActive();
         // Let whatever is running in the tab's callbacks finish before the page goes.
@@ -513,6 +642,8 @@ private:
         cairo_rectangle(context, 0, 0, m_width, m_height - toolbar());
         cairo_clip(context);
         view().paint(context, 0, 0, m_width, m_height - toolbar());
+        if (active().ended)
+            drawEnded(context);
         cairo_restore(context);
         if (!m_fullScreen) {
             drawTabs(context);
@@ -522,6 +653,21 @@ private:
         cairo_surface_flush(m_surfaces[1 - m_front].cairo);
         m_dirty = false;
         m_drawn = true;
+    }
+
+    // Over the page area of a tab whose process is gone.
+    void drawEnded(cairo_t* context)
+    {
+        colour(context, barColour);
+        cairo_rectangle(context, 0, 0, m_width, m_height - toolbar());
+        cairo_fill(context);
+        selectFont(context);
+        colour(context, 0xE6E9F2);
+        cairo_move_to(context, 40, 60);
+        cairo_show_text(context, "This page's process ended, perhaps for lack of memory.");
+        colour(context, 0x939BB3);
+        cairo_move_to(context, 40, 88);
+        cairo_show_text(context, "Press reload to load it again.");
     }
 
     void commit()
@@ -686,7 +832,8 @@ private:
                 cairo_save(context);
                 cairo_rectangle(context, textLeft, 0, textRight - textLeft, tabsHeight);
                 cairo_clip(context);
-                colour(context, selected ? 0xE6E9F2 : 0x939BB3);
+                // An unloaded tab is fainter.
+                colour(context, selected ? 0xE6E9F2 : tab.view ? 0x939BB3 : 0x5F6780);
                 cairo_move_to(context, textLeft, 23);
                 cairo_show_text(context, tabTitle(tab).c_str());
                 cairo_restore(context);

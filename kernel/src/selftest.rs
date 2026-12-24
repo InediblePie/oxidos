@@ -880,7 +880,7 @@ const TESTS: &[Test] = &[
         assert!(up.ends_with(b"\n"));
     }),
     ("kernel stacks: mapped, with an unmapped guard page below", || {
-        let k = crate::kstack::KStack::new();
+        let k = crate::kstack::KStack::new().unwrap();
         assert!(crate::vmm::translate(k.top() - 1).is_some(), "stack top unmapped");
         assert!(crate::vmm::translate(k.top() - crate::kstack::SIZE as u64).is_some(), "stack bottom unmapped");
         assert!(crate::vmm::translate(k.guard()).is_none(), "guard page is mapped");
@@ -1068,27 +1068,46 @@ const TESTS: &[Test] = &[
             info!("oom test skipped: more than 2 GiB of RAM would take too long to fill");
             return;
         }
-        let (r, w) = crate::vfs::pipe::create();
         let image = crate::vfs::read_file(abi::perm::Cred::ROOT, "/", "/bin/stdtest", abi::perm::X).unwrap();
         let free0 = crate::bufcache::free_or_held();
         let kills0 = crate::oom::OOM_KILLS.load(core::sync::atomic::Ordering::Relaxed);
-        let p = crate::proc::spawn(
-            &image,
-            crate::proc::SpawnSpec {
-                name: "oom-child",
-                args: &[String::from("stdtest"), String::from("oom")],
-                env: &[],
-                ppid: 0,
-                cwd: String::from("/"),
-                cred: abi::perm::Cred::ROOT,
-                handles: alloc::vec![(1, w.clone()), (2, w)],
-            },
-        )
-        .unwrap();
+        let start = |mode: &str| {
+            let (r, w) = crate::vfs::pipe::create();
+            let child = crate::proc::spawn(
+                &image,
+                crate::proc::SpawnSpec {
+                    name: "oom-child",
+                    args: &[String::from("stdtest"), String::from(mode)],
+                    env: &[],
+                    ppid: 0,
+                    cwd: String::from("/"),
+                    cred: abi::perm::Cred::ROOT,
+                    handles: alloc::vec![(1, w.clone()), (2, w)],
+                },
+            )
+            .unwrap();
+            (child, r)
+        };
+        // One that offered to go first and holds far less than the hog will.
+        let (volunteer, said) = start("oom-volunteer");
         let mut buf = [0u8; 256];
+        let mut heard = 0;
+        while heard < 6 {
+            let n = said.read(&mut buf[heard..]).unwrap();
+            assert!(n != 0, "the volunteer ended early");
+            heard += n;
+        }
+        assert_eq!(&buf[..6], b"ready\n");
+        let (p, r) = start("oom");
         while r.read(&mut buf).unwrap() != 0 {}
         assert_eq!(p.wait_exit(), Some(137), "the memory hog must be killed (137)");
-        assert!(crate::oom::OOM_KILLS.load(core::sync::atomic::Ordering::Relaxed) > kills0, "no OOM kill was recorded");
+        assert!(crate::oom::OOM_KILLS.load(core::sync::atomic::Ordering::Relaxed) >= kills0 + 2, "expected the volunteer and then the hog to be killed");
+        if volunteer.exit.lock().is_none() && !volunteer.is_exiting() {
+            let _ = crate::proc::kill(volunteer.pid);
+            panic!("the volunteer survived the hog");
+        }
+        assert_eq!(volunteer.wait_exit(), Some(-9), "the volunteer must be killed");
+        drop(volunteer);
         drop(p);
         for _ in 0..100 {
             if free0.abs_diff(crate::bufcache::free_or_held()) <= 8 {

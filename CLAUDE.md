@@ -103,7 +103,7 @@ Use the background mode so a session can inspect the VM without blocking:
 - `cargo xtask installer [--size MiB]` -> `target/rustos-installer.img` (dd it to a stick, boot, run `install` to list disks, `install disk0` to wipe + install; it asks you to type `erase`, `--yes` skips). The stick is a live rust_os system disk (the USB image) and **includes the toolchain by default** (needs `tools/rustc/build.sh` + `build-cargo.sh` built; `RUSTOS_TOOLCHAIN=0` leaves it out).
 - `programs/std/bin/install` does the work from userland: measures the system first (`rfs::mkfs_capacity`; refuses before writing if it does not fit), wipes old tables, writes a 64 MiB FAT32 ESP made from `/boot` (`crates/fat32`, verified by read-back), formats an RFS `rustos-root` partition (the rest of the disk, `--root-mib N`), copies the running system (`/bin /lib /etc /boot /usr`, staying on the root filesystem; `--no-toolchain` skips `/usr/lib/rustos`) plus an empty skeleton, writes the GPT last. `install --image FILE [--kernel K] [--toolchain]` writes an image file. 512-byte-sector disks only.
 - `cargo xtask installer-run [--headless] [--target-only] [--fresh]` (QEMU, blank SATA disk + stick) and `cargo xtask installer-test` (install, fsck, boot the installed disk alone, reinstall). The installed disk boots through the UEFI fallback path (`EFI/BOOT/BOOTX64.EFI`); no NVRAM entry is written.
-- Kernel heap is 32 MiB. tmpfs file data is in page frames, not the heap (ADR 0012).
+- Kernel heap is sized from RAM (ADR 0031). tmpfs file data is in page frames, not the heap (ADR 0012).
 - Tests: `RUSTOS_BUS=virtio|nvme|usb cargo xtask usb-test`; xtask QEMU always has `qemu-xhci` + `usb-kbd`; `RUSTOS_QEMU_EXTRA` adds QEMU args (e.g. `-machine q35,i8042=off` to prove USB-only input). Hardware status and stretch goals: `docs/HARDWARE.md`.
 
 ## ACPI power and RTC
@@ -333,3 +333,10 @@ Use the background mode so a session can inspect the VM without blocking:
 - Scheduler rule: a woken task that is still switching away (`on_cpu`) is queued on that same CPU, and stealing skips it. No CPU may wait for another's switch: waits formed a ring and hung five CPUs (selftest "tasks woken while still leaving their cpu...").
 - Laptop stress that found it: `stdtest memstress 320 16` (copy `target/userstd/x86_64-unknown-rustos/release/stdtest` over; run it in the foreground of the SSH session).
 
+## Memory pressure (ADR 0031)
+- No swap or compression. `/dev/oom` (write `first`) puts the writer ahead of the largest process for the OOM killer (`crates/mm/src/oom.rs`); the browser's page processes do. A process killed for another's allocation reports -9, the allocator itself 137.
+- Anything a user program can trigger must not panic without memory: `KStack::new` is fallible, `sched::create_blocked` returns `Option`, `sched::spawn` (kernel threads) still panics.
+- The browser unloads hidden tabs when `/sys/mem` runs low (`Window::checkMemory`); `BROWSER_LOW_MEMORY_MIB` forces it (`webkit-browser-test` does).
+- The kernel heap is RAM/64 (32-256 MiB, `heap.rs`): it fills with per-page bookkeeping (block cache, tmpfs index, shared frames) and running out panics. tmpfs holds at most half of RAM. Both were found on the laptop, where filling `/tmp` panicked a 32 MiB heap.
+- To make memory pressure by hand: `export HOLD_MIB=6000; stdtest hold &` (copy the test `stdtest` over); `stdtest oom` allocates until the OOM killer stops it.
+- Editing `tools/webkit/port` makes `prepare.sh` unpack WebKit again (a full rebuild). For an incremental one: copy the changed files into `target/webkit/src` (which must otherwise match), run `tools/webkit/prepare.sh --stamp`, then `tools/webkit/run.sh tools/webkit/build-webkit.sh browser` and strip into `target/webkit/browser`.

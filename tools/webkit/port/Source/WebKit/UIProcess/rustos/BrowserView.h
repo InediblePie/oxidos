@@ -43,6 +43,14 @@ struct State {
     double progress { 0 };
 };
 
+// A page's history and its place in it, kept while there is no view for it.
+class SavedState {
+public:
+    virtual ~SavedState() = default;
+    // The address it was at (or was going to), empty if it had none.
+    std::string url;
+};
+
 class Client {
 public:
     virtual ~Client() = default;
@@ -56,6 +64,9 @@ public:
     // The page wants `url` in a window of its own (a link with a target, `window.open`); empty
     // for a blank one.
     virtual void openInNewTab(const std::string& url) { }
+    // The page's process is gone though the view still lives: it crashed, or was ended for
+    // lack of memory. Called from within the engine: do not destroy the view here.
+    virtual void processEnded() { }
 };
 
 class View {
@@ -91,11 +102,18 @@ public:
     virtual void key(const Key&) = 0;
     // Ask the page to give up the whole screen.
     virtual void exitFullScreen() = 0;
+    virtual bool isPlayingAudio() const = 0;
+    virtual std::unique_ptr<SavedState> save() const = 0;
+    // For a new view: takes over the history and loads the page it was on.
+    virtual void restore(std::unique_ptr<SavedState>) = 0;
 };
 
 // The engine runs its web and network processes from this same program: call this first in
 // `main`. It returns the exit status if this process is one of them, -1 otherwise.
 int runChildProcess(int argc, char** argv);
+
+// Drops what the engine keeps only to be quicker (pages kept for going back).
+void releaseCachedMemory();
 
 // Sets up the main thread's run loop. Call once, before `View::create`.
 void initialize();

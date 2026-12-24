@@ -107,6 +107,35 @@ pub fn child(mode: &str) -> bool {
             println!("limit {}", memory_limit());
             return true;
         }
+        "oom-volunteer" => {
+            // Offer to go first, hold much less than the hog will, and wait to be killed.
+            std::fs::write("/dev/oom", "first").unwrap();
+            assert_eq!(std::fs::read_to_string("/dev/oom").unwrap(), "first\n");
+            let held = 64 << 20;
+            let p = map(held, RW).unwrap();
+            for i in (0..held).step_by(PAGE) {
+                // SAFETY: inside the mapping.
+                unsafe { write_volatile(p.add(i), 1) };
+            }
+            println!("ready");
+            std::thread::sleep(std::time::Duration::from_secs(600));
+            return true;
+        }
+        "hold" => {
+            // By hand: put the machine under memory pressure (`HOLD_MIB`) until killed.
+            let mib = std::env::var("HOLD_MIB").unwrap().parse::<usize>().unwrap();
+            // In pieces: one `map` call gives at most 4 GiB.
+            for _ in 0..mib / 256 {
+                let p = map(256 << 20, RW).unwrap();
+                for i in (0..256 << 20).step_by(PAGE) {
+                    // SAFETY: inside the mapping.
+                    unsafe { write_volatile(p.add(i), 1) };
+                }
+            }
+            println!("holding {} MiB", mib / 256 * 256);
+            std::thread::sleep(std::time::Duration::from_secs(600));
+            return true;
+        }
         "oom" => {
             // Touch twice the machine's memory in 256 MiB chunks; the kernel must kill us first.
             let total = kv("/sys/mem", "total_kib") as usize * 1024;

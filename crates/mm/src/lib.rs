@@ -4,6 +4,8 @@
 mod bitmap;
 pub use bitmap::{FrameBitmap, FreeError};
 
+pub mod oom;
+
 mod vma;
 pub use vma::{Backing, Vma, VmaError, VmaMap};
 

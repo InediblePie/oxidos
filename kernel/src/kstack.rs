@@ -20,6 +20,8 @@ const REGION: u64 = crate::heap::HEAP_START + (1 << 30);
 /// Next never-used slot (lock-free so the fault reporter can read it).
 static NEXT: AtomicU64 = AtomicU64::new(REGION);
 static POOL: IrqLock<Vec<u64>> = IrqLock::new(Vec::new());
+/// Slots whose frames could not all be had: unmapped, and mapped again when next used.
+static EMPTY: IrqLock<Vec<u64>> = IrqLock::new(Vec::new());
 
 /// A guarded kernel stack; returned to the pool on drop.
 pub struct KStack {
@@ -28,18 +30,26 @@ pub struct KStack {
 }
 
 impl KStack {
-    pub fn new() -> KStack {
+    /// A stack from the pool, or a newly mapped one; `None` if there is no memory for it.
+    pub fn new() -> Option<KStack> {
         let reused = POOL.lock().pop();
         if let Some(base) = reused {
-            return KStack { base };
+            return Some(KStack { base });
         }
-        let slot = NEXT.fetch_add(SLOT, Ordering::Relaxed);
-        let base = slot + 4096;
+        let empty = EMPTY.lock().pop();
+        let base = empty.unwrap_or_else(|| NEXT.fetch_add(SLOT, Ordering::Relaxed) + 4096);
         for i in 0..PAGES as u64 {
-            let frame = pmm::alloc_frame().expect("out of memory for a kernel stack");
-            vmm::map(base + i * 4096, frame, F::WRITABLE | F::NO_EXECUTE).expect("kernel stack mapping failed");
+            if map_page(base + i * 4096).is_none() {
+                for page in (0..i).map(|i| base + i * 4096) {
+                    if let Ok(frame) = vmm::unmap(page) {
+                        pmm::free_frame(frame);
+                    }
+                }
+                EMPTY.lock().push(base);
+                return None;
+            }
         }
-        KStack { base }
+        Some(KStack { base })
     }
 
     pub fn top(&self) -> u64 {
@@ -51,6 +61,16 @@ impl KStack {
     pub fn guard(&self) -> u64 {
         self.base - 4096
     }
+}
+
+/// Map one stack page. The kernel may use the frames user memory has to leave free; cached disk
+/// blocks are given up before this fails.
+fn map_page(va: u64) -> Option<()> {
+    let frame = pmm::alloc_frame().or_else(|| {
+        crate::bufcache::shrink_all(64);
+        pmm::alloc_frame()
+    })?;
+    vmm::map(va, frame, F::WRITABLE | F::NO_EXECUTE).map_err(|_| pmm::free_frame(frame)).ok()
 }
 
 impl Drop for KStack {
@@ -79,5 +99,5 @@ pub fn frames_held() -> usize {
     let used = NEXT.load(Ordering::Relaxed) - REGION;
     let slots = (used / SLOT) as usize;
     // One 4 KiB page table per 2 MiB of region, plus the page directory for the first GiB.
-    slots * PAGES + used.div_ceil(2 << 20) as usize + usize::from(slots > 0)
+    (slots - EMPTY.lock().len()) * PAGES + used.div_ceil(2 << 20) as usize + usize::from(slots > 0)
 }
