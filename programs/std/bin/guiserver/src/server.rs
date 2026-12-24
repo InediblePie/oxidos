@@ -30,6 +30,8 @@ const SETTLE: Duration = Duration::from_millis(250);
 /// Without page flips nothing else limits the frame rate.
 const FRAME: Duration = Duration::from_millis(16);
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+/// A double click on a title bar that moves this far is a drag instead.
+const DOUBLE_CLICK_SLOP: i32 = 6;
 
 enum Msg {
     Input(Vec<Event>),
@@ -69,8 +71,9 @@ impl Client {
 
 #[derive(Clone, Copy)]
 enum Grab {
-    /// `from` is where the drag began and `origin` the window then.
-    Move { id: u32, dx: i32, dy: i32, from: (i32, i32), origin: Rect },
+    /// `from` is where the drag began and `origin` the window then. `maximize`: the press was
+    /// the second of a double click, which maximizes on release unless it turns into a drag.
+    Move { id: u32, dx: i32, dy: i32, from: (i32, i32), origin: Rect, maximize: bool },
     Resize { id: u32, from: (i32, i32), size: (i32, i32), right: bool, bottom: bool },
     /// The button went down in a window's content: the pointer is its until release.
     Client { id: u32 },
@@ -702,7 +705,13 @@ impl Server {
     fn moved(&mut self) {
         let (x, y) = self.pointer.at();
         match self.grab {
-            Some(Grab::Move { id, mut dx, dy, from, origin: _ }) => {
+            Some(Grab::Move { id, mut dx, dy, from, origin, maximize }) => {
+                if maximize {
+                    if (x - from.0).abs() + (y - from.1).abs() < DOUBLE_CLICK_SLOP {
+                        return;
+                    }
+                    self.grab = Some(Grab::Move { id, dx, dy, from, origin, maximize: false });
+                }
                 let area = self.work_area();
                 // A maximized window comes loose once it is really dragged.
                 if let Some(f) = self.stack.get_mut(id)
@@ -719,7 +728,7 @@ impl Server {
                     self.damage.add(old);
                     self.damage_frame(id);
                     self.resize(id, back.w, back.h);
-                    self.grab = Some(Grab::Move { id, dx, dy, from, origin: back });
+                    self.grab = Some(Grab::Move { id, dx, dy, from, origin: back, maximize: false });
                 }
                 let snap = self.stack.get(id).filter(|f| f.resizable).and_then(|_| wm::snap(area, x, y));
                 self.set_snap(snap);
@@ -831,13 +840,10 @@ impl Server {
             Hit::Maximize => self.maximize(id),
             Hit::Minimize => self.minimize(id),
             Hit::Title => {
-                if self.last_title_click.is_some_and(|(i, t)| i == id && t.elapsed() < DOUBLE_CLICK) {
-                    self.last_title_click = None;
-                    return self.maximize(id);
-                }
-                self.last_title_click = Some((id, Instant::now()));
+                let maximize = self.last_title_click.is_some_and(|(i, t)| i == id && t.elapsed() < DOUBLE_CLICK);
+                self.last_title_click = (!maximize).then(|| (id, Instant::now()));
                 if let Some(f) = self.stack.get(id) {
-                    self.grab = Some(Grab::Move { id, dx: x - f.content.x, dy: y - f.content.y, from: (x, y), origin: f.content });
+                    self.grab = Some(Grab::Move { id, dx: x - f.content.x, dy: y - f.content.y, from: (x, y), origin: f.content, maximize });
                 }
             }
             Hit::Resize { right, bottom } => {
@@ -969,6 +975,9 @@ impl Server {
                     self.damage_frame(id);
                     self.resize(id, to.w, to.h);
                 }
+            }
+            if let Some(Grab::Move { id, maximize: true, .. }) = self.grab {
+                self.maximize(id);
             }
             self.grab = None;
             self.hover(x, y);

@@ -1,5 +1,5 @@
 //! A Synaptics touchpad in absolute mode (the PS/2 "W mode" protocol) and what to make of it:
-//! pointer movement, tap to click and two-finger scrolling. A pad in its ordinary mode is only a
+//! pointer movement, tap to click, tap-and-drag and two-finger scrolling. A pad in its ordinary mode is only a
 //! mouse; the absolute mode tells where each finger is and, from the contact's width, how many
 //! there are. Pure logic, host-tested; `kernel/src/mouse.rs` switches the hardware and feeds bytes.
 //!
@@ -26,6 +26,13 @@ const LEFTOVER_TRAVEL: i32 = 120;
 /// A tap: down and up within this long, having moved less than this.
 const TAP_MS: u64 = 220;
 const TAP_TRAVEL: i32 = 200;
+/// Tap-and-drag: a finger back this soon after a tap, and this near to where it was, holds the
+/// button for as long as it stays.
+const DRAG_GAP_MS: u64 = 250;
+const DRAG_NEAR: i32 = 600;
+/// It presses once it has moved this far, or stayed longer than a tap. Lifted before that, it
+/// is a second tap: a double click.
+const DRAG_START: i32 = 60;
 /// A contact this wide and this firm is a palm.
 const PALM_W: i32 = 11;
 const PALM_Z: i32 = 200;
@@ -180,7 +187,17 @@ enum Fingers {
     Many,
 }
 
-/// Turns touches into pointer movement, clicks and scrolling.
+/// The tap-and-drag state of a contact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drag {
+    No,
+    /// The finger came back after a tap: a drag, or a second tap.
+    Armed,
+    /// The button is down until the finger lifts.
+    Held,
+}
+
+/// Turns touches into pointer movement, clicks, drags and scrolling.
 pub struct Gesture {
     caps: Caps,
     fingers: Fingers,
@@ -200,8 +217,13 @@ pub struct Gesture {
     move_rest: (i32, i32),
     /// Scroll (in pad units times 120) not yet turned into 120ths of a notch.
     scroll_rest: i32,
-    /// Pad buttons as last reported.
+    /// Buttons as last reported.
     buttons: u8,
+    /// When and where the last tap ended.
+    tapped: Option<(u64, i32, i32)>,
+    drag: Drag,
+    /// Where an armed contact settled.
+    start: (i32, i32),
     /// A tap's click is turned on by [`Gesture::set_tap`].
     tap: bool,
 }
@@ -228,6 +250,9 @@ impl Gesture {
             move_rest: (0, 0),
             scroll_rest: 0,
             buttons: 0,
+            tapped: None,
+            drag: Drag::No,
+            start: (0, 0),
             tap: true,
         }
     }
@@ -272,8 +297,12 @@ impl Gesture {
 
     /// One state of the pad, from any bus.
     pub fn update_frame(&mut self, t: Frame, now_ms: u64) -> Reports {
-        let mut report = Report { buttons: u8::from(t.left) | u8::from(t.right) << 1, ..Report::default() };
-        self.buttons = report.buttons;
+        let pressed = u8::from(t.left) | u8::from(t.right) << 1;
+        let mut report = Report { buttons: pressed, ..Report::default() };
+        // A real button takes over from a tap's drag.
+        if pressed != 0 {
+            (self.tapped, self.drag) = (None, Drag::No);
+        }
         let now = match t.fingers {
             0 => Fingers::None,
             1 => Fingers::One,
@@ -283,8 +312,19 @@ impl Gesture {
         let mut tap = false;
         if now != self.fingers {
             self.leftover = None;
+            // Only the one finger drags.
+            self.drag = Drag::No;
             match (self.fingers, now) {
                 (Fingers::None, _) => {
+                    if let Some((at, x, y)) = self.tapped.take()
+                        && now == Fingers::One
+                        && pressed == 0
+                        && now_ms.saturating_sub(at) <= DRAG_GAP_MS
+                        && (t.x - x).abs() + (t.y - y).abs() <= DRAG_NEAR
+                    {
+                        self.drag = Drag::Armed;
+                        self.start = (t.x, t.y);
+                    }
                     (self.down_at, self.travel, self.palm, self.most) = (now_ms, 0, false, now);
                     self.move_rest = (0, 0);
                     self.scroll_rest = 0;
@@ -294,7 +334,11 @@ impl Gesture {
                         && !self.palm
                         && self.most == Fingers::One
                         && now_ms.saturating_sub(self.down_at) <= TAP_MS
-                        && self.travel <= TAP_TRAVEL;
+                        && self.travel <= TAP_TRAVEL
+                        && pressed == 0;
+                    if tap {
+                        self.tapped = Some((now_ms, self.last.0, self.last.1));
+                    }
                 }
                 _ => {
                     if (now as u8) > (self.most as u8) {
@@ -312,13 +356,24 @@ impl Gesture {
         } else if now != Fingers::None {
             if t.palm {
                 self.palm = true;
+                self.drag = Drag::No;
             }
             let (dx, dy) = (t.x - self.last.0, t.y - self.last.1);
             // (Reports may come in bunches, or stop while nothing moves.)
             let ms = now_ms.saturating_sub(self.last_at).clamp(4, 40) as i32;
             self.last = (t.x, t.y);
             self.last_at = now_ms;
-            if now_ms >= self.settle_until {
+            if now_ms < self.settle_until {
+                self.start = (t.x, t.y);
+            } else if self.drag == Drag::Armed {
+                self.travel += dx.abs() + dy.abs();
+                let far = (t.x - self.start.0).abs() + (t.y - self.start.1).abs() > DRAG_START;
+                if far || now_ms.saturating_sub(self.down_at) > TAP_MS {
+                    // The press goes by itself, so it lands where the pointer is.
+                    self.drag = Drag::Held;
+                    self.move_rest = (0, 0);
+                }
+            } else {
                 self.speed = (self.speed + dx.abs().max(dy.abs()).min(1000) * 100 / ms) / 2;
                 let gain = accel(self.speed);
                 match now {
@@ -326,6 +381,7 @@ impl Gesture {
                         self.travel += dx.abs() + dy.abs();
                         if let Some((x, y)) = self.leftover {
                             if (t.x - x).abs() + (t.y - y).abs() < LEFTOVER_TRAVEL {
+                                self.buttons = report.buttons;
                                 return Reports::one(report);
                             }
                             self.leftover = None;
@@ -349,7 +405,11 @@ impl Gesture {
                 }
             }
         }
-        if tap && self.buttons == 0 {
+        if self.drag == Drag::Held {
+            report.buttons |= 1;
+        }
+        self.buttons = report.buttons;
+        if tap {
             // A press and a release, at once.
             let press = Report { buttons: 1, ..Report::default() };
             return Reports { items: [press, report], len: 2 };
@@ -357,7 +417,7 @@ impl Gesture {
         Reports::one(report)
     }
 
-    /// The pad's own buttons, as last reported.
+    /// The buttons, as last reported.
     pub fn buttons(&self) -> u8 {
         self.buttons
     }
@@ -625,6 +685,76 @@ mod tests {
         g.set_tap(false);
         feed(&mut g, touch(2000, 2000, 5), 3, &mut c);
         assert!(none(&mut g, &mut c).iter().all(|r| r.buttons == 0));
+    }
+
+    fn lift(g: &mut Gesture, clock: &mut u64) -> Vec<Report> {
+        feed(g, Touch { z: 0, ..touch(0, 0, 0) }, 1, clock)
+    }
+
+    /// The button's changes over a run of reports.
+    fn presses(out: &[Report]) -> Vec<u8> {
+        let mut all: Vec<u8> = out.iter().map(|r| r.buttons).collect();
+        all.dedup();
+        all
+    }
+
+    /// A tap at (2000, 2000), then `gap` ms without a finger.
+    fn tapped(gap: u64) -> (Gesture, u64) {
+        let (mut g, mut c) = (Gesture::new(MULTI), 0);
+        feed(&mut g, touch(2000, 2000, 5), 4, &mut c);
+        assert_eq!(presses(&lift(&mut g, &mut c)), [1, 0]);
+        c += gap;
+        (g, c)
+    }
+
+    #[test]
+    fn tap_and_drag_holds_the_button() {
+        let (mut g, mut c) = tapped(80);
+        let mut out = drag(&mut g, (2050, 2000), (3000, 2000), 30, 5, &mut c);
+        // The press comes first, without movement; then movement with the button down.
+        let first = out.iter().position(|r| r.buttons == 1).unwrap();
+        assert!(out[..=first].iter().all(|r| r.dx == 0 && r.dy == 0), "{out:?}");
+        assert!(out[first..].iter().all(|r| r.buttons == 1), "{out:?}");
+        assert!(out.iter().map(|r| r.dx).sum::<i32>() > 60);
+        // Lifting releases it, and is no tap.
+        out = lift(&mut g, &mut c);
+        assert_eq!(presses(&out), [0]);
+        // The next touch only moves.
+        c += 80;
+        let out = drag(&mut g, (3000, 2000), (3500, 2000), 20, 5, &mut c);
+        assert_eq!(presses(&out), [0]);
+    }
+
+    #[test]
+    fn two_taps_click_twice() {
+        let (mut g, mut c) = tapped(80);
+        let mut out = feed(&mut g, touch(2000, 2000, 5), 4, &mut c);
+        assert_eq!(presses(&out), [0]);
+        out = lift(&mut g, &mut c);
+        assert_eq!(presses(&out), [1, 0]);
+    }
+
+    #[test]
+    fn resting_after_a_tap_holds_the_button() {
+        let (mut g, mut c) = tapped(80);
+        assert_eq!(presses(&feed(&mut g, touch(2000, 2000, 5), 30, &mut c)), [0, 1]);
+        assert_eq!(presses(&lift(&mut g, &mut c)), [0]);
+    }
+
+    #[test]
+    fn no_drag_later_elsewhere_or_with_two_fingers() {
+        for (gap, x) in [(400, 2000), (80, 3500)] {
+            let (mut g, mut c) = tapped(gap);
+            let out = drag(&mut g, (x, 2000), (x + 600, 2000), 20, 5, &mut c);
+            assert_eq!(presses(&out), [0], "{gap} {x}");
+        }
+        // A scroll right after a tap: one finger lands a moment before the other.
+        let (mut g, mut c) = tapped(80);
+        let mut out = feed(&mut g, touch(2000, 2000, 5), 2, &mut c);
+        out.extend(drag(&mut g, (2000, 2000), (2000, 1000), 20, 0, &mut c));
+        out.extend(lift(&mut g, &mut c));
+        assert_eq!(presses(&out), [0]);
+        assert!(out.iter().map(|r| r.scroll).sum::<i32>() > 0);
     }
 
     #[test]

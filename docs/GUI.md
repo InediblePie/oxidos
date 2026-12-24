@@ -36,8 +36,10 @@ A session started from an SSH login ends when that login does.
 ## Touchpad
 On an I2C touchpad (Latitude 7490, ADR 0030): one finger moves the pointer, faster strokes going
 further; a tap clicks; two fingers scroll; the buttons under the pad work, also while dragging.
+To drag without a button (move a window, select text): tap, then at once touch again in the same
+place and move. The button is held until the finger lifts. Two quick taps are a double click.
 Scrolling is "natural" (the page follows the fingers) unless turned off in Settings > Mouse.
-There is no two-finger tap, no pinch and no tap-and-drag.
+There is no two-finger tap or pinch, and a drag ends when the finger lifts (no drag lock).
 
 ## Programs
 | | |

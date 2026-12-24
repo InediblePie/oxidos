@@ -20,6 +20,8 @@ pub struct View {
     left: usize,
     /// The pointer is selecting.
     dragging: bool,
+    /// Where a double click selected a word: dragging away from there selects from there.
+    word_at: Option<(i32, i32)>,
     /// Bring the cursor into view at the next frame.
     follow: bool,
 }
@@ -113,24 +115,35 @@ pub fn edit(ui: &mut Ui, r: Rect, buffer: &mut TextBuf, view: &mut View, colors:
 
     // The pointer.
     let top = view.scroll.offset;
-    let at = |ui: &Ui, b: &TextBuf, left: usize| {
-        let line = ((ui.input.y - r.y + top) / lh).clamp(0, b.line_count() as i32 - 1) as usize;
-        let target = (left as i32 + (ui.input.x - text.x - 4 + cw / 2).div_euclid(cw)).max(0) as usize;
+    let at = |b: &TextBuf, left: usize, (x, y): (i32, i32)| {
+        let line = ((y - r.y + top) / lh).clamp(0, b.line_count() as i32 - 1) as usize;
+        let target = (left as i32 + (x - text.x - 4 + cw / 2).div_euclid(cw)).max(0) as usize;
         Pos { line, col: character(b.line(line), target) }
     };
+    let pointer = (ui.input.x, ui.input.y);
     if ui.pressed_in(Rect::new(r.x, r.y, r.w - 10, r.h)) {
         ui.release_keyboard();
-        let p = at(ui, buffer, view.left);
+        let p = at(buffer, view.left, pointer);
         buffer.place(p, false);
+        view.word_at = None;
         if ui.input.double {
             buffer.select_word();
-        } else {
-            view.dragging = true;
+            view.word_at = Some(pointer);
         }
+        view.dragging = true;
         ui.repaint();
     } else if view.dragging && ui.input.down {
-        let p = at(ui, buffer, view.left);
-        if p != buffer.cursor {
+        // A double click that then moves (as a touchpad's tap-and-drag arrives) selects from
+        // where it was, not the word.
+        if let Some((x, y)) = view.word_at
+            && (pointer.0 - x).abs() + (pointer.1 - y).abs() > 4
+        {
+            let from = at(buffer, view.left, (x, y));
+            buffer.place(from, false);
+            view.word_at = None;
+        }
+        let p = at(buffer, view.left, pointer);
+        if view.word_at.is_none() && p != buffer.cursor {
             buffer.place(p, true);
             view.follow = true;
         }
