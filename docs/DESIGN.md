@@ -115,7 +115,8 @@ otherwise Wi-Fi.
 ### 4.8 Graphics and input (ADR 0024)
 `/dev/gpu` gives surfaces, fills, copies, present and a cursor; a `Backend` does them (software on
 any framebuffer, Intel Gen9 on the hardware). `/dev/input` hands the keyboard and pointer to one
-program. The display server, `startgui`, is an ordinary program; windows talk to it over loopback
+program. An I2C touchpad is read by the kernel and arrives there as movement, buttons and
+scrolling; whether scrolling is "natural" is the desktop's choice (ADR 0030). The display server, `startgui`, is an ordinary program; windows talk to it over loopback
 TCP and share surfaces with it. See `docs/GUI.md`.
 
 The desktop's programs are toolkit programs sharing `/etc/gui.conf`; what they show about the

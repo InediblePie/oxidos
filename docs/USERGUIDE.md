@@ -234,7 +234,8 @@ manager, and, if the image was built with it, a web browser: type an address or 
 at the top (Ctrl-L), Alt-Left goes back. Video sites such as YouTube play with sound; `volume` sets how
 loud. A page's full-screen button works; Escape leaves. Ctrl+Alt+T opens a terminal, Ctrl+Alt+F the files, Ctrl+Alt+S saves a screenshot,
 Alt+Q closes a window, Ctrl+Alt+Q returns to the console, and Ctrl+Alt+Esc forces the way back
-if the screen stops reacting. Set your time zone in Settings. More in `docs/GUI.md` of the
+if the screen stops reacting. On a laptop whose touchpad is supported, tap to click and drag two
+fingers to scroll (Settings > Mouse turns natural scrolling off). Set your time zone in Settings. More in `docs/GUI.md` of the
 source tree.
 
 ## Installing on a disk

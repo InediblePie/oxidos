@@ -307,7 +307,8 @@ is not secure. Order matters: each step needs the one before.
 - [x] GUI toolkit, display server (`startgui`), terminal, widget demo, system monitor
 - [ ] GPU and vblank interrupts instead of polling
 - [ ] A session for a normal user (who may take the screen)
-- [ ] Keyboard layouts, touchpad gestures and scrolling
+- [x] Touchpad: tap to click and two-finger scrolling on the Latitude 7490's I2C pad (ADR 0030)
+- [ ] Keyboard layouts, more touchpad gestures (two-finger tap, pinch, tap-and-drag)
 - [ ] Mode setting, external displays
 
 ## M22 - Desktop (ADR 0025)

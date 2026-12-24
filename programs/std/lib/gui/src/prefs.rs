@@ -25,6 +25,9 @@ pub struct Prefs {
     pub net_bits: bool,
     /// Pointer speed, 1 (slow) to 5 (fast).
     pub pointer_speed: u8,
+    /// Two-finger scrolling on a touchpad moves the content with the fingers (otherwise the
+    /// other way round, like a scroll bar).
+    pub natural_scroll: bool,
 }
 
 impl Default for Prefs {
@@ -40,6 +43,7 @@ impl Default for Prefs {
             mhz: false,
             net_bits: false,
             pointer_speed: 3,
+            natural_scroll: true,
         }
     }
 }
@@ -62,6 +66,7 @@ impl Prefs {
                 "decimal_sizes" => p.decimal_sizes = yes,
                 "mhz" => p.mhz = yes,
                 "net_bits" => p.net_bits = yes,
+                "natural_scroll" => p.natural_scroll = yes,
                 "pointer_speed" => p.pointer_speed = value.parse().ok().filter(|v| (1..=5).contains(v)).unwrap_or(3),
                 _ => {}
             }
@@ -72,7 +77,7 @@ impl Prefs {
     pub fn render(&self) -> String {
         let yes = |b: bool| if b { "yes" } else { "no" };
         format!(
-            "accent={}\nwallpaper={}\nutc_offset={}\nclock_24h={}\nseconds={}\nfahrenheit={}\ndecimal_sizes={}\nmhz={}\nnet_bits={}\npointer_speed={}\n",
+            "accent={}\nwallpaper={}\nutc_offset={}\nclock_24h={}\nseconds={}\nfahrenheit={}\ndecimal_sizes={}\nmhz={}\nnet_bits={}\npointer_speed={}\nnatural_scroll={}\n",
             crate::theme::ACCENTS[self.accent.min(crate::theme::ACCENTS.len() - 1)].0,
             self.wallpaper,
             self.utc_offset,
@@ -82,7 +87,8 @@ impl Prefs {
             yes(self.decimal_sizes),
             yes(self.mhz),
             yes(self.net_bits),
-            self.pointer_speed
+            self.pointer_speed,
+            yes(self.natural_scroll)
         )
     }
 
@@ -237,7 +243,7 @@ mod tests {
     #[test]
     fn round_trip_and_bad_values() {
         let mut p = Prefs { accent: 2, wallpaper: "/root/a.png".into(), utc_offset: -300, seconds: true, ..Prefs::default() };
-        p.clock_24h = false;
+        (p.clock_24h, p.natural_scroll) = (false, false);
         assert_eq!(Prefs::parse(&p.render()), p);
         let p = Prefs::parse("accent=Mauve\npointer_speed=9\nutc_offset=999999\nnonsense\n");
         assert_eq!(p, Prefs::default());

@@ -321,6 +321,12 @@ Use the background mode so a session can inspect the VM without blocking:
 - Open (docs/BROWSER.md): full-screen video drops frames, and the browser flickers now and then on YouTube.
 - Video frames are converted (GPU where it can, ADR 0029) and painted on the CPU. A CSS blur behind a video is ruinous (YouTube's is hidden by a user style sheet in `BrowserView.cpp`).
 
+## Touchpad (ADR 0030)
+- I2C-HID Precision Touchpad on the Latitude 7490: `kernel/src/{i2c,i2chid,ec}.rs`, decoding and gestures in `crates/gfxabi/src/{hid,touchpad}.rs` (`cargo test -p gfxabi`, with recorded reports). QEMU has none: test on the laptop.
+- The Dell embedded controller reads the same pad until `i2chid::hand_over` writes EC register 0x20 (the write counts, not the value). Signs of a second reader: empty reads, lost lifts/releases, pointer jumps.
+- `/sys/touchpad` has the last 2048 reads with microsecond times; `/sys/input` the probe log and counters. To debug a gesture, record it there and replay it through `gfxabi` on the host.
+- For a recording the user can follow, run a script as root over SSH that writes timed instructions to `/dev/console`, with `cat /dev/input >/dev/null &` to start the driver (no GUI, so nothing gets clicked).
+
 ## CPU clocks and hangs
 - `cpustate::init_frequency` turns on Intel HWP (not under a hypervisor, so QEMU never runs it; `nohwp`). `/sys/cpu` shows it, `/sys/cpustat` has `awake_pct`.
 - `watchdog.rs`: a CPU that takes no tick for 4 s gets an NMI and records where it is; `/sys/stuck` (`none` = healthy) and the log. Read it first when the machine is hot but idle or a program hangs.

@@ -32,7 +32,7 @@ Things deliberately skipped or simplified on the way to the prototype (M8). Grou
 - **Lock-order checking** is by convention only (documented in `sched.rs`); a debug-build lock-dependency checker would catch new violations.
 
 ## Real hardware
-- **Storage/input**: virtio-blk, NVMe, xHCI USB mass storage and USB HID keyboards exist but have only run in QEMU. Still missing: AHCI/SATA, I2C-HID touchpads, USB hubs/hotplug, interrupts/MSI. See `docs/HARDWARE.md` for the ranked stretch-goal list and per-laptop notes.
+- **Storage/input**: virtio-blk, NVMe, xHCI USB mass storage and USB HID keyboards exist but have only run in QEMU. Still missing: AHCI/SATA, I2C-HID touchpads other than the Latitude 7490's (ADR 0030), USB hubs/hotplug, interrupts/MSI. See `docs/HARDWARE.md` for the ranked stretch-goal list and per-laptop notes.
 - **Output**: Limine's framebuffer only; no GPU driver, fine for a text console. Check the fonts/resolution on a high-DPI panel.
 - **Boot**: UEFI only (`BOOTX64.EFI`); legacy BIOS would need `limine bios-install` and a BIOS-boot partition. Secure Boot must be off (nothing is signed).
 - **Image**: the backup GPT sits at the end of the *image*, not the stick (harmless; `sgdisk -e` moves it). Unique GUIDs are random per build. No ISO9660 image: an ISO is read-only, so it cannot carry the writable data partition.

@@ -6,7 +6,10 @@
 use crate::arch::{inb, outb};
 use crate::sync::{IrqLock, Mutex};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use alloc::string::String;
+use core::fmt::Write;
 use gfxabi::input::Ps2Mouse;
+use gfxabi::touchpad::{self, Synaptics};
 
 pub const MOUSE_VECTOR: u8 = 0x22;
 const DATA: u16 = 0x60;
@@ -16,7 +19,16 @@ const INPUT_FULL: u8 = 2;
 const FROM_AUX: u8 = 0x20;
 const ACK: u8 = 0xFA;
 
-static DECODER: IrqLock<Ps2Mouse> = IrqLock::new(Ps2Mouse::new(false));
+/// Who is on the port: a mouse, or a Synaptics touchpad switched to its absolute mode (which
+/// gives two-finger scrolling and taps; `gfxabi::touchpad`).
+enum Decoder {
+    Mouse(Ps2Mouse),
+    Pad(Synaptics),
+}
+
+static DECODER: IrqLock<Decoder> = IrqLock::new(Decoder::Mouse(Ps2Mouse::new(false)));
+/// What the probing found, for `/sys/input`.
+static PROBE: Mutex<String> = Mutex::new(String::new());
 static STARTED: Mutex<Option<Result<(), &'static str>>> = Mutex::new(None);
 /// The controller is being talked to by polling: the interrupt handlers keep their hands off.
 static CONFIGURING: AtomicBool = AtomicBool::new(false);
@@ -42,9 +54,13 @@ pub fn service_controller() {
         crate::entropy::add_event(u64::from(byte));
         if status & FROM_AUX != 0 {
             BYTES.fetch_add(1, Ordering::Relaxed);
-            let report = DECODER.lock().push(byte);
-            if let Some(r) = report {
-                crate::input::pointer(r);
+            // The reports are delivered once the decoder is let go: delivery wakes tasks.
+            let reports = match &mut *DECODER.lock() {
+                Decoder::Mouse(m) => m.push(byte).map(touchpad::Reports::from).unwrap_or_default(),
+                Decoder::Pad(p) => p.push(byte, crate::time::monotonic_ns() / 1_000_000),
+            };
+            for r in reports.as_slice() {
+                crate::input::pointer(*r);
             }
         } else {
             crate::keyboard::scancode(byte);
@@ -122,8 +138,86 @@ fn sample_rate(rate: u8) -> Result<(), &'static str> {
     to_mouse(rate)
 }
 
+/// A command made of the four two-bit pieces of `byte` (how a Synaptics pad is spoken to).
+fn sliced(byte: u8) -> Result<(), &'static str> {
+    to_mouse(0xE6)?;
+    for shift in [6, 4, 2, 0] {
+        to_mouse(0xE8)?;
+        to_mouse(byte >> shift & 3)?;
+    }
+    Ok(())
+}
+
+/// Three bytes answering a status request, after `sliced(query)` if there is one.
+fn status(query: Option<u8>) -> Result<[u8; 3], &'static str> {
+    if let Some(q) = query {
+        sliced(q)?;
+    }
+    to_mouse(0xE9)?;
+    Ok([read()?, read()?, read()?])
+}
+
+fn note(text: core::fmt::Arguments) {
+    let _ = writeln!(PROBE.lock(), "{text}");
+}
+
+/// Look for a Synaptics pad and, if there is one, switch it to absolute mode. `Ok(false)` is
+/// not one (it is left as it was).
+fn try_synaptics() -> Result<bool, &'static str> {
+    if crate::boot::has_flag("nosynaptics") {
+        note(format_args!("synaptics: off (nosynaptics)"));
+        return Ok(false);
+    }
+    let plain = status(None)?;
+    let id = status(Some(0))?;
+    note(format_args!("status {plain:02x?}, synaptics identify {id:02x?}"));
+    if !touchpad::is_synaptics(id) {
+        // (A laptop whose pad is on I2C answers like a plain mouse, in a firmware's own order;
+        // `i2chid` looks for that pad.)
+        return Ok(false);
+    }
+    let (major, minor) = (id[2] & 0x0F, id[0]);
+    let capabilities = status(Some(0x02))?;
+    let extended = touchpad::Caps::has_extended(capabilities);
+    let requests = touchpad::Caps::extended_queries(capabilities);
+    let modes = status(Some(0x01))?;
+    let model = status(Some(0x03))?;
+    note(format_args!("synaptics {major}.{minor}: modes {modes:02x?} capabilities {capabilities:02x?} model {model:02x?} extended queries {requests}"));
+    let mut ext_0c = None;
+    if extended {
+        for (q, name) in [(0x09, "ext 09"), (0x0A, "board id 0a"), (0x08, "resolution 08"), (0x0C, "ext 0c"), (0x0D, "max 0d"), (0x0F, "min 0f")] {
+            let answer = status(Some(q))?;
+            note(format_args!("  {name}: {answer:02x?}"));
+            if q == 0x0C && requests >= 4 {
+                ext_0c = Some(answer);
+            }
+        }
+    }
+    let caps = touchpad::Caps::from_queries(capabilities, ext_0c);
+    // Absolute mode, high packet rate, the pad's own gestures off (ours replace them), and the
+    // width of the contact in every packet (it tells the number of fingers).
+    let mode = 0x80 | 0x40 | if major >= 4 { 0x04 } else { 0 } | if extended { 0x01 } else { 0 };
+    sliced(mode)?;
+    to_mouse(0xF3)?;
+    to_mouse(0x14)?;
+    note(format_args!("  absolute mode {mode:#04x}; {caps:?}"));
+    let mut pad = Synaptics::new(caps);
+    pad.gesture.set_tap(!crate::boot::has_flag("notap"));
+    *DECODER.lock() = Decoder::Pad(pad);
+    ID.store(0x47, Ordering::Relaxed);
+    Ok(true)
+}
+
 fn configure_device() -> Result<(), &'static str> {
     to_mouse(0xF6)?; // defaults, reporting off
+    PROBE.lock().clear();
+    match try_synaptics() {
+        Ok(true) => return to_mouse(0xF4),
+        Ok(false) => {}
+        // Whatever went wrong, carry on as with any mouse.
+        Err(e) => note(format_args!("synaptics probe failed: {e}")),
+    }
+    to_mouse(0xF6)?;
     // Asking for these rates in turn switches a mouse with a wheel to four-byte packets.
     sample_rate(200)?;
     sample_rate(100)?;
@@ -131,7 +225,7 @@ fn configure_device() -> Result<(), &'static str> {
     to_mouse(0xF2)?;
     let id = read()?;
     ID.store(u32::from(id), Ordering::Relaxed);
-    *DECODER.lock() = Ps2Mouse::new(id == 3 || id == 4);
+    *DECODER.lock() = Decoder::Mouse(Ps2Mouse::new(id == 3 || id == 4));
     sample_rate(100)?;
     to_mouse(0xF4) // report movement
 }
@@ -197,5 +291,13 @@ pub fn report() -> alloc::string::String {
         Some(Ok(())) => "ready",
         Some(Err(e)) => e,
     };
-    alloc::format!("ps/2 pointer: {state}, id {}, {} bytes\n", ID.load(Ordering::Relaxed), BYTES.load(Ordering::Relaxed))
+    let mut out = alloc::format!("ps/2 pointer: {state}, id {}, {} bytes\n", ID.load(Ordering::Relaxed), BYTES.load(Ordering::Relaxed));
+    match &*DECODER.lock() {
+        Decoder::Pad(p) => {
+            let _ = writeln!(out, "touchpad: synaptics, absolute mode; {} touches, {} stick packets; last x {} y {} z {} w {}", p.touches, p.stick_packets, p.last.x, p.last.y, p.last.z, p.last.w);
+        }
+        Decoder::Mouse(_) => out.push_str("touchpad: none (plain mouse protocol)\n"),
+    }
+    out.push_str(&PROBE.lock());
+    out
 }

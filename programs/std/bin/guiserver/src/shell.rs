@@ -88,6 +88,8 @@ pub enum Popup {
     /// The calendar, this many months from now.
     Calendar(i32),
     Context(i32, i32),
+    /// The volume slider above the tray.
+    Volume,
 }
 
 /// What can be pointed at.
@@ -98,6 +100,11 @@ pub enum Spot {
     Window(u32),
     Cpu,
     Network,
+    /// The speaker in the tray.
+    Volume,
+    /// In the volume popup: the speaker (mutes) and the slider.
+    VolumeMute,
+    VolumeSlider,
     Clock,
     /// In the Start menu: a program, or a session action.
     App(usize),
@@ -135,6 +142,21 @@ pub fn network(report: &str) -> Network {
     }
 }
 
+/// What `/dev/audioctl` says: the volume and whether it is muted.
+pub fn audio_settings(report: &str) -> (u32, bool) {
+    let mut volume = 70;
+    let mut muted = false;
+    for line in report.lines() {
+        let mut words = line.split_whitespace();
+        match (words.next(), words.next()) {
+            (Some("volume"), Some(n)) => volume = n.parse().unwrap_or(volume).min(100),
+            (Some("mute"), Some(m)) => muted = m == "on",
+            _ => {}
+        }
+    }
+    (volume, muted)
+}
+
 pub struct Shell {
     pub screen: Rect,
     pub popup: Popup,
@@ -142,6 +164,9 @@ pub struct Shell {
     /// The processors' load, 0 to 1, oldest first.
     pub load: VecDeque<f32>,
     pub network: Network,
+    /// The master volume, 0 to 100, and whether it is muted.
+    pub volume: u32,
+    pub muted: bool,
     /// A notification and nothing else: its text.
     pub toast: Option<String>,
     pub now: i64,
@@ -151,7 +176,7 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(screen: Rect, prefs: Prefs, info: String) -> Shell {
-        Shell { screen, popup: Popup::None, selected_icon: None, load: VecDeque::new(), network: Network::Down, toast: None, now: 0, prefs, info }
+        Shell { screen, popup: Popup::None, selected_icon: None, load: VecDeque::new(), network: Network::Down, volume: 70, muted: false, toast: None, now: 0, prefs, info }
     }
 
     // ---- Where things are -----------------------------------------------------------------
@@ -180,8 +205,41 @@ impl Shell {
         self.button(self.clock().x - 40, 34)
     }
 
+    fn volume_button(&self) -> Rect {
+        self.button(self.net_button().x - 40, 34)
+    }
+
     fn cpu(&self) -> Rect {
-        self.button(self.net_button().x - 66, 60)
+        self.button(self.volume_button().x - 66, 60)
+    }
+
+    pub fn volume_area(&self) -> Rect {
+        let (w, h) = (280, 64);
+        let b = self.volume_button();
+        Rect::new((b.x + b.w / 2 - w / 2).min(self.screen.w - w - 8), self.screen.h - PANEL - h - 8, w, h)
+    }
+
+    fn volume_mute(&self) -> Rect {
+        let a = self.volume_area();
+        Rect::new(a.x + 10, a.y + (a.h - 40) / 2, 40, 40)
+    }
+
+    /// The groove the slider's knob runs in.
+    fn volume_track(&self) -> Rect {
+        let a = self.volume_area();
+        Rect::new(a.x + 62, a.y + a.h / 2 - 3, a.w - 62 - 56, 6)
+    }
+
+    /// Where the slider can be grabbed: the groove and room around it.
+    fn volume_grip(&self) -> Rect {
+        let t = self.volume_track();
+        Rect::new(t.x - 10, self.volume_area().y + 8, t.w + 20, self.volume_area().h - 16)
+    }
+
+    /// The volume that the slider shows with the pointer at `x`.
+    pub fn volume_at(&self, x: i32) -> u32 {
+        let t = self.volume_track();
+        ((i64::from(x - t.x) * 100 + i64::from(t.w) / 2) / i64::from(t.w)).clamp(0, 100) as u32
     }
 
     fn task(&self, i: usize, count: usize) -> Rect {
@@ -232,6 +290,7 @@ impl Shell {
             Popup::Start(_) => self.menu_area().inflate(24),
             Popup::Calendar(_) => self.calendar_area().inflate(24),
             Popup::Context(x, y) => self.context_area(x, y).inflate(24),
+            Popup::Volume => self.volume_area().inflate(24),
         }
     }
 
@@ -256,6 +315,15 @@ impl Shell {
                 let turn = [(-1, false), (1, true)].into_iter().find(|t| self.turn(t.1).contains(x, y));
                 return Some(turn.map_or(Spot::Background, |t| Spot::CalendarTurn(t.0)));
             }
+            Popup::Volume if self.volume_area().contains(x, y) => {
+                return Some(if self.volume_mute().contains(x, y) {
+                    Spot::VolumeMute
+                } else if self.volume_grip().contains(x, y) {
+                    Spot::VolumeSlider
+                } else {
+                    Spot::Background
+                });
+            }
             Popup::Context(cx, cy) if self.context_area(cx, cy).contains(x, y) => {
                 let row = (0..CONTEXT.len()).find(|&i| self.context_row(cx, cy, i).contains(x, y));
                 return Some(row.map_or(Spot::Background, Spot::Context));
@@ -273,6 +341,8 @@ impl Shell {
             Spot::Clock
         } else if self.net_button().contains(x, y) {
             Spot::Network
+        } else if self.volume_button().contains(x, y) {
+            Spot::Volume
         } else if self.cpu().contains(x, y) {
             Spot::Cpu
         } else {
@@ -408,6 +478,11 @@ impl Shell {
             }
         }
 
+        let r = self.volume_button();
+        glow(c, r, self.popup == Popup::Volume || hover == Some(Spot::Volume));
+        let at = Rect::new(r.x + (r.w - 20) / 2, r.y + (r.h - 20) / 2, 20, 20);
+        icons::draw(c, self.speaker(), at, theme::TEXT);
+
         let r = self.clock();
         glow(c, r, matches!(self.popup, Popup::Calendar(_)) || hover == Some(Spot::Clock));
         let t = self.prefs.local(self.now);
@@ -417,6 +492,11 @@ impl Shell {
         fonts.draw(c, r.right() - w - 8, r.y + 2, &time, Face::Bold, theme::FONT, theme::TEXT);
         let w = fonts.width(&date, Face::Regular, 11);
         fonts.draw(c, r.right() - w - 8, r.y + 22, &date, Face::Regular, 11, theme::DIM);
+    }
+
+    /// The speaker as it looks now: crossed out when nothing can be heard.
+    fn speaker(&self) -> Icon {
+        if self.muted || self.volume == 0 { Icon::SpeakerMuted } else { Icon::Speaker }
     }
 
     pub fn draw_popup(&self, c: &mut Canvas, fonts: &Fonts, hover: Option<Spot>) {
@@ -454,6 +534,29 @@ impl Shell {
                 for (i, &(name, _, icon)) in CONTEXT.iter().enumerate() {
                     row(c, self.context_row(x, y, i), icon, name, hover == Some(Spot::Context(i)), theme::accent_dark());
                 }
+            }
+            Popup::Volume => {
+                let m = self.volume_area();
+                card(c, m);
+                let mute = self.volume_mute();
+                if hover == Some(Spot::VolumeMute) {
+                    c.rounded(mute, 8, theme::SURFACE_HOVER);
+                }
+                icons::draw(c, self.speaker(), Rect::new(mute.x + 8, mute.y + 8, 24, 24), theme::TEXT);
+                let t = self.volume_track();
+                let silent = self.muted || self.volume == 0;
+                c.rounded(t, 3, rgba(255, 255, 255, 40));
+                let filled = t.w * self.volume as i32 / 100;
+                if filled > 0 {
+                    c.rounded(Rect::new(t.x, t.y, filled.max(6), t.h), 3, if silent { theme::DIM } else { theme::accent() });
+                }
+                let knob = (t.x + filled) as f32;
+                let lit = hover == Some(Spot::VolumeSlider);
+                c.circle(knob, (t.y + t.h / 2) as f32, if lit { 9.0 } else { 8.0 }, if silent { rgb(0xC8, 0xCC, 0xDA) } else { rgb(255, 255, 255) });
+                let text = if self.muted { "muted".to_string() } else { format!("{}%", self.volume) };
+                let w = fonts.width(&text, Face::Bold, theme::FONT);
+                let y = m.y + (m.h - fonts.line_height(Face::Bold, theme::FONT)) / 2;
+                fonts.draw(c, m.right() - 14 - w, y, &text, Face::Bold, theme::FONT, theme::TEXT);
             }
             Popup::Calendar(offset) => {
                 let m = self.calendar_area();
@@ -534,6 +637,33 @@ mod tests {
         let r = s.session_row(3);
         assert_eq!(s.at(r.x + 4, r.y + 4, &tasks), Some(Spot::Session(3)));
         assert!(s.menu_area().y >= 0);
+    }
+
+    #[test]
+    fn volume_slider() {
+        let mut s = shell();
+        let b = s.volume_button();
+        assert_eq!(s.at(b.x + 4, b.y + 4, &[]), Some(Spot::Volume));
+        // The speaker sits between the processor graph and the network.
+        assert!(s.cpu().right() < b.x && b.right() < s.net_button().x);
+        s.popup = Popup::Volume;
+        let t = s.volume_track();
+        assert_eq!(s.at(t.x + t.w / 2, t.y + 2, &[]), Some(Spot::VolumeSlider));
+        let m = s.volume_mute();
+        assert_eq!(s.at(m.x + 4, m.y + 4, &[]), Some(Spot::VolumeMute));
+        assert_eq!(s.volume_at(t.x), 0);
+        assert_eq!(s.volume_at(t.x - 50), 0);
+        assert_eq!(s.volume_at(t.right()), 100);
+        assert_eq!(s.volume_at(t.right() + 50), 100);
+        assert_eq!(s.volume_at(t.x + t.w / 2), 50);
+        assert!(s.volume_area().right() <= s.screen.w && s.volume_area().x >= 0);
+    }
+
+    #[test]
+    fn audio_report() {
+        assert_eq!(audio_settings("volume 35\nmute on\n"), (35, true));
+        assert_eq!(audio_settings("volume 500\nmute off\n"), (100, false));
+        assert_eq!(audio_settings(""), (70, false));
     }
 
     #[test]

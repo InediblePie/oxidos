@@ -328,6 +328,11 @@ impl Settings {
             self.prefs.pointer_speed = i as u8 + 1;
             self.save(ui);
         }
+        heading(ui, "Touchpad scrolling");
+        if ui.checkbox("Natural scrolling: the page follows your fingers", &mut self.prefs.natural_scroll) {
+            self.save(ui);
+        }
+        ui.dim("Scroll by dragging two fingers on the touchpad.");
     }
 
     fn network(&mut self, ui: &mut Ui) {

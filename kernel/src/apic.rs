@@ -174,6 +174,45 @@ fn ioapic_write(base: u64, reg: u32, value: u32) {
     }
 }
 
+/// IOREGSEL and IOWIN are one register pair: an access to an entry must not be interleaved.
+static IOAPIC: crate::sync::IrqLock<()> = crate::sync::IrqLock::new(());
+
+/// An IO-APIC input of a device that holds its line until served (level triggered).
+#[derive(Clone, Copy)]
+pub struct Line {
+    base: u64,
+    pin: u32,
+    /// The redirection entry's low word, without the mask bit.
+    low: u32,
+}
+
+impl Line {
+    pub fn set_masked(&self, masked: bool) {
+        let _guard = IOAPIC.lock();
+        ioapic_write(self.base, 0x10 + self.pin * 2, self.low | u32::from(masked) << 16);
+    }
+}
+
+/// Route the level-triggered, active-low input `gsi` to `vector` on the CPU with LAPIC id
+/// `dest`, masked. The handler masks it before returning, so that it does not fire again
+/// until the device has been served.
+pub fn route_level_low(gsi: u32, vector: u8, dest: u32) -> Option<Line> {
+    for io in acpi::madt().ioapics.iter().flatten() {
+        crate::vmm::ensure_mapped(io.addr as u64, 4096, crate::vmm::MMIO);
+        let base = phys_to_virt(io.addr as u64);
+        let guard = IOAPIC.lock();
+        let max_entry = (ioapic_read(base, 1) >> 16) & 0xFF;
+        if gsi >= io.gsi_base && gsi <= io.gsi_base + max_entry {
+            let line = Line { base, pin: gsi - io.gsi_base, low: u32::from(vector) | 1 << 13 | 1 << 15 };
+            ioapic_write(base, 0x10 + line.pin * 2 + 1, dest << 24);
+            drop(guard);
+            line.set_masked(true);
+            return Some(line);
+        }
+    }
+    None
+}
+
 /// Route an ISA IRQ to `vector` on the CPU with LAPIC id `dest`, honoring any
 /// interrupt source override from the MADT.
 pub fn route_isa_irq(irq: u8, vector: u8, dest: u32) -> Result<(), &'static str> {

@@ -38,14 +38,17 @@ pub enum Icon {
     Sun,
     Eye,
     Web,
+    Speaker,
+    SpeakerMuted,
 }
 
 /// Every icon, in the order of their numbers.
-const ALL: [Icon; 32] = [
+const ALL: [Icon; 34] = [
     Icon::Folder, Icon::File, Icon::TextFile, Icon::ImageFile, Icon::Program, Icon::Terminal, Icon::Gear, Icon::Monitor,
     Icon::Calculator, Icon::Widgets, Icon::Power, Icon::Restart, Icon::Logout, Icon::Camera, Icon::Info, Icon::Wired,
     Icon::Wifi, Icon::Back, Icon::Forward, Icon::Up, Icon::Refresh, Icon::Plus, Icon::Minus, Icon::Save, Icon::Open,
     Icon::Search, Icon::Trash, Icon::Home, Icon::Disk, Icon::Sun, Icon::Eye, Icon::Web,
+    Icon::Speaker, Icon::SpeakerMuted,
 ];
 
 impl Icon {
@@ -253,6 +256,17 @@ pub fn draw(c: &mut Canvas, icon: Icon, r: Rect, ink: u32) {
             path(c, &[(2.5, 12.0), (21.5, 12.0)], white);
             arc(c, 18.0, 12.0, 11.2, 122.0, 238.0, white);
             arc(c, 6.0, 12.0, 11.2, -58.0, 58.0, white);
+        }
+        Icon::Speaker | Icon::SpeakerMuted => {
+            // The cone, then sound waves or, when it is muted, a cross.
+            path(c, &[(3.5, 9.5), (7.5, 9.5), (12.5, 5.0), (12.5, 19.0), (7.5, 14.5), (3.5, 14.5), (3.5, 9.5)], ink);
+            if icon == Icon::Speaker {
+                arc(c, 12.5, 12.0, 5.0, -48.0, 48.0, ink);
+                arc(c, 12.5, 12.0, 9.0, -48.0, 48.0, ink);
+            } else {
+                path(c, &[(16.0, 9.0), (21.5, 15.0)], ink);
+                path(c, &[(21.5, 9.0), (16.0, 15.0)], ink);
+            }
         }
         Icon::Eye => {
             arc(c, 12.0, 19.0, 11.0, 222.0, 318.0, ink);

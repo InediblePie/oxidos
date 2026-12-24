@@ -51,6 +51,8 @@ pub fn shutdown(kind: u64, caller_pid: u64) -> ! {
     // A running network card would keep writing into memory across a reboot.
     crate::net::shutdown();
     crate::wlan::shutdown();
+    // A touchpad that this kernel switched over goes back to the firmware's PS/2 emulation.
+    crate::i2chid::restore_ec();
 
     // 3. Only this CPU runs from here on.
     if !crate::smp::begin_panic() {

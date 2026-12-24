@@ -24,7 +24,8 @@ The production `cargo xtask installer` image contains none of this.
 | CPU / SMP | LAPIC/IO-APIC, AP bring-up, 100 Hz timer | HW (single laptop) | xAPIC, and x2APIC when the firmware enables it (QEMU-tested). |
 | Display | Limine framebuffer text console | HW | RAM character grid, never reads VRAM. |
 | Graphics | `kernel/src/gpu` (ADR 0024) | HW (Intel UHD 620 `8086:5917`), QEMU (software) | Intel Gen9: blitter, render engine (scaled copies and video, ADR 0029), page flips, cursor, firmware mode only. Other ids of the generation are untested. Elsewhere the CPU draws. |
-| Pointer (PS/2 port) | `kernel/src/mouse.rs` | HW (Latitude 7490 touchpad), QEMU | Mouse protocol; a laptop touchpad answers as one. No gestures or scrolling from the touchpad. |
+| Pointer (PS/2 port) | `kernel/src/mouse.rs` | HW (Latitude 7490 touchpad before the I2C driver), QEMU | Mouse protocol; a laptop touchpad answers as one. A Synaptics pad is switched to its absolute mode for gestures (never run on one). |
+| Touchpad (I2C-HID) | `kernel/src/{i2c,i2chid,ec}.rs`, `crates/gfxabi/src/{hid,touchpad}.rs` | HW (Latitude 7490: ALPS `044E:121F` on Intel LPSS `8086:9d61`) | Precision Touchpad reports, GPIO interrupt, two-finger scrolling (ADR 0030). Addresses are a fixed list, the interrupt and embedded-controller steps are for that Dell's firmware. Not in QEMU. |
 | Keyboard (PS/2) | i8042 via IO-APIC | HW | Laptop keyboards are almost always PS/2 behind the EC. Absence of an i8042 is tolerated. |
 | Keyboard (USB) | xHCI + HID boot protocol (`kernel/src/usb`) | QEMU | Root-port devices present at boot only. |
 | USB storage | xHCI + bulk-only SCSI (`usb/mod.rs`) | QEMU | Same limits. Mounted as the root only with a `rustos-root` partition. |
@@ -108,7 +109,9 @@ failed": its initramfs carried a second system inside the 32 MiB kernel heap); f
 
 ## Stretch goals (rough priority order)
 
-1. **I2C-HID touchpad and keyboards.** DesignWare I2C controller (AMD: `AMDI0010`/`AMDI0019`; Intel
+1. **I2C-HID on other machines, and keyboards.** The Latitude 7490's touchpad works (ADR 0030)
+   without reading ACPI properly; other laptops need that. DesignWare I2C controller (AMD:
+   `AMDI0010`/`AMDI0019`; Intel
    LPSS: PCI `8086:9dxx` function class 0x0C80). Needs: ACPI namespace parsing to find the device
    (`PNP0C50` HID-over-I2C, its address, `_CRS` I2C resource and GPIO/IRQ resource, `_DSM` for the
    HID descriptor address). Without an AML interpreter, as a shortcut the DSDT can be scanned for

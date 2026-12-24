@@ -9,10 +9,12 @@
 
 extern crate alloc;
 
+pub mod hid;
 pub mod input;
 pub mod pixels;
 pub mod proto;
 mod rect;
+pub mod touchpad;
 
 pub use pixels::Frame;
 pub use rect::Rect;

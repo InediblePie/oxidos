@@ -33,6 +33,7 @@ pub struct Madt {
 }
 
 static MADT: Once<Madt> = Once::new();
+static DSDT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 pub fn madt() -> &'static Madt {
     MADT.get().expect("ACPI not initialized")
@@ -122,6 +123,7 @@ unsafe fn parse_fadt(table: u64) {
         let Some(fadt) = acpitab::Fadt::parse(table_bytes(table)) else { return };
         let mut s5 = None;
         if fadt.dsdt != 0 {
+            DSDT.store(fadt.dsdt, core::sync::atomic::Ordering::Relaxed);
             let sig: [u8; 4] = read(fadt.dsdt, 0);
             if &sig == b"DSDT" {
                 let aml = table_bytes(fadt.dsdt);
@@ -192,4 +194,42 @@ unsafe fn parse_madt(table: u64) -> Madt {
         }
         m
     }
+}
+
+/// Does the DSDT's OEM id say Dell?
+pub fn oem_is_dell() -> bool {
+    let dsdt = DSDT.load(core::sync::atomic::Ordering::Relaxed);
+    if dsdt == 0 {
+        return false;
+    }
+    // SAFETY: the FADT's DSDT, mapped by `table_bytes`.
+    let bytes = unsafe { table_bytes(dsdt) };
+    bytes.get(10..16).is_some_and(|oem| oem.starts_with(b"DELL") || oem.starts_with(b"Dell"))
+}
+
+/// The address of the `GNVS` operation region the DSDT declares (the firmware's own variables,
+/// which its methods read; AML: `OperationRegion (GNVS, SystemMemory, ADDR, LEN)`).
+pub fn gnvs_base() -> Option<u64> {
+    let dsdt = DSDT.load(core::sync::atomic::Ordering::Relaxed);
+    if dsdt == 0 {
+        return None;
+    }
+    // SAFETY: the FADT's DSDT, mapped by `table_bytes`.
+    let bytes = unsafe { table_bytes(dsdt) };
+    // ExtOpPrefix, OpRegionOp, "GNVS", SystemMemory (0), DWordPrefix, the address.
+    let pattern = b"\x5B\x80GNVS\x00\x0C";
+    let at = bytes.windows(pattern.len()).position(|w| w == pattern)? + pattern.len();
+    let a = bytes.get(at..at + 4)?;
+    Some(u64::from(u32::from_le_bytes([a[0], a[1], a[2], a[3]])))
+}
+
+/// Whether the DSDT's code contains `name` (a method or object of that name).
+pub fn dsdt_mentions(name: &[u8; 4]) -> bool {
+    let dsdt = DSDT.load(core::sync::atomic::Ordering::Relaxed);
+    if dsdt == 0 {
+        return false;
+    }
+    // SAFETY: the FADT's DSDT, mapped by `table_bytes`.
+    let bytes = unsafe { table_bytes(dsdt) };
+    bytes.windows(4).any(|w| w == name)
 }

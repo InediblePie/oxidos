@@ -31,6 +31,14 @@ impl Ring {
                 return;
             }
         }
+        // The same for a scroll gesture's pieces.
+        if e.kind == kind::SCROLL_SMOOTH && self.len > 0 {
+            let last = &mut self.events[(self.head + self.len - 1) % QUEUE];
+            if last.kind == kind::SCROLL_SMOOTH {
+                last.y = last.y.saturating_add(e.y);
+                return;
+            }
+        }
         if self.len < QUEUE {
             self.events[(self.head + self.len) % QUEUE] = e;
             self.len += 1;
@@ -105,6 +113,9 @@ pub fn pointer(r: Report) {
     if r.wheel != 0 {
         ring.push(Event { kind: kind::SCROLL, code: 0, x: 0, y: r.wheel });
     }
+    if r.scroll != 0 {
+        ring.push(Event { kind: kind::SCROLL_SMOOTH, code: 0, x: 0, y: r.scroll });
+    }
     PENDING.store(ring.len, Ordering::Release);
     drop(ring);
     wake();
@@ -139,6 +150,7 @@ impl FileOps for InputFile {
         }
         // Not at boot: a mouse is looked for when one is first wanted.
         crate::mouse::ensure_started();
+        crate::i2chid::ensure_started();
         loop {
             if !self.owns() {
                 return Err(Errno::Again);
@@ -199,6 +211,6 @@ pub fn report() -> String {
         grabbed(),
         KEYS_SEEN.load(Ordering::Relaxed),
         REPORTS_SEEN.load(Ordering::Relaxed),
-        crate::mouse::report()
+        crate::mouse::report() + &crate::i2chid::report()
     )
 }

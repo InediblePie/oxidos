@@ -10,7 +10,8 @@ pub struct SysFs {
 
 type Gen = fn() -> String;
 
-const FILES: [(&str, Gen); 22] = [
+const FILES: [(&str, Gen); 23] = [
+    ("touchpad", crate::i2chid::capture),
     ("audio", crate::audio::report),
     ("stuck", crate::watchdog::report),
     ("pci", crate::pci::report),

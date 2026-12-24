@@ -27,10 +27,17 @@ used): its window has no frame then and the panel is hidden. Escape leaves it in
 Alt+M and dragging do nothing to such a window.
 
 The panel has the Start menu, the pinned programs, the windows (clicking the focused one
-minimizes it), a graph of processor use, the network state and the clock with a calendar. The
+minimizes it), a graph of processor use, the volume, the network state and the clock with a
+calendar. The speaker opens a slider and a mute button; the wheel over it turns the volume. The
 desktop has icons (double-click) and a menu on the right button.
 
 A session started from an SSH login ends when that login does.
+
+## Touchpad
+On an I2C touchpad (Latitude 7490, ADR 0030): one finger moves the pointer, faster strokes going
+further; a tap clicks; two fingers scroll; the buttons under the pad work, also while dragging.
+Scrolling is "natural" (the page follows the fingers) unless turned off in Settings > Mouse.
+There is no two-finger tap, no pinch and no tap-and-drag.
 
 ## Programs
 | | |
@@ -51,8 +58,8 @@ that gave up root (the browser) cannot drive the desktop.
 
 ## Settings
 They are kept in `/etc/gui.conf` (only root can change them) and apply at once: accent colour,
-wallpaper, time zone (a fixed offset from UTC; no daylight saving), clock form, units and
-pointer speed.
+wallpaper, time zone (a fixed offset from UTC; no daylight saving), clock form, units,
+pointer speed and natural scrolling.
 
 ## Task manager figures
 The kernel counts in `/sys/cpustat`, `gpustat`, `iostat` and `procstat`. Processor temperature
@@ -134,5 +141,7 @@ and `cargo test -p picture`.
   polls instead of using interrupts, and waits for each request.
 - The clipboard holds text only; no drag and drop; US keyboard layout; a terminal does not
   re-wrap on resize.
-- A touchpad is used as a PS/2 mouse: no gestures and no two-finger scrolling.
+- Gestures work on an I2C touchpad only (the one tried is the Latitude 7490's). Another is
+  whatever its firmware makes of it as a PS/2 mouse, except a Synaptics pad, which is read in
+  its own mode (written from the protocol's description, never run on one).
 - No battery indicator.

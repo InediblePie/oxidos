@@ -74,6 +74,8 @@ enum Grab {
     Resize { id: u32, from: (i32, i32), size: (i32, i32), right: bool, bottom: bool },
     /// The button went down in a window's content: the pointer is its until release.
     Client { id: u32 },
+    /// The volume slider's knob is being dragged.
+    Volume,
 }
 
 struct Server {
@@ -94,6 +96,9 @@ struct Server {
     drawn_pointer: Rect,
     splitter: Splitter,
     buttons: u32,
+    /// A touchpad's scrolling not yet worth a notch (120ths), and when it last moved.
+    smooth: i32,
+    smooth_at: Instant,
     grab: Option<Grab>,
     hover_window: Option<u32>,
     hover_button: Option<(u32, usize)>,
@@ -303,6 +308,8 @@ impl Server {
             drawn_pointer: Rect::default(),
             splitter: Splitter::default(),
             buttons: 0,
+            smooth: 0,
+            smooth_at: Instant::now(),
             grab: None,
             hover_window: None,
             hover_button: None,
@@ -738,6 +745,7 @@ impl Server {
                     c.send(ToClient::Motion { x, y });
                 }
             }
+            Some(Grab::Volume) => self.set_volume(self.shell.volume_at(x), None),
             None => self.hover(x, y),
         }
     }
@@ -797,7 +805,13 @@ impl Server {
         let tasks = self.tasks();
         if let Some(spot) = self.shell_at(x, y, &tasks) {
             if code == button::LEFT {
-                self.clicked(spot);
+                if spot == Spot::VolumeSlider {
+                    // The knob jumps to the pointer, which then drags it.
+                    self.grab = Some(Grab::Volume);
+                    self.set_volume(self.shell.volume_at(x), Some(false));
+                } else {
+                    self.clicked(spot);
+                }
             }
             return;
         }
@@ -834,6 +848,34 @@ impl Server {
         }
     }
 
+    /// Take the master volume as the kernel has it (another program may have changed it).
+    fn read_volume(&mut self) {
+        if let Ok(text) = std::fs::read_to_string("/dev/audioctl") {
+            let (volume, muted) = shell::audio_settings(&text);
+            if (volume, muted) != (self.shell.volume, self.shell.muted) {
+                (self.shell.volume, self.shell.muted) = (volume, muted);
+                self.damage_panel();
+                self.damage.add(self.shell.popup_area());
+            }
+        }
+    }
+
+    /// Set the master volume (0 to 100) and, if given, the mute switch. Turning the volume up
+    /// ends a mute: a slider that moves in silence would only puzzle.
+    fn set_volume(&mut self, volume: u32, muted: Option<bool>) {
+        let volume = volume.min(100);
+        let muted = muted.unwrap_or(self.shell.muted && volume == self.shell.volume);
+        if (volume, muted) == (self.shell.volume, self.shell.muted) {
+            return;
+        }
+        (self.shell.volume, self.shell.muted) = (volume, muted);
+        if let Err(e) = std::fs::write("/dev/audioctl", format!("volume {volume}\nmute {}\n", if muted { "on" } else { "off" })) {
+            eprintln!("startgui: volume: {e}");
+        }
+        self.damage_panel();
+        self.damage.add(self.shell.popup_area());
+    }
+
     /// A click on the panel or in a popup.
     fn clicked(&mut self, spot: Spot) {
         let toggle = |open: bool, popup: Popup| if open { Popup::None } else { popup };
@@ -855,6 +897,13 @@ impl Server {
                 self.close_popup();
                 self.launch("gsettings network", None);
             }
+            Spot::Volume => {
+                let open = self.shell.popup == Popup::Volume;
+                self.read_volume();
+                self.set_popup(toggle(open, Popup::Volume));
+            }
+            Spot::VolumeMute => self.set_volume(self.shell.volume, Some(!self.shell.muted)),
+            Spot::VolumeSlider => {}
             Spot::Cpu => {
                 self.close_popup();
                 self.launch("gmon performance", None);
@@ -997,12 +1046,20 @@ impl Server {
                         self.released(e.code);
                     }
                 }
-                kind::SCROLL => {
-                    let (x, y) = self.pointer.at();
-                    if let Some((id, Hit::Content)) = self.stack.at(x, y)
-                        && let Some(c) = self.clients.get(&id)
-                    {
-                        c.send(ToClient::Scroll { dy: e.y });
+                kind::SCROLL => self.wheel(e.y),
+                kind::SCROLL_SMOOTH => {
+                    // Two fingers moved `e.y` 120ths of a notch down the pad. Natural scrolling
+                    // is the page following the fingers: they go down, the page goes down, and
+                    // what was above comes into view, which is scrolling *up*.
+                    if self.smooth_at.elapsed() > Duration::from_millis(250) {
+                        self.smooth = 0;
+                    }
+                    self.smooth_at = Instant::now();
+                    self.smooth += if self.shell.prefs.natural_scroll { -e.y } else { e.y };
+                    let notches = self.smooth / 120;
+                    self.smooth -= notches * 120;
+                    if notches != 0 {
+                        self.wheel(notches);
                     }
                 }
                 _ => {}
@@ -1014,6 +1071,22 @@ impl Server {
         }
         if pointer_moved {
             self.pointer_moved();
+        }
+    }
+
+    /// The wheel (or a touchpad's scrolling) turned by `notches`, positive towards the user (down).
+    fn wheel(&mut self, notches: i32) {
+        let (x, y) = self.pointer.at();
+        let tasks = self.tasks();
+        // Over the speaker (or its popup) it turns the volume.
+        let over_popup = self.shell.popup == Popup::Volume && self.shell.volume_area().contains(x, y);
+        if over_popup || self.shell_at(x, y, &tasks) == Some(Spot::Volume) {
+            self.read_volume();
+            self.set_volume((self.shell.volume as i32 - notches * 5).clamp(0, 100) as u32, None);
+        } else if let Some((id, Hit::Content)) = self.stack.at(x, y)
+            && let Some(c) = self.clients.get(&id)
+        {
+            c.send(ToClient::Scroll { dy: notches });
         }
     }
 
@@ -1251,6 +1324,9 @@ impl Server {
                 self.shell.load.pop_front();
             }
             self.shell.network = shell::network(&std::fs::read_to_string("/sys/net").unwrap_or_default());
+            if self.grab.is_none() {
+                self.read_volume();
+            }
             self.damage.add(self.shell.tray_area());
         }
         if self.shell.toast.is_some() && Instant::now() >= self.toast_until {
