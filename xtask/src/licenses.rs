@@ -280,7 +280,7 @@ fn llvm_src() -> PathBuf {
 
 /// The license texts of what is linked into the web browser, under `dir/browser`.
 pub fn install_browser(dir: &Path) {
-    let webkit = root().join("target/webkit");
+    let webkit = crate::rootimg::webkit_dir();
     let dir = dir.join("browser");
     for part in ["WebCore", "JavaScriptCore", "WebKit", "WTF", "bmalloc", "ThirdParty/unifdef"] {
         let files = license_files(&webkit.join("src/Source").join(part));

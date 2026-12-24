@@ -86,10 +86,15 @@ pub fn tree_bytes(p: &Path) -> u64 {
     })
 }
 
+/// Where the built browser and its license texts are (`RUSTOS_WEBKIT_DIR`: the dev container).
+pub fn webkit_dir() -> PathBuf {
+    env::var_os("RUSTOS_WEBKIT_DIR").map(PathBuf::from).unwrap_or_else(|| root().join("target/webkit"))
+}
+
 /// Add the web browser (`tools/webkit/build.sh`, docs/BROWSER.md) to a staged root as
 /// `/bin/browser`, if it has been built. `RUSTOS_BROWSER=0` leaves it out.
 pub fn install_browser(stage: &Path) {
-    let built = root().join("target/webkit/browser");
+    let built = webkit_dir().join("browser");
     if env::var("RUSTOS_BROWSER").is_ok_and(|v| matches!(v.trim(), "0" | "no" | "off" | "false" | "")) || !built.exists() {
         return;
     }

@@ -704,7 +704,7 @@ fn qemu(release: bool, gdb: bool, headless: bool) {
 
 /// A VM someone uses by hand has to hold the web browser, which the tests' 256M does not.
 fn interactive_memory() {
-    if std::env::var_os("RUSTOS_MEM").is_none() && root().join("target/webkit/browser").exists() {
+    if std::env::var_os("RUSTOS_MEM").is_none() && rootimg::webkit_dir().join("browser").exists() {
         // SAFETY: single-threaded at this point.
         unsafe { std::env::set_var("RUSTOS_MEM", "2G") };
     }

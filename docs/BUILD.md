@@ -11,7 +11,8 @@ ADR 0015.
 tools/docker/build.sh                 # -> dist/ (see below); logs and step timings in target/docker/
 tools/docker/build.sh --dev           # also loads the `rustos-build` image (for run.sh)
 DOCKER="sudo docker" tools/docker/build.sh   # if your user cannot reach the Docker daemon
-JOBS=8 tools/docker/build.sh          # limit parallel LLVM compiles (~1 GB RAM each; default nproc + 2)
+tools/docker/build.sh --no-browser    # without the web browser (shorter)
+JOBS=8 tools/docker/build.sh          # limit parallel LLVM and WebKit compiles (~1 GB RAM each; default nproc + 2)
 ```
 
 On a machine with less than about 1.2 GB of RAM per core, set `JOBS`: the host clang build with
@@ -33,6 +34,7 @@ docker buildx build -f tools/docker/Dockerfile --target dev --load -t rustos-bui
 | `images/rustos-installer.img` | the installer stick, with rustc and cargo for rust_os |
 | `images/rustos-hwtest-installer.img` | the installer with the hardware test suite |
 | `boot/` | `kernel`, `initramfs.tar`, `BOOTX64.EFI` (Limine), `limine.conf` |
+| `apps/browser` | the web browser, also in the images as `/bin/browser` (not with `--no-browser`) |
 | `toolchain/` | `rustc`, `cargo` (rust_os executables), `libunwind.a` |
 | `firmware/` | `OVMF_CODE.fd`, `OVMF_VARS.fd` (QEMU, not part of the OS), licenses |
 | `LICENSE`, `NOTICE` | the project's license and the third-party notices |
@@ -40,10 +42,15 @@ docker buildx build -f tools/docker/Dockerfile --target dev --load -t rustos-bui
 | `SHA256SUMS` | hashes of all of the above |
 
 Stages and what each builds are described at the top of `tools/docker/Dockerfile`. Network access
-is limited to the first three stages (apt from the dated Debian snapshot, the Rust seed, the
-pinned sources); everything after runs with `--network=none`.
+is limited to the stages that get inputs (apt from the dated Debian and Ubuntu snapshots, the
+Rust seed, the pinned sources); everything else runs with `--network=none`.
 
-The cache mounts (`rustos-sources`: downloads, `rustos-ccache`: C/C++ objects) only speed things
+The web browser (docs/BROWSER.md) is built by the `webkit-*` stages, in an Ubuntu image with
+clang 21, after the compilers so that the two do not compete for memory. A change to rlibc that
+alters `libc.a` rebuilds what is linked against it, with ccache (`rustos-ccache-webkit`) for
+WebKit itself.
+
+The cache mounts (`rustos-sources`: downloads, `rustos-ccache` and `rustos-ccache-webkit`: C/C++ objects) only speed things
 up; their contents are verified or content-addressed. `CCACHE=0 tools/docker/build.sh --no-cache`
 builds without any cache (the reproducibility check does).
 

@@ -170,6 +170,9 @@ To be fixed or explained; missing features are listed further down.
 
 ## Build and test
 
+`tools/docker/build.sh` builds the browser and puts it in the images it makes. To work on it, build
+it on the host:
+
 ```sh
 tools/webkit/build.sh          # pinned sources -> target/webkit (about 20 minutes from nothing)
 cargo xtask jsc-test           # JavaScript on rust_os in QEMU (tools/webkit/tests/jsc-test.js)
@@ -208,7 +211,7 @@ Each phase ends with something that runs on rust_os.
 
 ### Phase 0: build environment
 - [x] Pin WebKit and ICU in `tools/sources.toml` (`cargo xtask fetch webkit icu`)
-- [x] Build container with clang 21, Ruby, gperf (`tools/webkit/Dockerfile`, `tools/webkit/run.sh`)
+- [x] Build container with clang 21, Ruby, gperf (stage `webkit-base` of `tools/docker/Dockerfile`, `tools/webkit/run.sh`)
 - [x] libc++ / libc++abi with `std::filesystem` against rlibc (`tools/webkit/build-cxx.sh`)
 
 ### Phase 1: JavaScriptCore (`jsc` shell runs JavaScript on rust_os)

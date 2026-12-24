@@ -2,28 +2,30 @@
 # Build everything in Docker (ADR 0015): writes dist/ (images, kernel, toolchain, firmware,
 # SHA256SUMS) and, with --dev, also loads the `rustos-build` image tools/docker/run.sh uses.
 # Needs only Docker with BuildKit (buildx) and this repository.
-#   tools/docker/build.sh [--dev] [--no-cache] [--out DIR]
-# Env: DOCKER (default `docker`; e.g. "sudo docker"), JOBS=N (LLVM compile jobs; ~1 GB RAM each),
+#   tools/docker/build.sh [--dev] [--no-cache] [--no-browser] [--out DIR]
+# --no-browser leaves out the web browser (WebKit, by far the slowest part).
+# Env: DOCKER (default `docker`; e.g. "sudo docker"), JOBS=N (LLVM and WebKit compile jobs; ~1 GB RAM each),
 # CCACHE=0 disables the compiler cache mount
 # (the reproducibility check builds with CCACHE=0 and --no-cache). Stage logs and timings go to
 # target/docker/.
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd)
 DOCKER=${DOCKER:-docker}
-OUT=$R/dist DEV=0 EXTRA=()
+OUT=$R/dist DEV=0 EXTRA=() BROWSER=1
 while [ $# -gt 0 ]; do
   case $1 in
     --dev) DEV=1;;
     --no-cache) EXTRA+=(--no-cache);;
+    --no-browser) BROWSER=0;;
     --out) OUT=$(realpath -m "$2"); shift;;
-    *) echo "usage: $0 [--dev] [--no-cache] [--out DIR]" >&2; exit 2;;
+    *) echo "usage: $0 [--dev] [--no-cache] [--no-browser] [--out DIR]" >&2; exit 2;;
   esac
   shift
 done
 mkdir -p "$R/target/docker"
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 LOG=$R/target/docker/build-$STAMP.log
-B=($DOCKER buildx build -f "$R/tools/docker/Dockerfile" --progress=plain --build-arg CCACHE="${CCACHE:-1}" --build-arg JOBS="${JOBS:-}" "${EXTRA[@]}")
+B=($DOCKER buildx build -f "$R/tools/docker/Dockerfile" --progress=plain --build-arg CCACHE="${CCACHE:-1}" --build-arg JOBS="${JOBS:-}" --build-arg BROWSER="$BROWSER" "${EXTRA[@]}")
 echo "build.sh: log in $LOG"
 # The artifacts come out as a tar stream unpacked by this user: a local exporter run through sudo
 # would leave a root-owned dist/. Progress goes to stderr, so it is logged separately.

@@ -68,7 +68,7 @@ cpu = 'x86_64'
 endian = 'little'
 CROSS
   [ -f "$SRC/build-$name/build.ninja" ] || meson setup "$SRC/build-$name" "$SRC/$name" --cross-file "$cross" \
-    --prefix "$OUT" --libdir lib --buildtype release --default-library static "$@"
+    --prefix "$OUT" --libdir lib --buildtype release --default-library static -Dprefer_static=true "$@"
   ninja -C "$SRC/build-$name" -j"${JOBS:-7}"
   # Fontconfig installs into /etc as well; collect that under the prefix.
   rm -rf "$SRC/destdir-$name"

@@ -82,9 +82,9 @@ patch.
 
 ## The web browser port (docs/BROWSER.md)
 
-Built by `tools/webkit/build.sh`, not part of `tools/docker/build.sh` and not in any image yet
-(except `cacert`, the root certificates, which every image carries). All are `tools/sources.toml`
-entries.
+Built by the `webkit-*` stages of `tools/docker/Dockerfile` (left out with `BROWSER=0`), or on
+the host by `tools/webkit/build.sh`. All are `tools/sources.toml` entries; `cacert`, the root
+certificates, is in every image whether or not the browser is.
 
 | Input | Version | How the hash was checked |
 |---|---|---|
@@ -111,7 +111,7 @@ entries.
 
 The hashes marked "computed" pin what was downloaded; their upstream signatures were not checked.
 
-The build container is `tools/webkit/Dockerfile`: `ubuntu:26.04` by digest, packages from
+The build container is the `webkit-base` stage of `tools/docker/Dockerfile`: `ubuntu:26.04` by digest, packages from
 `snapshot.ubuntu.com` at a fixed time (clang 21, which the pinned LLVM 23 libc++ needs; the Debian
 image of the main build has clang 19). The exact package versions are recorded in the image
 (`/usr/share/rustos-webkit-versions.txt`) but not listed in the repository.

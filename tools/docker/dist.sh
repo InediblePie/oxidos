@@ -20,6 +20,8 @@ cp "${RUSTOS_UNWIND_DIR:-$T/unwind}/lib/libunwind.a" "$D/toolchain/libunwind.a"
 O=${RUSTOS_OVMF_DIR:-$T/ovmf}
 cp "$O/OVMF_CODE.fd" "$O/OVMF_VARS.fd" "$O/License.txt" "$D/firmware/"
 [ -d "$O/licenses" ] && cp -r "$O/licenses" "$D/firmware/licenses"
+# The web browser (also inside the images as /bin/browser), if it was built.
+if [ -f "$T/webkit/browser" ]; then mkdir -p "$D/apps" && cp "$T/webkit/browser" "$D/apps/"; fi
 cp "$R/LICENSE" "$R/NOTICE" "$D/"
 # The exact build environment, for comparing builds.
 [ -f /usr/share/rustos-dpkg-versions.txt ] && cp /usr/share/rustos-dpkg-versions.txt "$D/build-dpkg-versions.txt"

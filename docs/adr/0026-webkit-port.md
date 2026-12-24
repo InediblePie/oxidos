@@ -29,13 +29,14 @@ How the port is built:
   and displays in dozens of files while its Cairo backend refers to none. Cairo is what the
   PlayStation port uses, which is also the model for the rest of the port. If WebKit drops
   Cairo, moving to Skia's CPU rasteriser is the way forward.
-- **A second build container** (`tools/webkit/Dockerfile`): the pinned Debian 13 image of ADR 0015
+- **A second build container** (stage `webkit-base` of `tools/docker/Dockerfile`): the pinned Debian 13 image of ADR 0015
   has clang 19, and the LLVM 23 libc++ needs clang 21 or newer. It is pinned by image digest and
   Ubuntu archive snapshot.
 
 ## Consequences
-- The browser is not part of `tools/docker/build.sh` yet; it has its own script
-  (`tools/webkit/build.sh`). Images take `target/webkit/browser` when it has been built.
+- `tools/docker/build.sh` builds the browser too (2026-12-24; `--no-browser` leaves it out).
+  `tools/webkit/build.sh` remains for working on it. Images take `target/webkit/browser` when it
+  has been built.
 - One program serves as the window and, run again, as the page and network processes, so that an
   image carries the engine once.
 - `tools/cxxrt` can build libc++ with `std::filesystem`.
